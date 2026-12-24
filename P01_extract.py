@@ -60,9 +60,14 @@ def p_pm():
     if w is None:
         w = X.pm_table(RUN_CONTROL)
     have = [c for c in ("sbp", "dbp", "bmi", "waist", "hip", "height", "weight") if c in w.columns]
+    # Systolic and diastolic pressure are recorded together, and so are waist and hip, so two of these counts can
+    # differ by 1 to 20 people: that difference is a small cell even though neither count is small. Availability
+    # counts above a thousand are reported to the nearest hundred.
     t = pd.DataFrame([{"measurement": c, "persons": int(w[c].notna().sum()),
                        "p25_p50_p75": C.pctl(w[c].dropna())} for c in have])
-    C.show("2", "Enrolment measurements available per person", t, counts=["persons"])
+    t["persons"] = C.coarse(t["persons"])
+    C.show("2", "Enrolment measurements available per person (counts to the nearest hundred)", t,
+           counts=["persons"])
 C.part("2 physical measurements", p_pm)
 
 
@@ -147,8 +152,11 @@ def p_survey():
     if d is None:
         d = X.survey_table(RUN_CONTROL)
     if len(d):
-        C.show("10", "People answering each question", d.groupby("question_code")["person_id"].nunique()
-               .rename("persons").reset_index(), counts=["persons"])
+        # Two questions that are asked together differ by a handful of people, and that difference is a small cell
+        # even where both counts are large, so counts above a thousand are reported to the nearest hundred.
+        q = d.groupby("question_code")["person_id"].nunique().rename("persons").reset_index()
+        q["persons"] = C.coarse(q["persons"])
+        C.show("10", "People answering each question (counts to the nearest hundred)", q, counts=["persons"])
 C.part("7 survey", p_survey)
 
 

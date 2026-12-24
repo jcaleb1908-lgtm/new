@@ -73,17 +73,23 @@ def p_control():
     pm, labs = STATE.get("pm"), STATE.get("labs")
     f = pd.DataFrame(index=pd.Index(sorted(flag.index), name="person_id"))
     f["reported_discrimination"] = flag.reindex(f.index).fillna(0).astype(int)
+    # A person with no blood pressure and no HbA1c has no measured control status. Until 2026-12-24 the comparison
+    # `sbp >= 140` turned a missing value into False, so everyone unmeasured counted as controlled: nobody was
+    # dropped at the next step (table 3 excluded 0 people) and the association was diluted towards 1 by however many
+    # people that was. A missing measurement is now NaN, and NaN leaves the analysis.
     uncontrolled = pd.Series(np.nan, index=f.index, dtype=float)
     if pm is not None and len(pm):
         w = pm.set_index("person_id") if "person_id" in pm.columns else pm
         sbp = pd.to_numeric(w.reindex(f.index).get("sbp"), errors="coerce")
         dbp = pd.to_numeric(w.reindex(f.index).get("dbp"), errors="coerce")
         if sbp is not None and sbp.notna().any():
-            uncontrolled = ((sbp >= P.HTN_BP[0]) | (dbp >= P.HTN_BP[1])).astype(float)
+            have_bp = sbp.notna() & dbp.notna()
+            uncontrolled = ((sbp >= P.HTN_BP[0]) | (dbp >= P.HTN_BP[1])).astype(float).where(have_bp)
     if labs is not None and len(labs):
         key = "set_key" if "set_key" in labs.columns else "lab"
         a1c = labs.loc[labs[key].astype(str) == "hba1c"].groupby("person_id")["v"].max()
-        high_a1c = (pd.to_numeric(a1c.reindex(f.index), errors="coerce") >= 8.0).astype(float)
+        a1c = pd.to_numeric(a1c.reindex(f.index), errors="coerce")
+        high_a1c = a1c.ge(8.0).astype(float).where(a1c.notna())
         uncontrolled = pd.concat([uncontrolled, high_a1c], axis=1).max(axis=1)
     f["uncontrolled"] = uncontrolled
     htn_or_dm = D._any_first(STATE["dx"], ["htn", "dm"]).reindex(f.index).notna()

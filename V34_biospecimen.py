@@ -83,9 +83,16 @@ def p_discover():
     bio["collection_date"] = C.to_date(bio["collection_date"])
     C.save_state(bio, "biospecimen")
     BIO = bio
-    C.show("4", "Specimens by kind", bio.groupby("sample_type").agg(
-        persons=("person_id", "nunique"), rows=("person_id", "size")).reset_index()
-        .sort_values("persons", ascending=False).head(40), counts=["persons", "rows"],
+    # Every participant in the inventory has a row for every kind, with a yes/no flag. Counting rows counts the
+    # inventory, not the specimens: until 2026-12-24 this printed the same 431,365 for all five kinds.
+    t4 = (bio.groupby("sample_type").agg(persons_with_a_record=("person_id", "nunique"),
+                                         rows=("person_id", "size"))
+          .join(bio.loc[bio["state"].eq("available")].groupby("sample_type")["person_id"].nunique()
+                .rename("persons_documented_available")).fillna(0).astype(int).reset_index()
+          .sort_values("persons_documented_available", ascending=False).head(40))
+    C.show("4", "Specimens by kind", t4,
+        counts=["persons_with_a_record", "rows", "persons_documented_available"],
+        partitions=[("persons_with_a_record", "persons_documented_available")],
         note="'Usable' below means a kind whose name contains plasma or serum. Availability is not consent and is "
              "not a released specimen: whether metadata access and specimen access differ is not stated in the "
              "documentation that could be read.")

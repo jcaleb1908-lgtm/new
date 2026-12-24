@@ -16,3 +16,15 @@ neither figure goes in a manuscript.
 
 CODE: `V34_biospecimen.py` at the repo root, run with `STAGE = "topic"` and `TOPIC = "34"`. It counts, prints the condition for
 abandoning the topic, and fits one gated prevalence-ratio model. Tested offline only, on synthetic data.
+
+## First real run, 2026-12-24 (CDR v9 `C2025Q4R6`, UTI workspace)
+
+Ran, and decided: **a null result worth reporting as one.** The biospecimen inventory holds 431,365 people.
+Across the five disease cohorts, between 77 and 82 percent have a documented plasma or serum specimen, and the
+people who do look like the cohort they came from: the largest shift in any demographic share is about one
+percentage point, the lowest representation ratio 0.91, and mean total variation distance 0.011. Three of the five
+chi-square tests reach significance with assumption warnings, which at these sizes is what a trivial difference
+looks like. What is left to report is the cascade (table 7) and the pre-diagnostic specimens (table 10: between 246
+and 555 people per cohort have a specimen stored before their first diagnosis, a third to two-thirds of them in the
+one-to-five-year window). Table 4 used to print the same number for every specimen kind, because it counted
+inventory rows rather than availability; fixed.

@@ -87,7 +87,7 @@ def p_shared():
                 "with_survey_answer"],
         # Enrolment dates cover nearly everyone, so the total and this column shown together would give the small
         # number of people without one.
-        partitions=[("persons", "with_enrolment_date")],
+        partitions=[("persons", "with_enrolment_date"), ("persons", "with_survey_answer")],
         note="with_enrolment_date reads <=20 when the number of people WITHOUT a date is 1 to 20: the cell is hidden "
              "to protect that difference, it is not itself small.")
 C.part("1 shared denominators", p_shared)

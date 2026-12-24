@@ -182,6 +182,17 @@ so this filter is the literature plus the kit's data facts, not the data.
 Fitbit cells gone there is no finished analysis cell left in the repo, so the first one gets written once a topic
 survives its counts.
 
+## What the first real run settled (2026-12-24)
+
+Everything below was written before any of it had run. It has now all run once, in the UTI workspace, against CDR v9.
+`RUN.md` carries the result topic by topic; in short: **18, 36 and 37 are decided** (18 STOP as a trigger study, the
+CHEL tables hold one row per area per release; 36 and 37 ABANDON, no local-ancestry asset is loaded), **17 is split**
+(dementia worth a protocol, Parkinson's thin), **34 is a reportable null**, and **27, 29, 21, 26, 23, 02 and 11 need
+a second run** because the first exposed faults in the code, now fixed: a missing measurement counted as controlled,
+a comparator made of obese people, prevalence ratios read off arms with unequal follow-up, a nested person list in
+`cb_variant_to_person`, an inverted opioid-naive step, and rare covariate levels condemning whole models. Read each
+topic's VERDICT.md, which carries its own counts.
+
 ## Run order for the morning
 
 1. `P00_probe.py`, then `P00R_resources.py` - what the CDR holds, and what else is loaded in the workspace. P00 scans

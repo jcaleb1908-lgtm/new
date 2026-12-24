@@ -15,3 +15,8 @@ goes back to needing Hail.
 
 CODE: `V23_penetrance_counts.py` at the repo root, run with `STAGE = "topic"` and `TOPIC = "23"`. It counts, prints the condition for
 abandoning the topic, and fits nothing. Tested offline only, on synthetic data.
+
+## First real run, 2026-12-24 (CDR v9 `C2025Q4R6`, UTI workspace)
+
+The annotation side worked; the carrier-by-person query initially failed because the nested person-list schema needed correction. Numerical results are retained in the Workbench.
+

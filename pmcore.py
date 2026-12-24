@@ -91,8 +91,16 @@ PX = {
     "cholecystectomy": r"^(4756[2-4]|4760[05]|4761[02]|47620|51\.2[1-4]|0FT4|0FB4)",        # 1
     "colonoscopy": r"\b(4523[0-9]|4537[0-9]|4538[0-9]|G0105|G0121)",          # 25
     # 2: a narrow set of common elective operations, used only as an index date. Not a complete surgical list.
-    "elective_surgery": r"\b(4731[0-9]|4756[0-9]|2744[0-9]|2745[0-9]|2713[0-9]|2713[0-9]|4934[0-9]|5807[0-9]"
-                        r"|6414[0-9]|2744[0-9]|2792[0-9]|0SRC|0SRD|0RRJ|0FT4)",
+    # Until 2026-12-24 this also matched 27450-27457 (femur and tibia osteotomies, not elective arthroplasty) and
+    # 47560-47561 (laparoscopy with cholangiography, no gallbladder removed), and ranges that are not CPT codes at
+    # all (4731x, 4934x, 6414x, 2792x), while the hip and shoulder replacements it says it covers were missing from
+    # the ICD-10-PCS side. The name check in table 2 is what tells you which of these resolved to anything.
+    "elective_surgery": r"\b(4756[2-4]|4760[05]|4761[02]|47620"          # cholecystectomy, open and laparoscopic
+                        r"|2713[02458]|27130|2744[0-7]|27486|27487"       # hip and knee arthroplasty and revisions
+                        r"|2347[0234]"                                    # shoulder arthroplasty and revisions
+                        r"|4950[0-7]|4952[01]|4965[01]"                   # inguinal hernia repair, open and lap
+                        r"|64721"                                         # carpal tunnel release
+                        r"|0SR9|0SRA|0SRB|0SRC|0SRD|0RRJ|0RRK|0FT4)",
 }
 
 # RxNorm ingredient names. Resolved by name, then all descendants (M5: read the routes the probe prints).
@@ -606,7 +614,25 @@ def feasibility_gate(d, y, x, n_params, min_exposed=21, min_per_param=5):
     return "ok"
 
 
-def fit_poisson_pr(d, y, x, covs=(), cat_ref=None, numeric=(), cluster=None):
+def fit_poisson_rate(d, y, x, time_col, covs=(), cat_ref=None, numeric=(), cluster=None, min_days=1.0):
+    """Incidence-rate ratio: the same model as fit_poisson_pr with log person-time as an offset, so the comparison is
+    per person-year instead of per person.
+
+    Use this, not the prevalence ratio, whenever the arms are followed for different lengths of time. A new-user
+    comparison of a newer drug with an older one always is: on 2026-12-24 the SGLT2 arm's median follow-up was 973
+    days against 2,207 for DPP-4, and the prevalence ratio (0.61) pointed the opposite way to the hazard ratio (1.20)
+    and to the cumulative-incidence curves for that reason alone. Returns the same keys with "IRR" in place of "PR"."""
+    t = pd.to_numeric(d[time_col], errors="coerce")
+    use = d.loc[t.ge(min_days).fillna(False)]
+    if not len(use):
+        return {"term": x, "IRR": np.nan, "lo": np.nan, "hi": np.nan, "p": np.nan, "n": 0, "events": 0,
+                "status": "not_estimable:no_person_time", "dropped_constant": []}, pd.DataFrame()
+    off = np.log(pd.to_numeric(use[time_col], errors="coerce").astype(float) / 365.25)
+    return fit_poisson_pr(use, y, x, covs=covs, cat_ref=cat_ref, numeric=numeric, cluster=cluster,
+                          offset=off, ratio="IRR")
+
+
+def fit_poisson_pr(d, y, x, covs=(), cat_ref=None, numeric=(), cluster=None, offset=None, ratio="PR"):
     """Modified Poisson: log-link Poisson with robust (or cluster-robust) variance, which gives a prevalence ratio
     for a common binary outcome (M20, RUTI A3). Returns the exposure row, the whole coefficient sheet and a status.
     A diverged term anywhere in the model makes the fit not estimable (M12)."""
@@ -621,20 +647,21 @@ def fit_poisson_pr(d, y, x, covs=(), cat_ref=None, numeric=(), cluster=None):
     X = sm.add_constant(X[keep], has_constant="add")
     status = feasibility_gate(d.loc[ok], y, x if x in d.columns else keep[0], n_params=X.shape[1])
     if status != "ok":
-        return {"PR": np.nan, "lo": np.nan, "hi": np.nan, "p": np.nan, "n": int(len(X)),
+        return {ratio: np.nan, "lo": np.nan, "hi": np.nan, "p": np.nan, "n": int(len(X)),
                 "events": int(yv.sum()), "status": status, "dropped_constant": dropped}, pd.DataFrame()
     try:
-        mod = sm.GLM(yv, X, family=sm.families.Poisson())
+        off = None if offset is None else pd.Series(offset).reindex(X.index).astype(float)
+        mod = sm.GLM(yv, X, family=sm.families.Poisson(), offset=None if off is None else off.values)
         if cluster is not None:
             g = pd.Series(cluster).loc[ok].astype("category").cat.codes
             res = mod.fit(cov_type="cluster", cov_kwds={"groups": g})
         else:
             res = mod.fit(cov_type="HC0")
     except Exception as exc:
-        return {"PR": np.nan, "lo": np.nan, "hi": np.nan, "p": np.nan, "n": int(len(X)),
+        return {ratio: np.nan, "lo": np.nan, "hi": np.nan, "p": np.nan, "n": int(len(X)),
                 "events": int(yv.sum()), "status": f"failed:{type(exc).__name__}", "dropped_constant": dropped}, pd.DataFrame()
     sheet = pd.DataFrame({"term": res.params.index, "beta": res.params.values, "se": res.bse.values,
-                          "PR": np.exp(res.params.values), "p": res.pvalues.values})
+                          ratio: np.exp(res.params.values), "p": res.pvalues.values})
     sheet["lo"] = np.exp(res.params.values - 1.96 * res.bse.values)
     sheet["hi"] = np.exp(res.params.values + 1.96 * res.bse.values)
     sheet["divergent"] = (sheet["beta"].abs() > C.DIVERGENT_LOG) & ~sheet["term"].eq("const")
@@ -642,7 +669,7 @@ def fit_poisson_pr(d, y, x, covs=(), cat_ref=None, numeric=(), cluster=None):
     main = sheet.loc[sheet["term"].isin(rows)]
     st = "not_estimable:divergent_coefficient" if bool(sheet["divergent"].any()) else "estimated"
     head = main.iloc[0] if len(main) else sheet.iloc[0]
-    return ({"term": head["term"], "PR": float(head["PR"]), "lo": float(head["lo"]), "hi": float(head["hi"]),
+    return ({"term": head["term"], ratio: float(head[ratio]), "lo": float(head["lo"]), "hi": float(head["hi"]),
              "p": float(head["p"]), "n": int(len(X)), "events": int(yv.sum()), "status": st,
              "dropped_constant": dropped}, sheet)
 
