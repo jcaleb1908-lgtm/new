@@ -83,9 +83,12 @@ def workspace(biospecimen="flags", chel="annual", person_variants=True):
             "gs://fake-data-bucket/v0/wgs/short_read/snpindel/aux/ancestry": [
                 "gs://fake-data-bucket/v0/wgs/short_read/snpindel/aux/ancestry/ancestry_preds.tsv",
                 "gs://fake-data-bucket/v0/wgs/short_read/snpindel/aux/ancestry/eigenvalues.txt"],
+            # The release nests its own version inside the asset folder, so the files are one rung below the name.
             "gs://fake-data-bucket/v0/wgs/short_read/snpindel/aux/local_ancestry_inference": [
-                f"gs://fake-data-bucket/v0/wgs/short_read/snpindel/aux/local_ancestry_inference/flare_chr{i}.vcf.bgz"
-                for i in range(1, 23)],
+                "gs://fake-data-bucket/v0/wgs/short_read/snpindel/aux/local_ancestry_inference/v0/"],
+            "gs://fake-data-bucket/v0/wgs/short_read/snpindel/aux/local_ancestry_inference/v0": [
+                f"gs://fake-data-bucket/v0/wgs/short_read/snpindel/aux/local_ancestry_inference/v0/"
+                f"flare_chr{i}.vcf.bgz" for i in range(1, 23)],
             "gs://fake-data-bucket/v0/wgs/short_read/snpindel/aux/mitochondria": [
                 "gs://fake-data-bucket/v0/wgs/short_read/snpindel/aux/mitochondria/chrM_haplogroups.tsv"],
             "gs://fake-data-bucket/v0/wgs/short_read/snpindel/aux/pgx": [
