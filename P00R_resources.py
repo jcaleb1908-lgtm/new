@@ -53,7 +53,7 @@ def p_tables():
         C.show("5", "Columns of the CDR tables the topic cells lean on", odd[["table", "column", "type"]], counts=[],
                max_rows=300)
     if len(files):
-        C.show("6", "Top two levels of each data folder", files, counts=["entries"], max_rows=400,
+        C.show("6", "Each data folder: two levels, and the release layout deeper", files, counts=["entries"], max_rows=400,
                note=f"Long numbers in a name are shown as #, because a per-participant file carries the research ID. "
                     f"At most {W.LS_CAP:,} entries are read per folder.")
 C.part("2 tables and folders", p_tables)

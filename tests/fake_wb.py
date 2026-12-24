@@ -59,10 +59,20 @@ def workspace(biospecimen="flags", chel="annual", person_variants=True):
             f"{OTHER}.offcycle_nlp": {"note_nlp": (100_000, [("person_id", INT), ("note_nlp_concept_id", INT)])},
             f"{OTHER}.aou_local_ancestry": {"flare_participant_manifest": (18_000, [("person_id", INT)])},
             f"{OTHER}.genomics_tables": {"annotations": (1_000_000, VAT), "unrelated": (5, [("x", STR)])}},
+        # A release's own layout: what matters sits four levels down, under wgs/short_read, and a listing that
+        # stops at wgs finds only cram files. The ancestry folder below is what topic 36 goes looking for.
         "ls": {
-            "gs://fake-data-bucket/v0/wgs": ["gs://fake-data-bucket/v0/wgs/cram/", "gs://fake-data-bucket/v0/wgs/README"],
+            "gs://fake-data-bucket/v0/wgs": ["gs://fake-data-bucket/v0/wgs/cram/", "gs://fake-data-bucket/v0/wgs/short_read/",
+                                             "gs://fake-data-bucket/v0/wgs/README"],
             "gs://fake-data-bucket/v0/wgs/cram": [f"gs://fake-data-bucket/v0/wgs/cram/wgs_{i}.cram"
-                                                  for i in range(1234567, 1234600)]}}
+                                                  for i in range(1234567, 1234600)],
+            "gs://fake-data-bucket/v0/wgs/short_read": ["gs://fake-data-bucket/v0/wgs/short_read/ancestry/",
+                                                        "gs://fake-data-bucket/v0/wgs/short_read/vcf/"],
+            "gs://fake-data-bucket/v0/wgs/short_read/ancestry": [
+                "gs://fake-data-bucket/v0/wgs/short_read/ancestry/ancestry_preds.tsv",
+                "gs://fake-data-bucket/v0/wgs/short_read/ancestry/flare_local_ancestry_chr1.vcf.gz"],
+            "gs://fake-data-bucket/v0/wgs/short_read/vcf": [
+                f"gs://fake-data-bucket/v0/wgs/short_read/vcf/chr{i}.vcf.gz" for i in range(1, 23)]}}
 
 
 def answer(label, params, pid, t0, rng):
