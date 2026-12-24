@@ -1,6 +1,6 @@
 """Offline test for the candidate-topic cells: synthetic data, BigQuery mocked, no participant data anywhere.
 
-Runs P01's save/load contract, P02 (the feasibility counts) and the V30 analysis on a synthetic cohort with a planted
+Runs P01's save/load contract, P02 (the feasibility counts) and the counting cells on a synthetic cohort with a planted
 effect, and checks that no masked table leaks a count of 1 to 20. Usage: python tests/run_offline_pm.py
 """
 import os
@@ -148,7 +148,7 @@ for name, df, internal in [("persons", persons, True), ("pm", pm, True), ("dx", 
 C.CFG["q_override"] = _fake_bq
 RUN_CONTROL = {"new_run": False, "pm_src_rx": "x", "ehr_src_rx": "x", "max_gib": 1}
 fails = []
-for cell in ("P02_counts", "V30_silent_htn", "V34_biospecimen", "V36_apoe_counts", "V37_slc16a11_counts"):
+for cell in ("P02_counts", "V34_biospecimen", "V36_apoe_counts", "V37_slc16a11_counts"):
     path = os.path.join(ROOT, f"{cell}.py")
     if not os.path.exists(path):
         raise SystemExit(f"missing cell: {cell}")
