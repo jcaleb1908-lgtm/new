@@ -63,6 +63,7 @@ DX = {
     "gi_symptom": r"^(R10|R19\.7|K92\.1|789\.0|787\.91|578)",  # 25
     "ms":         r"^(G35|340)",                             # 5, 34 (G36-G37 are not in the set)
     "gallstone":  r"^(K80|574)",                             # 1
+    "biliary_complication": r"^(K80\.[0134]|K81|K83\.0|K85|574\.[0136]|575\.0|576\.1|577\.0)",   # 1: acute cholecystitis, cholangitis, gallstone pancreatitis
     "fnd":        r"^(F44\.[4-7]|300\.1[13])",              # 3
     "stroke":     r"^(I6[0-4]|43[0-4])",                     # 4, 21
     "liver_dx":   r"^(K7[0-6]|571|572\.[2-8])",              # 9
@@ -80,9 +81,13 @@ DX = {
 }
 # Procedure source codes (CPT-4, ICD-10-PCS, ICD-9 procedures).
 PX = {
-    "cholecystectomy": r"^(4756[234]|47600|47605|47610|51\.2[23])",   # 1
-    "colonoscopy":     r"^(4537[8-9]|4538[0-5]|45.23)",                # 25
+    "cholecystectomy": r"\b(4731[0-9]|4756[0-9]|5177[0-9]|0FT4|0FB4)",        # 1
+    "colonoscopy": r"\b(4523[0-9]|4537[0-9]|4538[0-9]|G0105|G0121)",          # 25
+    # 2: a narrow set of common elective operations, used only as an index date. Not a complete surgical list.
+    "elective_surgery": r"\b(4731[0-9]|4756[0-9]|2744[0-9]|2745[0-9]|2713[0-9]|2713[0-9]|4934[0-9]|5807[0-9]"
+                        r"|6414[0-9]|2744[0-9]|2792[0-9]|0SRC|0SRD|0RRJ|0FT4)",
 }
+
 # RxNorm ingredient names. Resolved by name, then all descendants (M5: read the routes the probe prints).
 RX = {
     "biologic_derm": [          # 11: TNF / IL-17 / IL-23 agents
@@ -97,6 +102,10 @@ RX = {
     "dpp4": ["sitagliptin", "saxagliptin", "linagliptin", "alogliptin"],            # 26
     "zoster_antiviral": ["valacyclovir", "acyclovir", "famciclovir"],               # 10
     "neuropathic_pain": ["gabapentin", "pregabalin", "duloxetine", "amitriptyline", "nortriptyline"],    # 10, 12
+    "opioid": [                 # 2: ingredients only. Dose and days supply are not usable in this CDR
+        "oxycodone", "hydrocodone", "morphine", "hydromorphone", "oxymorphone", "codeine", "tramadol",
+        "tapentadol", "fentanyl", "methadone", "buprenorphine",
+    ],
     "antihypertensive": [
         "lisinopril", "enalapril", "ramipril", "benazepril", "captopril", "quinapril", "fosinopril", "perindopril",
         "losartan", "valsartan", "irbesartan", "olmesartan", "candesartan", "telmisartan", "azilsartan",
@@ -286,6 +295,19 @@ GROUP BY 1
 """
 
 # Existence probe for the modalities TOPICS.md could not confirm. INFORMATION_SCHEMA scans no data.
+# Per-record dates for one concept set, restricted to a person list. Used only by the cells that need a window
+# relative to each person's own index date; the main extraction aggregates to one row per person per key and cannot
+# answer those. Each use is a separate, small query: keep the person list short.
+EVENTS_SQL = """
+SELECT person_id, d AS event_date FROM (
+  SELECT person_id, drug_exposure_start_date AS d, drug_concept_id AS cid
+  FROM `{CDR}.drug_exposure`
+  UNION ALL
+  SELECT person_id, visit_start_date, 0 FROM `{CDR}.visit_occurrence` WHERE @include_visits
+)
+WHERE person_id IN UNNEST(@people) AND (cid IN UNNEST(@ids) OR (@include_visits AND cid = 0))
+"""
+
 TABLES_SQL = """
 SELECT table_name, ddl
 FROM `{CDR}.INFORMATION_SCHEMA.TABLES`

@@ -6,3 +6,5 @@ CAN WE DO IT: Only reshaped. MS x Fitbit x cognition x ethnicity collapses to ~5
 IS IT WORTH IT: Yes if it becomes incident cardiovascular outcomes on EHR alone.
 WHY: ~2,500-5,000 EHR-defined MS. The multimodal version is not viable.
 NEXT: Parked.
+
+CODE: `V05_ms_cardiometabolic.py` at the repo root, run with `STAGE = "topic"` and `TOPIC = "05"` in RUN_PM_IN_WORKBENCH.py. It is a full analysis: it prints its own feasibility gate first and fits nothing unless that gate passes. Tested offline only, against synthetic data.

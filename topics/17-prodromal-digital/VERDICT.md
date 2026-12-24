@@ -8,3 +8,5 @@ literature has to be checked before any of it is rebuilt.
 **Analytic N [estimate]:** unknown, and the cell that would have answered it is gone. A fresh wear-and-diagnosis
 count has to be written first.
 **Worth publishing:** medium, and only with a genetic or cognitive layer the published work lacks.
+
+CODE: `V17_prodromal_counts.py` at the repo root, run with `STAGE = "topic"` and `TOPIC = "17"` in RUN_PM_IN_WORKBENCH.py. It is a counting cell: it prints the numbers and the conditions for abandoning this topic, and fits nothing. Tested offline only, against synthetic data.

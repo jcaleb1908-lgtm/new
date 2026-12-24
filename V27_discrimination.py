@@ -1,0 +1,118 @@
+##### BEGIN V27: healthcare discrimination and uncontrolled hypertension or diabetes (TOPICS.md 27) #####
+# Close prior work exists in All of Us on perceived discrimination and health outcomes (J Gen Intern Med 2025,
+# 10.1007/s11606-025-09627-y), so this needs a clinical outcome that work did not use. Measured control, from
+# blood pressure and HbA1c rather than self-report, is that outcome.
+#
+# The timing problem is structural and is printed with every table: the social-determinants survey is answered
+# once, after enrolment, so a discrimination answer cannot be a baseline confounder for a measurement taken
+# earlier. Nothing here is called a baseline-adjusted effect.
+import numpy as np
+import pandas as pd
+
+import aou_core as C
+import designs as D
+import extract as X
+import pmcore as P
+
+C.begin("V27", "Healthcare discrimination and uncontrolled hypertension or diabetes")
+# What this topic needs from the CDR, and nothing more. ensure() reuses whatever a previous run in
+# this workspace already saved and queries only the gap, so the same cell works after P01 in the
+# screening workspace (querying nothing) and alone in a workspace of its own.
+NEEDS = X.needs(dx=["htn", "dm", "htn", "dm", "ckd", "cvd", "obesity", "depression"],
+                 labs=["hba1c"],
+                 pm=True,
+                 survey=True)
+STATE = X.ensure(NEEDS, globals().get("RUN_CONTROL", {}), label="topic 27, discrimination")
+OUT = {}
+TIMING = ("The social-determinants survey is answered once, after enrolment, so this is a labelled association "
+          "and not a baseline-adjusted effect. The survey answer may post-date the measurement it is set beside.")
+
+
+def p_label():
+    survey = STATE["survey"]
+    if survey is None or not len(survey):
+        print("V27: STOP - no survey answers were extracted.")
+        return
+    roles = C.load_state("survey_roles", internal=False, required=False)
+    C.show("1", "Which survey roles P00 recorded for this CDR",
+           roles if roles is not None and len(roles) else pd.DataFrame({"role": ["(none recorded)"]}), counts=[],
+           note="Roles come from P00's survey inventory, matched on the question text, because the question codes "
+                "in the topic file are unverified.")
+    disc = survey.loc[survey["question_code"].astype(str).str.contains("|".join(
+        [r"discriminat", r"treated with less courtesy", r"treated with less respect", r"poorer service"]),
+        case=False, na=False)] if "question_code" in survey.columns else pd.DataFrame()
+    if not len(disc):
+        txt = survey.get("question", pd.Series(dtype=str)).astype(str)
+        disc = survey.loc[txt.str.contains(r"discriminat|less courtesy|less respect|poorer service",
+                                           case=False, na=False)]
+    if not len(disc):
+        print("V27: STOP - no discrimination question was found in the extracted survey answers. "
+              "Check P00's survey inventory for the question text this CDR uses.")
+        return
+    reported = disc.loc[~disc["answer_code"].astype(str).isin(P.SKIP_CODES)]
+    flag = reported.groupby("person_id")["answer"].apply(
+        lambda s: int(s.astype(str).str.contains(r"yes|some ?of the time|most|always|often",
+                                                 case=False, na=False).any()))
+    OUT["disc"] = flag
+    C.show("2", "Who answered the discrimination question",
+           pd.DataFrame([{"answered": int(flag.size), "reported discrimination": int(flag.sum())}]),
+           counts=["answered", "reported discrimination"], note=TIMING)
+C.part("1 the label", p_label)
+
+
+def p_control():
+    flag = OUT.get("disc")
+    if flag is None:
+        return
+    pm, labs = STATE.get("pm"), STATE.get("labs")
+    f = pd.DataFrame(index=pd.Index(sorted(flag.index), name="person_id"))
+    f["reported_discrimination"] = flag.reindex(f.index).fillna(0).astype(int)
+    uncontrolled = pd.Series(np.nan, index=f.index, dtype=float)
+    if pm is not None and len(pm):
+        w = pm.set_index("person_id") if "person_id" in pm.columns else pm
+        sbp = pd.to_numeric(w.reindex(f.index).get("sbp"), errors="coerce")
+        dbp = pd.to_numeric(w.reindex(f.index).get("dbp"), errors="coerce")
+        if sbp is not None and sbp.notna().any():
+            uncontrolled = ((sbp >= P.HTN_BP[0]) | (dbp >= P.HTN_BP[1])).astype(float)
+    if labs is not None and len(labs):
+        key = "set_key" if "set_key" in labs.columns else "lab"
+        a1c = labs.loc[labs[key].astype(str) == "hba1c"].groupby("person_id")["v"].max()
+        high_a1c = (pd.to_numeric(a1c.reindex(f.index), errors="coerce") >= 8.0).astype(float)
+        uncontrolled = pd.concat([uncontrolled, high_a1c], axis=1).max(axis=1)
+    f["uncontrolled"] = uncontrolled
+    htn_or_dm = D._any_first(STATE["dx"], ["htn", "dm"]).reindex(f.index).notna()
+    g = f.loc[htn_or_dm & f["uncontrolled"].notna()].copy()
+    g["uncontrolled"] = g["uncontrolled"].astype(int)
+    C.show("3", "People with hypertension or diabetes and a usable control measure",
+           C.flow_mask([("answered the question", len(f)), ("has hypertension or diabetes", int(htn_or_dm.sum())),
+                        ("and a blood pressure or HbA1c value", len(g)),
+                        ("uncontrolled", int(g["uncontrolled"].sum()))]), counts=["n"],
+           note=f"Uncontrolled means blood pressure at or above {P.HTN_BP[0]}/{P.HTN_BP[1]} or HbA1c at or above "
+                "8.0 percent. " + TIMING)
+    cov = D.covariates(g.index, STATE["persons"], STATE["dx"], STATE.get("pm"))
+    OUT["g"] = g.join(cov)
+    t, ok = D.gate(OUT["g"].assign(event=g["uncontrolled"]), "uncontrolled hypertension or diabetes",
+                   n_params=8, exposure="reported_discrimination")
+    C.show("4", "Feasibility gate", t, counts=["population", "exposed", "events"])
+    OUT["ok"] = ok
+C.part("2 measured control", p_control)
+
+
+def p_fit():
+    g, ok = OUT.get("g"), OUT.get("ok")
+    if g is None or not ok:
+        print("V27: nothing fitted.")
+        return
+    g = g.assign(race_ethnicity=D.race_ethnicity_series(
+        g.index, STATE["persons"], STATE.get("survey"),
+        C.load_state("survey_roles", internal=False, required=False)))
+    covs = [c for c in ("sex", "race_ethnicity", "hx_ckd", "hx_obesity") if c in g]
+    res, _ = P.fit_poisson_pr(g, "uncontrolled", "reported_discrimination", covs=covs,
+                              numeric=["age"] if "age" in g else [])
+    C.show("5", "Uncontrolled hypertension or diabetes where discrimination was reported",
+           pd.DataFrame([res]).drop(columns=["dropped_constant"], errors="ignore"), counts=["n", "events"],
+           note="Prevalence ratio, because being uncontrolled is common and an odds ratio would overstate it. "
+                + TIMING)
+C.part("3 the association", p_fit)
+C.end()
+##### END V27 #####
