@@ -98,6 +98,9 @@ dx_rows.append(dx_block("cvd", None, 450, extra=rng.random(N) < 0.07))
 dx_rows.append(dx_block("dementia", None, 500, extra=rng.random(N) < p_neuro))
 dx_rows.append(dx_block("stroke", None, 520, extra=rng.random(N) < p_neuro))
 dx_rows.append(dx_block("hf", None, 540, extra=rng.random(N) < p_hf))
+# White matter disease on imaging: topic 24 counts it beside stroke, and a family nobody plants is a family whose
+# branch the suite never runs with anybody in it.
+dx_rows.append(dx_block("white_matter", None, 530, extra=rng.random(N) < 0.04))
 # Neuropathy: raised in the non-biologic arm, so V11 has something to find.
 p_neuropathy = np.where(rng.random(N) < 0.5, 0.06, 0.06)
 dx_rows.append(dx_block("neuropathy", None, 600, extra=rng.random(N) < p_neuropathy))
@@ -187,7 +190,7 @@ CELLS = ("P02_counts",
          "V01_cholecystectomy", "V02_postop_opioid_counts", "V03_fnd_counts", "V05_ms_cardiometabolic",
          "V09_fib4_gap", "V10_zoster_phn", "V11_derm_neuropathy", "V15_sickle_trait_counts",
          "P00R_resources", "P00C_capability", "V17_prodromal_counts", "V21_glp1_vs_sglt2",
-         "V23_penetrance_counts", "V25_ibd_delay",
+         "V23_penetrance_counts", "V24_notch3_counts", "V25_ibd_delay",
          "V26_sglt2_vs_dpp4", "V27_discrimination", "V29_central_obesity",
          "V34_biospecimen", "V36_apoe_counts", "V37_slc16a11_counts")
 fails, reached = [], {}

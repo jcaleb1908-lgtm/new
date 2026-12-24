@@ -86,8 +86,27 @@ def answer(label, params, pid, t0, rng):
              ("2-1-C-T", "APOB", '["rs5742904"]', '["pathogenic"]', '"p.Arg3527Gln"', 300, 4)]
         r += [(f"19-{i}-C-T", "LDLR", "null", '["pathogenic"]', '"p.Y"', int(i % 30) + 1, 0) for i in range(60)]
         return pd.DataFrame(r, columns=["vid", "gene", "rsid", "clinvar", "protein", "carriers", "carriers_afr"])
-    if label == "carriers by person":
-        return pd.concat([pd.DataFrame({"vid": v, "person_id": pid[pick(0.03 if v.startswith("18") else 0.0005)]})
+    if label == "NOTCH3 variants":
+        # Positions are taken from reference/NOTCH3_EGFr.tsv itself, so this fixture cannot drift from the file the
+        # cell reads: one variant inside the first repeat, one inside a late repeat, one past the last one.
+        import os
+        dom = pd.read_csv(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                                       "reference", "NOTCH3_EGFr.tsv"), sep="\t", comment="#")
+        early = int(dom.loc[dom["egfr"].eq(1), "start_aa"].iloc[0]) + 2
+        late = int(dom.loc[dom["egfr"].eq(20), "start_aa"].iloc[0]) + 1
+        outside = int(dom["end_aa"].max()) + 40
+        r = [(f"19-a-C-T", f'"p.Arg{early}Cys"', '["rs1"]', '["pathogenic"]', "null", 400),      # the exposure, 1-6
+             (f"19-b-G-A", f'"p.Cys{early + 4}Tyr"', "null", "null", "null", 150),               # the exposure, 1-6
+             (f"19-c-G-A", f'"p.Arg{late}Cys"', "null", "null", "null", 900),                   # the exposure, 7-34
+             (f"19-d-C-G", f'"p.Arg{outside}Cys"', "null", "null", "null", 300),                # cysteine, outside
+             (f"19-e-A-G", f'"p.Arg{early + 8}His"', "null", "null", "null", 2_000),            # missense, no cysteine
+             (f"19-f-C-T", f'"p.Arg{early + 12}Ter"', "null", "null", "null", 60),              # truncating
+             (f"19-g-CA-C", f'"p.Cys{early + 20}fs"', "null", "null", "null", 25),              # truncating
+             (f"19-h-C-T", '"c.1234+5G>A"', "null", "null", "null", 5_000)]                     # not classifiable
+        return pd.DataFrame(r, columns=["vid", "protein", "rsid", "clinvar", "consequence", "carriers"])
+    if label in ("carriers by person", "NOTCH3 carriers by person"):
+        return pd.concat([pd.DataFrame({"vid": v, "person_id": pid[pick(0.03 if v.startswith("18") or
+                                                                        v.startswith("19-a") else 0.0005)]})
                           for v in prm["vids"]], ignore_index=True)
     if label.startswith("environment shape"):
         return pd.DataFrame({"n_rows": [n], "persons": [n], "time_points": [2]})
