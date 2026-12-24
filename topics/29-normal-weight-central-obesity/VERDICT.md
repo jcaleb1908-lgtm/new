@@ -20,3 +20,24 @@ people who are obese by BMI. The three-group table says the opposite: 3.9 percen
 normal waist-to-hip have an event, against 7.3 percent of the normal-BMI high-waist group and 9.4 percent of the
 obese group. The primary contrast is now inside normal BMI only (table 4b). **Re-run.** The November 2026
 waist-to-height preprint still has to be read before writing this up.
+
+## Second run, 2026-12-24 (fixed code, CDR v9 `C2025Q4R6`, UTI workspace)
+
+Table 4b arrived and reversed the reading, as expected. Within normal BMI only, high waist-to-hip against normal
+waist-to-hip: **PR 1.186 (1.122-1.253)** on 107,610 people and 5,305 events. The old contrast against everyone
+else measured (PR 0.875) was comparing normal-weight people with a group that is mostly obese by BMI, and is kept
+only to show that it answers a different question.
+
+The three groups side by side: normal BMI and normal waist-to-hip 3.9% with an event, normal BMI and high
+waist-to-hip 7.3%, obese by BMI 9.4% - the middle row sits far closer to the bottom one, which is this topic's
+whole claim.
+
+**Table 4b reads `not_estimable`** for the same reason topic 21 did, a thin gender-identity level, now fixed in
+`design()`. Re-run before quoting the 1.186. The November 2026 All of Us waist-to-height preprint overlaps the
+framing and has to be read first.
+
+## Third run, 2026-12-24 (after the pooling and adjustment fixes)
+
+Table 4b is `estimated` now: **PR 1.186 (1.122-1.253)** within normal BMI, on 107,610 people and 5,305 events.
+The number did not move when the thin level was pooled, which is what should happen when the diverged term was a
+nuisance dummy. The three body-shape groups are unchanged: 3.9%, 7.3%, 9.4%.

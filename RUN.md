@@ -107,7 +107,7 @@ One row per topic: population, exposed, events, verdict. Read a row in this orde
 
 Two more traps. An event is the first code after the start date, so an old illness coded late counts as new. And a very
 large row means common codes, not a good question: novelty is judged in the topic's VERDICT.md. Topics 17, 18, 23, 34,
-36 and 37 were not in this table; both are now decided and removed.
+36 and 37 are not in this table: their own cells print the decision, and in RUTI that decision was ABANDON for want of local ancestry. They are parked for the workspace that has it.
 
 ## What the first real run decided (2026-12-24)
 
@@ -116,11 +116,12 @@ floor, so nothing was abandoned for want of people. What the run settled, and wh
 
 **Decided by the data, and final:**
 
-- **18, 36 and 37** are decided and **removed from this repo** (2026-12-24, at Jonathan's request). 18 stopped
-  because the CHEL area tables hold one row per hex area per release and the location history has 94 distinct
-  dates, where a trigger study needs a value per day - no workspace fixes that. 36 and 37 stopped because no
-  local-ancestry asset is loaded here. Their reasons are in TOPICS.md's ruled-out table and their cells are in git
-  history at `7ab6fbb`, so 36 and 37 can come back in a workspace that has local ancestry.
+- **18 is removed** (2026-12-24): the CHEL area tables hold one row per hex area per release and the location
+  history has 94 distinct dates, where a trigger study needs a value per day. No workspace fixes that, so it is in
+  TOPICS.md's ruled-out table with the rest.
+- **36 and 37 are parked, not dropped.** Both printed ABANDON here because RUTI has no local-ancestry asset, which
+  is the cell doing its job for RUTI and says nothing about a workspace where that data is loaded. Their cells and
+  folders are in the repo and they belong with the other parked topics below.
 - **17** Parkinson's is thin (between 50 and 99 usable wearable records before the first code); dementia with
   Alzheimer's included clears the floor and is worth a protocol. Fitbit carries it, HealthKit alone does not.
 - **34** a null result: roughly four in five of each disease cohort have a documented plasma or serum specimen, and
@@ -158,8 +159,115 @@ floor, so nothing was abandoned for want of people. What the run settled, and wh
 for 21, 25 or 26; the propensity weights are computed and their balance printed, but the outcome models are not
 weighted; and in 21 `hx_dm` is still imbalanced after weighting.
 
-**What to run again, in this order:** 27 (the fix changes the answer), 26 and 21 (for table 5b), 23 (for tables 5
-and 6), 29 (for table 4b), 02 and 11.
+**Run again:** nothing. The third run (27, 29, 21, 26, 11) closed the last of it - every fit is `estimated`, and
+topic 26's apparent harm turned out to be calendar time. What remains is per topic and is in its own verdict file.
+
+## What the third run settled (2026-12-24, five topics)
+
+| Topic | Result |
+| --- | --- |
+| **26 SGLT2 vs DPP-4** | **Resolved to a null.** PR 0.973, IRR 0.999, HR 0.973, and the well-observed subset agrees (PR 0.966, IRR 1.000). The HR of 1.197 was the missing index year, not harm |
+| **21 GLP-1 vs SGLT2** | All three `estimated` and agreeing: PR 0.834, IRR 0.869, HR 0.865 |
+| **29 central obesity** | Table 4b `estimated`: PR 1.186 (1.122-1.253). The estimate did not move when the thin level was pooled, which is what should happen |
+| **11 derm biologics** | Unchanged null, and table 6 now says why it is empty: `not_fitted:LinAlgError Singular matrix` |
+| **27 discrimination** | Unchanged: PR 1.008 (0.991-1.025) on 91,625 |
+
+Nothing in that run is `not_estimable`, and no count of 1 to 20 appears in any of its tables.
+
+## What the second run settled (2026-12-24, after the fixes)
+
+All nineteen cells ran again on the fixed code and **not one part failed**: topics 23 and 34, which had each lost
+a part in the first run, came back whole.
+
+| Topic | Where it stands now |
+| --- | --- |
+| **23 TTR / FH recognition** | **The lead.** 3,941 V142I carriers, 2,572 with EHR; 315 with heart failure, of whom 44 have an amyloidosis code; 62 carriers with amyloidosis in all. FH: 1,665 carriers, 331 with cardiovascular disease, 90 with an FH code. No Hail, one query away from a manuscript |
+| **27 discrimination** | A real null: PR 1.008 (0.991-1.025) on 91,625. The first run's null was an artefact; this one is the finding |
+| **29 central obesity** | Reversed by table 4b: PR 1.186 (1.122-1.253) within normal BMI. 3.9% / 7.3% / 9.4% across the three body-shape groups |
+| **21 GLP-1 vs SGLT2** | All three measures agree now: PR 0.833, IRR 0.869, HR 0.827. Still flagged not estimable by one thin gender-identity level, now fixed |
+| **26 SGLT2 vs DPP-4** | Still contradictory: IRR 1.000 against HR 1.197. Two of my own faults found and fixed (the Cox omitted the index year; the sensitivity analysis used a third model). Not for writing up until it is run again |
+| **11 derm biologics** | A clean null: PR 0.915, IRR 0.904, on 10,898 new users and 1,570 events. Its table 6 vanished silently; a failed Cox now reports itself |
+| **02 post-operative opioids** | Filter fixed: 38,853 operations, 11,738 opioid-naive, 6,355 with a record 90 days or more later. Persistence needs one small per-fill query |
+| **34 biospecimen** | Null confirmed, and table 4 now counts people per specimen kind instead of inventory rows |
+| 01, 03, 05, 09, 10, 15, 17 | Unchanged from the first run, which is the point: the fixes touched only what was wrong |
+
+**What the fixes were, this round.** Pooling a rare covariate level by size was not enough: a level can clear 50
+people and still separate, because what breaks a dummy is the smaller of its two outcome cells. `design()` now
+pools on the outcome, and a pooled level that is still thin joins the reference level rather than carrying a dummy
+of its own. A Cox model whose robust standard errors come back non-finite falls back to model-based standard
+errors and says so, instead of being condemned as divergent. Table 6 adjusts for the same covariates as tables 5
+and 5b. A Cox fit that raises prints a table saying so. `P02`'s shared denominators are rounded to the nearest
+hundred, because suppressing them printed `<=20` for a column covering nearly everybody - the opposite of the
+truth. `pr_table`'s divergence column is renamed `divergent_count`, since it holds a count where the fit functions
+put names.
+
+## Where each project lives
+
+RUTI was the screen, not the study. Every idea below was taken as far as this workspace can take it; what each one
+carries into its own workspace is listed here. The cell is the frame to build on, the verdict file is the running
+record, and the run folders hold the masked tables the counts came from.
+
+Everything is under `<bucket>/new_runs/` in the Workbench, and the shared extraction every topic reads is
+`<bucket>/new_runs/shared/state` (participant-level, `_INTERNAL`, never copied out). Every cell needs
+`aou_core.py`, `pmcore.py` and `extract.py`; the arm-comparison cells also need `designs.py`; the genomics cells
+also need `genocore.py` and `wbres.py`.
+
+### Passed the screen - ready for their own workspace
+
+| Topic | Cell | Folder | Masked tables from here |
+| --- | --- | --- | --- |
+| 23 TTR / FH recognition | `V23_penetrance_counts.py` | `topics/23-ttr-fh-penetrance/` | `topic23/`, `topic23_r2/` |
+| 27 discrimination and control | `V27_discrimination.py` | `topics/27-discrimination-control/` | `topic27/`, `topic27_r2/`, `topic27_r3/` |
+| 29 normal-weight central obesity | `V29_central_obesity.py` | `topics/29-normal-weight-central-obesity/` | `topic29/`, `topic29_r2/`, `topic29_r3/` |
+| 21 GLP-1 vs SGLT2 | `V21_glp1_vs_sglt2.py` | `topics/21-glp1-vs-sglt2-target-trial/` | `topic21/`, `topic21_r2/`, `topic21_r3/` |
+| 26 SGLT2 vs DPP-4 | `V26_sglt2_vs_dpp4.py` | `topics/26-sglt2-vs-dpp4-target-trial/` | `topic26/`, `topic26_r2/`, `topic26_r3/` |
+| 11 derm biologics and neuropathy | `V11_derm_neuropathy.py` | `topics/11-psoriasis-neuropathy/` (+ `VERDICT-models.md`) | `topic11/`, `topic11_r2/`, `topic11_r3/` |
+| 34 biospecimen representation | `V34_biospecimen.py` | `topics/34-biospecimen-equity/` (+ two model files) | `topic34/`, `topic34_r2/` |
+| 01 cholecystectomy pathways | `V01_cholecystectomy.py` | `topics/01-cholecystectomy-pathways/` | `topic01/`, `topic01_r2/` |
+| 03 functional neurological disorder | `V03_fnd_counts.py` | `topics/03-fnd-diagnostic-odyssey/` | `topic03/`, `topic03_r2/` |
+| 05 multiple sclerosis | `V05_ms_cardiometabolic.py` | `topics/05-ms-cardiometabolic/` | `topic05/`, `topic05_r2/` |
+| 09 FIB-4 care gap | `V09_fib4_gap.py` | `topics/09-fib4-fibrosis/` (+ `VERDICT-models.md`) | `topic09/`, `topic09_r2/` |
+| 10 zoster and PHN | `V10_zoster_phn.py` | `topics/10-zoster-phn/` (+ `VERDICT-models.md`) | `topic10/`, `topic10_r2/` |
+| 25 IBD diagnostic delay | `V25_ibd_delay.py` | `topics/25-ibd-diagnostic-delay/` | `topic25/`, `topic25_r2/` |
+| 17 prodromal wearables | `V17_prodromal_counts.py` | `topics/17-prodromal-digital/` | `topic17/`, `topic17_r2/` |
+| 02 post-operative opioids | `V02_postop_opioid_counts.py` | `topics/02-persistent-postop-opioid/` | `topic02/`, `topic02_r2/` |
+
+### Parked - the screen says yes, this workspace cannot run them
+
+| Topic | Cell | Folder | What its own workspace must have |
+| --- | --- | --- | --- |
+| 15 sickle cell trait | `V15_sickle_trait_counts.py` | `topics/15-sickle-cell-trait/` | Zygosity at rs334: the annotation table counts carriers, it does not say who is homozygous |
+| 36 APOE ε4 × local ancestry | `V36_apoe_counts.py` | `topics/36-apoe-local-ancestry/` | The local-ancestry call per haplotype, phased with rs429358 and rs7412 |
+| 37 SLC16A11 \| PNPLA3 | `V37_slc16a11_counts.py` | `topics/37-slc16a11-pnpla3/` | Local ancestry, and phase across the five-SNP haplotype |
+| 19 CPIC mismatch audit | none yet | `topics/19-cpic-local-ancestry/` | Star alleles (CYP2D6 needs copy number) and local ancestry |
+| 20 mtDNA and microvascular disease | none yet | `topics/20-mtdna-microvascular/` | An mtDNA or heteroplasmy table; heteroplasmy itself needs Hail |
+| 24 NOTCH3 (CADASIL) | none yet | `topics/24-notch3-cadasil/` | Nothing new to load: V23's carrier query plus curated EGFr-domain variants |
+
+Shared across all of them: `RUN_PM_IN_WORKBENCH.py` (the only cell pasted into a notebook), `P00_probe.py`,
+`P00R_resources.py`, `P00C_capability.py`, `P00G_parked_gate.py`, `P01_extract.py`, `P02_counts.py`, and the masked
+tables in `resources/`, `extract/` and `extract_r2/`.
+
+### One cell starts every parked topic
+
+In the workspace that was supposed to have a parked topic's data, the first and only thing to paste is the gate.
+It checks, and then it acts:
+
+```python
+REPO = "/home/jupyter/repos/new"; BUCKET = "<that workspace's own bucket>"; MAX_GIB = 300
+STAGE = "parked"; TOPIC = "36"; NOTEBOOK = "parked36"
+exec(open(f"{REPO}/RUN_PM_IN_WORKBENCH.py").read())
+```
+
+| It prints | What it means | What happens |
+| --- | --- | --- |
+| `GO` | every asset that topic needs is loaded here | it runs the topic's own cell next, in the same pass |
+| `INDEX` | part of it is here, or a loaded name is close to what is missing | nothing is run; tables 2-4 are the index of what this workspace does hold, for a person to read |
+| `DROPPED` | none of it is here and no name comes close | the topic is written off: a dated block goes into its `VERDICT.md` with the evidence, and the commit command is printed |
+| `INCONCLUSIVE` | the probe listed nothing at all | nothing is decided. Mount the bucket and run `STAGE = "resources"` first |
+
+It queries nothing, so it costs nothing, and it deletes nothing - a drop is a paragraph in a file that `git diff`
+can show. What each topic needs lives in `topicmap.py`, which the runner, `P00C_capability.py` and the gate all
+read, so they cannot disagree.
 
 ## The genomics workspace, after RUTI
 
@@ -183,9 +291,12 @@ named asset, or data-is-here-but-the-exposure-needs-more-than-BigQuery. It is th
 | 19 CPIC mismatch by local ancestry | Star alleles (CYP2D6 needs copy number) **and** local ancestry. No cell yet |
 | 20 mtDNA and microvascular disease | An mtDNA or heteroplasmy table; heteroplasmy itself needs Hail. No cell yet |
 | 24 NOTCH3 (CADASIL) penetrance | Nothing new to load: it needs V23's fixed carrier query to come back, then curated cysteine-altering EGFr-domain variants |
+| 36 APOE ε4 × local ancestry | The local-ancestry call per haplotype, phased with rs429358 and rs7412. `V36_apoe_counts.py` prints the coverage and the smallest detectable difference before anything is fitted |
+| 37 SLC16A11 conditional on PNPLA3 | The same local-ancestry asset, plus phase for the five-SNP haplotype, which `cb_variant_to_person` does not carry. `V37_slc16a11_counts.py` counts the liver cases and the ancestry coverage |
 
-If that workspace has local ancestry, topics 36 and 37 are revivable from git history (`7ab6fbb`) in one command:
-`git checkout 7ab6fbb -- V36_apoe_counts.py V37_slc16a11_counts.py topics/36-apoe-local-ancestry topics/37-slc16a11-pnpla3`.
+Each of the six has a folder under `topics/`, and four of them (15, 23's sibling 24 aside, 36, 37) already have a
+counting cell written. Run `STAGE = "capability"` first in each workspace: it says which of them that workspace can
+actually answer before any query is paid for.
 
 ## Stage 2, what a standalone run costs
 
@@ -216,7 +327,7 @@ A diagnosis fetch is three tables, not one, because a condition code can sit in 
 | 34 | `V34_biospecimen.py` | Whether demographic representation holds from an EHR disease cohort to the subset with usable plasma. If Stage C is roughly Stage A, this is an operations check, not a study, and it dies |
 
 Topic 34 was the lead and has reported: a null, with the pre-diagnostic specimens as what is left to write.
-Topics 36 and 37, the other two go-or-no-go cells, are decided and removed.
+Topics 36 and 37, the other two go-or-no-go cells, answered for RUTI only: no local-ancestry asset here, so both printed ABANDON. They are parked for their own workspace, where that data is loaded.
 
 ### The full analyses
 
