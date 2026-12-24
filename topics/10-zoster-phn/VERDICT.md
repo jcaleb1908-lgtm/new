@@ -7,3 +7,12 @@ coverage, and All of Us captures only vaccines given inside contributing systems
 **Worth publishing:** low. The antiviral-timing and PHN half could stand alone if the counts are strong.
 
 CODE: `V10_zoster_phn.py` at the repo root, run with `STAGE = "topic"` and `TOPIC = "10"` in RUN_PM_IN_WORKBENCH.py. It is a full analysis: it prints its own feasibility gate first and fits nothing unless that gate passes. Tested offline only, against synthetic data.
+
+## First real run, 2026-12-24 (CDR v9 `C2025Q4R6`, UTI workspace)
+
+Ran. 17,706 people have a zoster code, 7,454 have an antiviral within three days, and about 500 have
+postherpetic neuralgia coded between 30 and 365 days afterwards. Black and Hispanic participants are treated early
+about 9 percent less often than White participants, adjusted. Early treatment is associated with MORE postherpetic
+neuralgia (ratio about 1.5), which is confounding by how fast someone sought care, not an effect: the people who
+present within 72 hours are the people whose pain was worst. **Still a go** for the treatment-timing half; the PHN
+half is a cautionary analysis at best, and should be written as one.

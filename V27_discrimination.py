@@ -38,25 +38,31 @@ def p_label():
            roles if roles is not None and len(roles) else pd.DataFrame({"role": ["(none recorded)"]}), counts=[],
            note="Roles come from P00's survey inventory, matched on the question text, because the question codes "
                 "in the topic file are unverified.")
-    disc = survey.loc[survey["question_code"].astype(str).str.contains("|".join(
-        [r"discriminat", r"treated with less courtesy", r"treated with less respect", r"poorer service"]),
-        case=False, na=False)] if "question_code" in survey.columns else pd.DataFrame()
+    # The healthcare items only (the sdoh_dms family), chosen by role. Until 2026-12-24 this searched for the question
+    # wording inside question_code, which holds codes such as "sdoh_dms_1", so on real data it could only stop.
+    codes = set() if roles is None or not len(roles) else set(
+        roles.loc[roles["role"].eq("discrim_hc"), "question_code"].astype(str))
+    disc = survey.loc[survey["question_code"].astype(str).isin(codes)]
     if not len(disc):
-        txt = survey.get("question", pd.Series(dtype=str)).astype(str)
-        disc = survey.loc[txt.str.contains(r"discriminat|less courtesy|less respect|poorer service",
-                                           case=False, na=False)]
-    if not len(disc):
-        print("V27: STOP - no discrimination question was found in the extracted survey answers. "
+        print("V27: STOP - no healthcare-discrimination question was found in the extracted survey answers. "
               "Check P00's survey inventory for the question text this CDR uses.")
         return
-    reported = disc.loc[~disc["answer_code"].astype(str).isin(P.SKIP_CODES)]
-    flag = reported.groupby("person_id")["answer"].apply(
-        lambda s: int(s.astype(str).str.contains(r"yes|some ?of the time|most|always|often",
-                                                 case=False, na=False).any()))
+    answered = disc.loc[~disc["answer_code"].astype(str).isin(P.SKIP_CODES)]
+    if not len(answered):
+        print("V27: STOP - every answer to the healthcare-discrimination questions is a skip.")
+        return
+    C.show("1b", "The answer levels, and which count as reporting discrimination",
+           answered.assign(counts_as_reported=answered["answer"].astype(str).str.strip().str.lower()
+                           .str.match(P.DISCRIM_REPORTED_RX))
+           .groupby(["answer", "counts_as_reported"])["person_id"].nunique().rename("persons").reset_index(),
+           counts=["persons"], note="One person can appear in several rows, once per item. 'Rarely' is not counted.")
+    flag = (answered["answer"].astype(str).str.strip().str.lower().str.match(P.DISCRIM_REPORTED_RX)
+            .groupby(answered["person_id"]).any().astype(int))
     OUT["disc"] = flag
     C.show("2", "Who answered the discrimination question",
            pd.DataFrame([{"answered": int(flag.size), "reported discrimination": int(flag.sum())}]),
-           counts=["answered", "reported discrimination"], note=TIMING)
+           counts=["answered", "reported discrimination"],
+           partitions=[("answered", "reported discrimination")], note=TIMING)
 C.part("1 the label", p_label)
 
 
@@ -67,17 +73,23 @@ def p_control():
     pm, labs = STATE.get("pm"), STATE.get("labs")
     f = pd.DataFrame(index=pd.Index(sorted(flag.index), name="person_id"))
     f["reported_discrimination"] = flag.reindex(f.index).fillna(0).astype(int)
+    # A person with no blood pressure and no HbA1c has no measured control status. Until 2026-12-24 the comparison
+    # `sbp >= 140` turned a missing value into False, so everyone unmeasured counted as controlled: nobody was
+    # dropped at the next step (table 3 excluded 0 people) and the association was diluted towards 1 by however many
+    # people that was. A missing measurement is now NaN, and NaN leaves the analysis.
     uncontrolled = pd.Series(np.nan, index=f.index, dtype=float)
     if pm is not None and len(pm):
         w = pm.set_index("person_id") if "person_id" in pm.columns else pm
         sbp = pd.to_numeric(w.reindex(f.index).get("sbp"), errors="coerce")
         dbp = pd.to_numeric(w.reindex(f.index).get("dbp"), errors="coerce")
         if sbp is not None and sbp.notna().any():
-            uncontrolled = ((sbp >= P.HTN_BP[0]) | (dbp >= P.HTN_BP[1])).astype(float)
+            have_bp = sbp.notna() & dbp.notna()
+            uncontrolled = ((sbp >= P.HTN_BP[0]) | (dbp >= P.HTN_BP[1])).astype(float).where(have_bp)
     if labs is not None and len(labs):
         key = "set_key" if "set_key" in labs.columns else "lab"
         a1c = labs.loc[labs[key].astype(str) == "hba1c"].groupby("person_id")["v"].max()
-        high_a1c = (pd.to_numeric(a1c.reindex(f.index), errors="coerce") >= 8.0).astype(float)
+        a1c = pd.to_numeric(a1c.reindex(f.index), errors="coerce")
+        high_a1c = a1c.ge(8.0).astype(float).where(a1c.notna())
         uncontrolled = pd.concat([uncontrolled, high_a1c], axis=1).max(axis=1)
     f["uncontrolled"] = uncontrolled
     htn_or_dm = D._any_first(STATE["dx"], ["htn", "dm"]).reindex(f.index).notna()
@@ -89,7 +101,13 @@ def p_control():
                         ("uncontrolled", int(g["uncontrolled"].sum()))]), counts=["n"],
            note=f"Uncontrolled means blood pressure at or above {P.HTN_BP[0]}/{P.HTN_BP[1]} or HbA1c at or above "
                 "8.0 percent. " + TIMING)
-    cov = D.covariates(g.index, STATE["persons"], STATE["dx"], STATE.get("pm"))
+    # Age and history at the enrolment measurement, or at the CDR cutoff for someone without one. Without an index
+    # date covariates() returns no age, and the model was silently unadjusted for it.
+    when = pd.Series(pd.Timestamp(P.CDR_CUTOFF), index=g.index)
+    if pm is not None and len(pm):
+        d0 = (pm.set_index("person_id") if "person_id" in pm.columns else pm)["pm_date"].reindex(g.index)
+        when = d0.where(d0.notna(), when)
+    cov = D.covariates(g.index, STATE["persons"], STATE["dx"], STATE.get("pm"), index=when)
     OUT["g"] = g.join(cov)
     t, ok = D.gate(OUT["g"].assign(event=g["uncontrolled"]), "uncontrolled hypertension or diabetes",
                    n_params=8, exposure="reported_discrimination")

@@ -26,7 +26,8 @@ from pathlib import Path
 REPO = Path(globals().get("REPO", Path.home() / "repos" / "new"))   # where this repo is cloned in the workspace
 CDR = globals().get("CDR", "wb-silky-artichoke-2408.C2025Q4R6")     # v9 Controlled Tier
 BUCKET = globals().get("BUCKET", "ruti_runs")   # workspace bucket resource; the run writes to new_runs/ inside it
-STAGE = globals().get("STAGE", "probe")         # "probe" = P00 | "counts" = P00, P01, P02 | "extract" = P01, P02
+STAGE = globals().get("STAGE", "probe")         # "resources" = what is loaded in the workspace, free | "probe" = P00
+                                                # and resources | "extract" = P01, P02 | "counts" = all of them
                                                 # | "topic" = one topic's own cell
 TOPIC = globals().get("TOPIC", "")              # with STAGE "topic": a topic number such as "34", or a cell name
 # Set NOTEBOOK to something unique when several notebooks run at the same time: each then writes its tables into
@@ -39,6 +40,7 @@ NOTEBOOK = globals().get("NOTEBOOK", "")
 PM_SRC_RX = globals().get("PM_SRC_RX", "")
 EHR_SRC_RX = globals().get("EHR_SRC_RX", r"^EHR site")   # src_id values counted as EHR (checked in P00)
 MAX_GIB = globals().get("MAX_GIB", 120)         # per-query scan guard; raise on purpose, never by habit
+REFRESH = globals().get("REFRESH", False)       # True = P01 fetches again what an earlier run already saved
 
 # One cell per surviving topic. Each reads P01's saved state, prints its own feasibility gate first, and fits
 # nothing unless that gate passes. The three go-or-no-go cells are V34, V36 and V37.
@@ -47,7 +49,8 @@ TOPIC_CELLS = {
     "03": "V03_fnd_counts",             "05": "V05_ms_cardiometabolic",
     "09": "V09_fib4_gap",               "10": "V10_zoster_phn",
     "11": "V11_derm_neuropathy",        "15": "V15_sickle_trait_counts",
-    "17": "V17_prodromal_counts",       "21": "V21_glp1_vs_sglt2",
+    "17": "V17_prodromal_counts",       "18": "V18_environment_counts",
+    "21": "V21_glp1_vs_sglt2",
     "23": "V23_penetrance_counts",      "25": "V25_ibd_delay",
     "26": "V26_sglt2_vs_dpp4",          "27": "V27_discrimination",
     "29": "V29_central_obesity",        "34": "V34_biospecimen",
@@ -60,23 +63,24 @@ if STAGE == "topic":
                          "\"V34_biospecimen\". The numbers are the keys of TOPIC_CELLS above.")
     CELLS = [_cell]
 else:
-    CELLS = {"probe": ["P00_probe"],
-             "counts": ["P00_probe", "P01_extract", "P02_counts"],
+    CELLS = {"resources": ["P00R_resources"],
+             "probe": ["P00_probe", "P00R_resources"],
+             "counts": ["P00_probe", "P00R_resources", "P01_extract", "P02_counts"],
              "extract": ["P01_extract", "P02_counts"]}[STAGE]
 RUN_CONTROL = {"new_run": CELLS[0] == "P00_probe", "pm_src_rx": PM_SRC_RX, "ehr_src_rx": EHR_SRC_RX,
-               "max_gib": MAX_GIB}
+               "max_gib": MAX_GIB, "refresh": REFRESH}
 
 if not (REPO / "pmcore.py").exists():
     raise SystemExit(f"STOPPED: {REPO / 'pmcore.py'} not found. Clone or update the repo in {REPO} first.")
 sys.path = [p for p in sys.path if not p.endswith("/new")]
 sys.path.insert(0, str(REPO))
-for _m in ("aou_core", "pmcore"):
+# Every module of this repo, not two of them: a `git pull` in a running kernel otherwise keeps the old extract.py.
+for _m in [f.stem for f in REPO.glob("*.py")]:
     sys.modules.pop(_m, None)
 import aou_core as C  # noqa: E402
 import pmcore as P  # noqa: E402
 
-CODE_HASH = hashlib.sha256(b"".join((REPO / f).read_bytes() for f in sorted(
-    x.name for x in REPO.glob("P0*.py")) + ["pmcore.py"])).hexdigest()[:12]
+CODE_HASH = hashlib.sha256(b"".join(f.read_bytes() for f in sorted(REPO.glob("*.py")))).hexdigest()[:12]
 C.CFG.update(project="PM-TOPICS", version=P.VERSION, hide_max=20, footnote_extra=f"code {CODE_HASH}")
 C.CFG["cdr"] = CDR or (C.resolve_resource("cdr") or "")
 if BUCKET:
@@ -92,6 +96,7 @@ if BUCKET:
     C.CFG["run_dir"] = str(root / (NOTEBOOK or "shared"))
     print("state folder:", C.CFG["state_dir"])
     print("this notebook writes its tables to:", C.CFG["run_dir"])
+C.CFG["own_bucket"] = BUCKET
 if not RUN_CONTROL["new_run"]:
     C.STATE["run"] = C.run_dir()
     print("continuing run folder", C.STATE["run"])
@@ -99,10 +104,14 @@ if not RUN_CONTROL["new_run"]:
 for cell in CELLS:
     print(f"\n==================== {cell} | code {CODE_HASH} ====================")
     exec(compile((REPO / f"{cell}.py").read_text(), cell, "exec"),
-         {"RUN_CONTROL": RUN_CONTROL, "CODE_HASH": CODE_HASH, "__name__": "__main__"})
+         {"RUN_CONTROL": {**RUN_CONTROL, "new_run": RUN_CONTROL["new_run"] and cell == "P00_probe"},
+          "CODE_HASH": CODE_HASH, "__name__": "__main__"})
+    # Stop here rather than after the loop. On 2026-12-24 P01 failed three parts, P02 then ran on what was missing and
+    # crashed with a FileNotFoundError that hid the real errors above it.
+    if C.STATE["failed"]:
+        raise RuntimeError(f"STOPPED after {cell}: failed parts: " + "; ".join(C.STATE["failed"])
+                           + ". The parts that worked are saved and will be reused; send the PART FAILED lines above.")
 
-if C.STATE["failed"]:
-    raise RuntimeError("STOPPED: failed parts: " + "; ".join(C.STATE["failed"]))
 out = C._run() / "tables" / "ALL_TABLES.txt"
 print(f"\nDone. Masked tables: {out}")
 print("Copy out ONLY that file. Never state/ or any file with _INTERNAL in its name.")

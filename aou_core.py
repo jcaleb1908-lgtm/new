@@ -223,8 +223,21 @@ def q(sql, prms=(), label="query", max_gib=None):
             out = job.to_dataframe(create_bqstorage_client=True)
         except Exception:
             out = job.to_dataframe(create_bqstorage_client=False)
-    print(f"   {label}: {len(out):,} rows in {time.time() - t0:.0f} s", flush=True)
+    print(f"   {label}: {rows_text(len(out))} rows in {time.time() - t0:.0f} s", flush=True)
     return out
+
+
+def rows_text(n):
+    """Row count for a log line. Many of these queries return one row per person, so an exact count here is a count of
+    participants printed outside show(): two of them side by side give away a small difference that the masked table
+    hides. Three significant figures is enough to see that a query worked."""
+    n = int(n)
+    if n == 0:
+        return "0"
+    if n <= hide_max():
+        return f"{hide_max()} or fewer"
+    k = max(len(str(n)) - 3, 0)
+    return f"about {int(round(n, -k)):,}" if k else f"about {int(round(n, -1)):,}"
 
 
 def resolve_resource(name):
@@ -530,9 +543,21 @@ def flow_mask(steps):
         if d is not None and 1 <= d <= hide_max():
             out.append({"step": label, "n": np.nan, "excluded": "<=20 (counted in the next shown step)"})
         else:
-            out.append({"step": label, "n": n, "excluded": "" if d is None else d})
+            # A step that counts a flag rather than removing people is not nested in the one above it: its difference
+            # is negative and means nothing, so no number is printed for it (topics 1 and 2 printed "-2136" and "-72"
+            # on 2026-12-24, which read as an exclusion and was not one).
+            out.append({"step": label, "n": n, "excluded": "" if d is None or d < 0 else d})
             last = n
     return pd.DataFrame(out)
+
+
+def coarse(s, step=100, floor=1000):
+    """Counts above `floor` rounded to the nearest `step`. Two availability counts side by side (systolic and
+    diastolic pressure, or two survey questions) can differ by 1 to 20 people, and that difference is a small cell
+    even though neither count is small; rounding removes it. Counts at or below `floor` are left alone so that
+    suppress() still hides the ones that are small in themselves."""
+    v = pd.to_numeric(pd.Series(s), errors="coerce")
+    return v.where(v.le(floor) | v.isna(), (v / step).round() * step).astype("Int64")
 
 
 def pctl(s, ps=(25, 50, 75)):
@@ -674,17 +699,36 @@ def in_windows(rec, W, date_col="date"):
 # =============================================================================
 # MODELS
 # =============================================================================
-def design(d, covs, cat_ref=None, numeric=()):
+POOLED_LEVEL = "other or not reported (pooled, under 50 people)"
+MIN_CELL = 50
+
+
+def design(d, covs, cat_ref=None, numeric=(), min_cell=MIN_CELL):
     """Design matrix: numeric covariates as is, others one-hot with the reference level dropped
-    (cat_ref[col], else the most frequent level). Returns (X, term names)."""
+    (cat_ref[col], else the most frequent level). Returns (X, term names).
+
+    A column named in `numeric` is a covariate even when `covs` leaves it out. Every topic cell called this with
+    covs=["sex", ...], numeric=["age"], and age was then in no model at all while the tables said "adjusted"
+    (found 2026-12-24, before any of them had run on real data)."""
     cat_ref = cat_ref or {}
+    covs = [c for c in numeric if c not in covs and c in d.columns] + list(covs)
     cols = []
     for c in covs:
         if c in numeric or (pd.api.types.is_numeric_dtype(d[c]) and c not in cat_ref):
             cols.append(pd.to_numeric(d[c], errors="coerce").astype(float).rename(c))
         else:
             v = d[c].astype(str)
+            # A level holding a handful of people separates perfectly: its dummy diverges, and M12 then makes the
+            # WHOLE fit not estimable. On 2026-12-24 that is what every arm-comparison cell reported, because of
+            # gender-identity levels with almost nobody in them. Rare levels are pooled into one named level, so the
+            # exposure stays estimable and the pooling is visible in the coefficient sheet.
+            vc = v.value_counts()
+            small = [lev for lev in vc.index if vc[lev] < min_cell]
+            if small and len(vc) > len(small):
+                v = v.where(~v.isin(small), POOLED_LEVEL)
             ref = cat_ref.get(c, v.value_counts().index[0])
+            if ref not in set(v):
+                ref = v.value_counts().index[0]
             for lev in sorted(set(v) - {ref}):
                 cols.append((v == lev).astype(float).rename(f"{c}[{lev}]"))
     X = pd.concat(cols, axis=1) if cols else pd.DataFrame(index=d.index)

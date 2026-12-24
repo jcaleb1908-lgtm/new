@@ -13,7 +13,6 @@ import pmcore as P
 import genocore as G
 
 C.begin("V37", "SLC16A11 and PNPLA3 on liver disease: counting cell")
-PROJECT = (C.CFG.get("cdr") or ".").split(".")[0]
 # What this topic needs from the CDR, and nothing more. ensure() reuses whatever a previous run in
 # this workspace already saved and queries only the gap, so the same cell works after P01 in the
 # screening workspace (querying nothing) and alone in a workspace of its own.
@@ -24,10 +23,10 @@ FOUND = {}
 
 
 def p_assets():
-    t = G.find_assets(PROJECT)
-    C.show("1", "Datasets in this project and the assets they look like", t, counts=[])
+    t = G.find_assets()
+    C.show("1", "What this workspace holds for each asset", t, counts=[])
     for asset in ("local_ancestry", "wgs_srwgs", "arrays", "variant_annotation"):
-        FOUND[asset] = t.loc[t["matches"].str.contains(asset, na=False), "dataset"].tolist()
+        FOUND[asset] = t.loc[t["asset"].eq(asset), "where"].tolist()
     C.show("2", "The loci this study rests on", pd.DataFrame([
         {"gene": g, "chromosome": v["chrom"], "build": v["build"], "what it needs": v["note"]}
         for g, v in G.LOCI.items() if g in ("SLC16A11", "PNPLA3")]), counts=[],
@@ -69,21 +68,12 @@ def p_coverage():
     c = C.load_state("v37_counts", internal=False)
     n_liver = int(c.iloc[0]["liver"])
     covered = np.nan
-    ds = FOUND.get("local_ancestry") or []
-    if ds:
-        tabs = G.list_tables(PROJECT, ds[0])
-        name = tabs["table_name"].astype(str)
-        pick = name[name.str.contains(r"particip|sample|manifest|person", case=False, regex=True)].tolist()
-        if pick:
-            cols = C.q(f"SELECT column_name FROM `{PROJECT}`.`{ds[0]}`.INFORMATION_SCHEMA.COLUMNS "
-                       f"WHERE table_name = '{pick[0]}'", [], "manifest columns")
-            lc = cols["column_name"].astype(str).str.lower().tolist()
-            pid = next((x for x in lc if x == "person_id" or x.endswith("person_id") or x == "research_id"), None)
-            if pid:
-                man = P.qn(f"SELECT DISTINCT {pid} AS person_id FROM `{PROJECT}`.`{ds[0]}`.`{pick[0]}`", [],
-                           "local ancestry participants", max_gib=RUN_CONTROL.get("max_gib", 120))
-                liver_ids = DX.loc[DX["set_key"].isin(["liver_dx", "cirrhosis"]), "person_id"].unique()
-                covered = int(pd.Index(man["person_id"]).intersection(pd.Index(liver_ids)).nunique())
+    tb = G.person_table("local_ancestry", r"particip|sample|manifest|person")
+    if tb:
+        man = P.qn(f"SELECT DISTINCT {tb.person} AS person_id FROM {tb.fq}", [],
+                   "local ancestry participants", max_gib=RUN_CONTROL.get("max_gib", 120))
+        liver_ids = DX.loc[DX["set_key"].isin(["liver_dx", "cirrhosis"]), "person_id"].unique()
+        covered = int(pd.Index(man["person_id"]).intersection(pd.Index(liver_ids)).nunique())
     share = G.LA_PARTICIPANTS_DOC / 535662
     C.show("4", "Liver-disease cases with a local-ancestry call", pd.DataFrame([{
         "liver_cases": n_liver, "with_local_ancestry": covered,

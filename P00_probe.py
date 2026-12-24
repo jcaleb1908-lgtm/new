@@ -30,15 +30,16 @@ def p_tables():
         "proteomics": r"prote|olink|somascan",
         "RNA-seq": r"rna|expression|transcript",
         "wearables": r"fitbit|activity_summary|sleep_|steps|heart_rate|apple",
-        "genomics helpers": r"vat|variant|ancestry|mt_?dna|lai",
+        "genomics helpers": r"(?<![a-z])vat(?![a-z])|variant|ancestry|mt_?dna|(?<![a-z])lai(?![a-z])",
     }
     rows = []
     for label, rx in probes.items():
         hit = [n for n in names if pd.Series([n]).str.contains(rx, case=False, regex=True).iloc[0]]
         rows.append({"modality": label, "tables_found": len(hit), "examples": ", ".join(hit[:6])})
     C.show("1", "Which modalities this CDR actually holds (table-name probe)", pd.DataFrame(rows), counts=[],
-           note="A modality with 0 tables cannot be studied here whatever a topic file says; a name match still has "
-                "to be opened before it is trusted.")
+           note="This is the CDR dataset ONLY. Biospecimen, HealthKit, CHEL, the variant annotation table and the "
+                "genomic files are separate workspace resources: a 0 here says nothing about them. Read the P00R "
+                "tables, which list every resource, before calling a modality absent.")
     C.save_state(pd.DataFrame({"table_name": names}), "tables", internal=False)
 C.part("1 tables", p_tables)
 
@@ -82,15 +83,12 @@ def p_survey():
     d = P.qn(P.SURVEY_INVENTORY_SQL, [C.S("rx", "STRING", P.SURVEY_SEARCH_RX)], "survey inventory",
              max_gib=RUN_CONTROL.get("max_gib", 60))
     C.save_state(d.drop(columns=["persons"]), "survey_inventory", internal=False)
-    roles = {}
-    for role, rx in P.SURVEY_ROLE_RX.items():
-        q = d.loc[d["question"].astype(str).str.contains(rx, case=False, regex=True),
-                  ["question_code", "question"]].drop_duplicates()
-        roles[role] = q["question_code"].tolist()
-        C.show(f"5_{role}", f"Questions matched to role '{role}'", q, counts=[])
-    C.save_state(pd.DataFrame([{"role": k, "question_code": c} for k, v in roles.items() for c in v]),
-                 "survey_roles", internal=False)
-    empty = [k for k, v in roles.items() if not v]
+    roles = P.survey_roles(d)
+    for role in P.SURVEY_ROLE_RX:
+        C.show(f"5_{role}", f"Questions matched to role '{role}'",
+               roles.loc[roles["role"].eq(role), ["question_code", "question"]], counts=[])
+    C.save_state(roles, "survey_roles", internal=False)
+    empty = [k for k in P.SURVEY_ROLE_RX if not roles["role"].eq(k).any()]
     if empty:
         print("NOTE: no question matched:", ", ".join(empty), "- analyses needing them will report as not feasible.")
     C.show("6", "Answers available per question (read the levels before the crosswalk is used)",

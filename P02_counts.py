@@ -84,7 +84,12 @@ def p_shared():
         "with_enrolment_measurements": 0 if ST["pm"] is None else ST["pm"]["person_id"].nunique(),
         "with_survey_answer": 0 if ST["survey"] is None else ST["survey"]["person_id"].nunique()}]),
         counts=["persons", "with_enrolment_date", "with_any_ehr_visit", "with_enrolment_measurements",
-                "with_survey_answer"])
+                "with_survey_answer"],
+        # Enrolment dates cover nearly everyone, so the total and this column shown together would give the small
+        # number of people without one.
+        partitions=[("persons", "with_enrolment_date"), ("persons", "with_survey_answer")],
+        note="with_enrolment_date reads <=20 when the number of people WITHOUT a date is 1 to 20: the cell is hidden "
+             "to protect that difference, it is not itself small.")
 C.part("1 shared denominators", p_shared)
 
 
@@ -118,15 +123,18 @@ def p_pm_topics():
         "exposed = normal BMI with a high waist-to-hip ratio; events = first diabetes code after the measurement day")
     sv = ST["survey"]
     roles = C.load_state("survey_roles", internal=False, required=False)
-    disc = 0
+    pop27 = disc = ev27 = 0
     if sv is not None and roles is not None and not roles.empty:
-        codes = roles.loc[roles["role"].isin(["discrim_hc", "discrim_day"]), "question_code"].astype(str)
-        disc = sv.loc[sv["question_code"].astype(str).isin(set(codes)), "person_id"].nunique()
-    dm_any = pd.Index(first("dx", "dm").index)
-    htn_any = pd.Index(htn_dx.index)
-    pop27 = int(pd.Index(idx.index).intersection(dm_any.union(htn_any)).nunique())
-    row(27, "Discrimination and uncontrolled hypertension or diabetes", pop27, int(disc), None,
-        "population = measured people with a hypertension or diabetes code; exposed = answered a discrimination item")
+        codes = roles.loc[roles["role"].eq("discrim_hc"), "question_code"].astype(str)
+        a = sv.loc[sv["question_code"].astype(str).isin(set(codes)) & ~sv["answer_code"].astype(str).isin(P.SKIP_CODES)]
+        yes = a.loc[a["answer"].astype(str).str.strip().str.lower().str.match(P.DISCRIM_REPORTED_RX), "person_id"]
+        ill = pd.Index(first("dx", "dm").index).union(pd.Index(htn_dx.index))
+        pop = pd.Index(a["person_id"].unique()).intersection(pd.Index(idx.index)).intersection(ill)
+        unc = pd.Index(idx.index[high.reindex(idx.index).fillna(False).astype(bool)])
+        pop27, disc, ev27 = len(pop), len(pop.intersection(pd.Index(yes.unique()))), len(pop.intersection(unc))
+    row(27, "Healthcare discrimination and uncontrolled hypertension or diabetes", int(pop27), int(disc), int(ev27),
+        "population = answered a healthcare-discrimination item, measured, with a hypertension or diabetes code; "
+        "exposed = reported it at least sometimes; events = high blood pressure at enrolment (HbA1c is added in V27)")
 C.part("2 enrolment-measurement topics", p_pm_topics)
 
 
@@ -137,11 +145,11 @@ def p_ehr_topics():
     pso, hs = first("dx", "psoriasis"), first("dx", "hs")
     derm = pd.concat([pso, hs]).groupby(level=0).min()
     bio = first("drug", "biologic_derm")
-    mig_after, mig_before = incident_after("migraine", derm)
+    mig_after, _ = incident_after("migraine", derm)
     neu_after, _ = incident_after("neuropathy", derm)
     row(11, "Psoriasis or hidradenitis and incident migraine or neuropathy", n_people(derm),
         int(pd.Index(bio.index).intersection(derm.index).nunique()), int(mig_after + neu_after),
-        f"{mig_before} had migraine before the skin diagnosis and are excluded as prevalent")
+        "people whose migraine code came before the skin diagnosis are prevalent and are not counted as events")
     # 10 zoster -> postherpetic neuralgia, antiviral timing
     z = first("dx", "zoster")
     av = first("drug", "zoster_antiviral")
@@ -219,7 +227,7 @@ def p_table():
            counts=["population", "exposed", "events"],
            note="A 'feasible' verdict here is a floor, not a design: misclassification, immortal time and "
                 "ascertainment still decide whether the question can be answered.")
-    C.save_state(t, "feasibility", internal=False)
+    C.save_state(t, "feasibility")          # unmasked counts, so the INTERNAL name
 C.part("4 the table", p_table)
 C.end()
 ##### END P02 #####
