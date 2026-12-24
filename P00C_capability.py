@@ -11,44 +11,14 @@ import pandas as pd
 
 import aou_core as C
 import genocore as G
+import topicmap as T
 import wbres as W
 
 C.begin("P00C", "what this workspace can run")
 
-# What each topic needs beyond the CDR's own clinical tables. An empty tuple means the OMOP tables and nothing else:
-# those topics run anywhere the CDR is loaded. The asset names are genocore.ASSETS, which is also what finds them.
-NEEDS = {
-    "01": ((), "cholecystectomy pathways"),
-    "02": ((), "post-operative opioids (counting cell)"),
-    "03": ((), "functional neurological disorder (counting cell)"),
-    "05": ((), "multiple sclerosis and cardiometabolic burden"),
-    "09": ((), "FIB-4 care gap"),
-    "10": ((), "zoster antiviral timing and PHN"),
-    "11": ((), "derm biologics and neuropathy"),
-    "21": ((), "GLP-1 vs SGLT2 target trial"),
-    "25": ((), "IBD diagnostic delay"),
-    "26": ((), "SGLT2 vs DPP-4 target trial"),
-    "27": ((), "discrimination and measured control"),
-    "29": ((), "normal-weight central obesity"),
-    "17": (("fitbit",), "wearables before a first diagnosis"),
-    "34": (("biospecimen",), "biospecimen representation"),
-    "23": (("variant_annotation", "wgs_srwgs"), "TTR, LDLR and APOB penetrance"),
-    "24": (("variant_annotation", "wgs_srwgs"), "NOTCH3 penetrance (no cell yet: variant curation first)"),
-    "15": (("wgs_srwgs", "variant_annotation"), "sickle cell trait (needs zygosity at rs334, not carrier status)"),
-    "19": (("wgs_srwgs", "local_ancestry"), "CPIC mismatch by local ancestry (no cell yet)"),
-    "36": (("local_ancestry", "wgs_srwgs", "cognitive"), "APOE e4 effect modification by local ancestry"),
-    "37": (("local_ancestry", "wgs_srwgs"), "SLC16A11 and liver disease, conditional on PNPLA3"),
-    "20": (("wgs_srwgs",), "mitochondrial DNA and microvascular disease (no cell yet; needs an mtDNA table)"),
-}
-# A topic needs more than a loaded table: these are the things only a bigger machine or more curation can give.
-BEYOND_BIGQUERY = {
-    "15": "zygosity per person at rs334: the annotation table counts carriers, it does not say who is homozygous",
-    "19": "star alleles, CYP2D6 copy number included: Hail on Dataproc",
-    "20": "heteroplasmy fraction from the sequence data: Hail on Dataproc",
-    "24": "cysteine-altering EGFr-domain curation of every NOTCH3 variant",
-    "36": "APOE's two SNPs phased with each other and with the ancestry call: the annotation table gives neither",
-    "37": "phase across five SNPs, which cb_variant_to_person does not carry",
-}
+# What each topic needs, and what no amount of loading fixes: both from topicmap.py, so this cell, the runner
+# and P00G cannot disagree. Topics with an empty tuple need the OMOP clinical tables and nothing else.
+NEEDS, BEYOND_BIGQUERY = T.NEEDS, T.BEYOND_BIGQUERY
 OUT = {}
 
 

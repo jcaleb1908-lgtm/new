@@ -244,8 +244,30 @@ also need `genocore.py` and `wbres.py`.
 | 24 NOTCH3 (CADASIL) | none yet | `topics/24-notch3-cadasil/` | Nothing new to load: V23's carrier query plus curated EGFr-domain variants |
 
 Shared across all of them: `RUN_PM_IN_WORKBENCH.py` (the only cell pasted into a notebook), `P00_probe.py`,
-`P00R_resources.py`, `P00C_capability.py`, `P01_extract.py`, `P02_counts.py`, and the masked tables in
-`resources/`, `extract/` and `extract_r2/`.
+`P00R_resources.py`, `P00C_capability.py`, `P00G_parked_gate.py`, `P01_extract.py`, `P02_counts.py`, and the masked
+tables in `resources/`, `extract/` and `extract_r2/`.
+
+### One cell starts every parked topic
+
+In the workspace that was supposed to have a parked topic's data, the first and only thing to paste is the gate.
+It checks, and then it acts:
+
+```python
+REPO = "/home/jupyter/repos/new"; BUCKET = "<that workspace's own bucket>"; MAX_GIB = 300
+STAGE = "parked"; TOPIC = "36"; NOTEBOOK = "parked36"
+exec(open(f"{REPO}/RUN_PM_IN_WORKBENCH.py").read())
+```
+
+| It prints | What it means | What happens |
+| --- | --- | --- |
+| `GO` | every asset that topic needs is loaded here | it runs the topic's own cell next, in the same pass |
+| `INDEX` | part of it is here, or a loaded name is close to what is missing | nothing is run; tables 2-4 are the index of what this workspace does hold, for a person to read |
+| `DROPPED` | none of it is here and no name comes close | the topic is written off: a dated block goes into its `VERDICT.md` with the evidence, and the commit command is printed |
+| `INCONCLUSIVE` | the probe listed nothing at all | nothing is decided. Mount the bucket and run `STAGE = "resources"` first |
+
+It queries nothing, so it costs nothing, and it deletes nothing - a drop is a paragraph in a file that `git diff`
+can show. What each topic needs lives in `topicmap.py`, which the runner, `P00C_capability.py` and the gate all
+read, so they cannot disagree.
 
 ## The genomics workspace, after RUTI
 
