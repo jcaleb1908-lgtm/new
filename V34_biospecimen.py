@@ -75,7 +75,12 @@ def p_discover():
             continue
         avail = [x for x in c if "avail" in x and ("plasma" in x or "serum" in x or "sample" in x or "dna" in x)]
         typ = next((x for x in c if "sample_type" in x or "specimen_type" in x), None)
-        dte = next((x for x in c if "collect" in x and ("date" in x or "time" in x)), None)
+        # A collection date is named "collection_date" in the All of Us inventory tables and "specimen_date" in
+        # the OMOP `specimen` table, which is where the probe found this CDR keeps it. Take either, in that
+        # order, because the pre-diagnostic window aim is only possible with one of them.
+        dte = (next((x for x in c if "collect" in x and ("date" in x or "time" in x)), None)
+               or next((x for x in c if x in ("specimen_date", "specimen_datetime")), None)
+               or next((x for x in c if x.endswith("_date") and "specimen" in x), None))
         C.show(f"3_{tb}", f"Columns of {d}.{tb}", g[["column_name", "data_type"]], counts=[])
         if picked is None and (avail or typ):
             picked = (d, tb, pid, typ, dte, avail)
