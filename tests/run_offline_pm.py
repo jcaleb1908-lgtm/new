@@ -51,7 +51,11 @@ for key, frac, offset in [("dm", .12, -400), ("psoriasis", .03, -900), ("hs", .0
                           ("fnd", .004, -200), ("cvd", .08, 400), ("liver_dx", .03, -100), ("hf", .05, 400),
                           ("parkinson", .02, -300), ("sle", .03, -600), ("alzheimer", .025, -200),
                           ("pancreatic_ca", .012, 300),
-                          ("dementia" if False else "stroke", .03, 400), ("pregnancy", .02, -3000)]:
+                          ("stroke", .03, 400), ("pregnancy", .02, -3000),
+                          ("dementia", .03, 500), ("ckd", .06, -400), ("obesity", .20, -500),
+                          ("depression", .14, -600), ("anxiety", .12, -600), ("cirrhosis", .01, -50),
+                          ("biliary_complication", .012, -250), ("dm_t1", .01, -800),
+                          ("nonbiologic_derm" if False else "esrd", .006, -100)]:
     s = rng.random(N) < frac
     dx_rows.append(pd.DataFrame({"person_id": pid[s], "set_key": key,
                                  "first_date": pm_date[s] + pd.Timedelta(days=offset),
@@ -61,7 +65,8 @@ drug_rows = []
 for key, frac, offset in [("antihypertensive", .28, -300), ("antidiabetic", .11, -200), ("statin", .22, -250),
                           ("glp1", .04, -150), ("sglt2", .03, -150), ("dpp4", .02, -150),
                           ("biologic_derm", .01, -400), ("zoster_antiviral", .03, -98),
-                          ("neuropathic_pain", .06, 300)]:
+                          ("neuropathic_pain", .06, 300), ("opioid", .09, 40),
+                          ("nonbiologic_derm", .012, -400)]:
     s = rng.random(N) < frac
     drug_rows.append(pd.DataFrame({"person_id": pid[s], "set_key": key,
                                    "first_date": pm_date[s] + pd.Timedelta(days=offset),
@@ -89,8 +94,12 @@ for role, code in q_codes.items():
                       "race": ["White", "Black or African American", "Asian"],
                       "ethnicity": ["Hispanic or Latino", "Not Hispanic or Latino"]}.get(role, ["Never", "Sometimes", "Often"]),
                      s.sum())
+    qtext = {"discrim_hc": "In the past year, were you treated with less courtesy than other people?",
+             "discrim_day": "Do you feel you have been discriminated against in day to day life?"}.get(
+                 role, f"survey question about {role}")
     sv_rows.append(pd.DataFrame({"person_id": pid[s], "question_code": code, "answer_code": "a" + role,
-                                 "answer": ans, "first_date": pm_date[s] + pd.Timedelta(days=60)}))
+                                 "question": qtext, "answer": ans,
+                                 "first_date": pm_date[s] + pd.Timedelta(days=60)}))
 survey = pd.concat(sv_rows, ignore_index=True)
 survey_roles = pd.DataFrame([{"role": r, "question_code": c} for r, c in q_codes.items()])
 
@@ -138,9 +147,13 @@ def _fake_bq(sql, params, label):
 
 C.CFG["q_override"] = _fake_bq
 
-for name, df, internal in [("persons", persons, True), ("pm", pm, True), ("dx", dx, True), ("px", pd.DataFrame(
-        {"person_id": pid[rng.random(N) < .02], "set_key": "cholecystectomy",
-         "first_date": pd.Timestamp("2020-01-01"), "last_date": pd.Timestamp("2020-01-01"), "n_records": 1}), True),
+for name, df, internal in [("persons", persons, True), ("pm", pm, True), ("dx", dx, True), ("px", pd.concat([
+        pd.DataFrame({"person_id": pid[rng.random(N) < .02], "set_key": "cholecystectomy",
+                      "first_date": pd.Timestamp("2020-01-01"), "last_date": pd.Timestamp("2020-01-01"),
+                      "n_records": 1}),
+        pd.DataFrame({"person_id": pid[rng.random(N) < .05], "set_key": "elective_surgery",
+                      "first_date": pd.Timestamp("2019-06-01"), "last_date": pd.Timestamp("2019-06-01"),
+                      "n_records": 1})], ignore_index=True), True),
         ("drug", drug, True), ("labs", labs, True), ("visits", visits, True), ("enroll", enroll, True),
         ("death", death, True), ("survey", survey, True), ("survey_roles", survey_roles, False)]:
     C.save_state(df, name, internal=internal)
@@ -148,7 +161,13 @@ for name, df, internal in [("persons", persons, True), ("pm", pm, True), ("dx", 
 C.CFG["q_override"] = _fake_bq
 RUN_CONTROL = {"new_run": False, "pm_src_rx": "x", "ehr_src_rx": "x", "max_gib": 1}
 fails = []
-for cell in ("P02_counts", "V34_biospecimen", "V36_apoe_counts", "V37_slc16a11_counts"):
+CELLS = ("P02_counts",
+         "V01_cholecystectomy", "V02_postop_opioid_counts", "V03_fnd_counts", "V05_ms_cardiometabolic",
+         "V09_fib4_gap", "V10_zoster_phn", "V11_derm_neuropathy", "V15_sickle_trait_counts",
+         "V17_prodromal_counts", "V21_glp1_vs_sglt2", "V23_penetrance_counts", "V25_ibd_delay",
+         "V26_sglt2_vs_dpp4", "V27_discrimination", "V29_central_obesity",
+         "V34_biospecimen", "V36_apoe_counts", "V37_slc16a11_counts")
+for cell in CELLS:
     path = os.path.join(ROOT, f"{cell}.py")
     if not os.path.exists(path):
         raise SystemExit(f"missing cell: {cell}")

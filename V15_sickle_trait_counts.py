@@ -1,0 +1,69 @@
+##### BEGIN V15 counting cell: sickle cell trait, cerebrovascular events and cognition (TOPICS.md 15) #####
+# Strong science, and the kit's own read was "wrong week": this is genotype-first, so it needs the variant table
+# or short-read WGS, and that means Hail on Dataproc rather than the ordinary app. This cell spends nothing on
+# genomics. It counts what the outcome side would have, finds whether the genomic assets are even present, and
+# prints the conditions that would make the study not worth starting.
+#
+# One thing to get right before anyone writes code against rs334: heterozygotes have sickle cell TRAIT and
+# homozygotes have sickle cell DISEASE. They are different cohorts with different risks, and a carrier flag that
+# does not read zygosity silently mixes them.
+import numpy as np
+import pandas as pd
+
+import aou_core as C
+import designs as D
+import genocore as G
+import pmcore as P
+
+C.begin("V15", "Sickle cell trait: counting cell")
+PROJECT = (C.CFG.get("cdr") or ".").split(".")[0]
+DX = C.load_state("dx")
+OUT = {}
+
+
+def p_assets():
+    t = G.find_assets(PROJECT)
+    C.show("1", "Datasets in this project and the assets they look like", t, counts=[])
+    OUT["has_wgs"] = bool(t["matches"].str.contains("wgs_srwgs", na=False).any())
+    OUT["has_cog"] = bool(t["matches"].str.contains("cognitive", na=False).any())
+    C.show("2", "The loci this study rests on", pd.DataFrame([
+        dict(locus=k, **{kk: vv for kk, vv in v.items()})
+        for k, v in G.LOCI.items() if k in ("HBB", "APOL1")]), counts=[],
+        note="Zygosity at rs334 is the whole exposure definition: heterozygous is trait, homozygous is disease.")
+C.part("1 assets and loci", p_assets)
+
+
+def p_outcomes():
+    stroke = D._first(DX, "stroke")
+    ckd = D._first(DX, "ckd")
+    rows = [{"measure": "people with a cerebrovascular code", "value": int(len(stroke))},
+            {"measure": "people with a chronic kidney disease code", "value": int(len(ckd))},
+            {"measure": "short-read WGS or a variant table present in this project",
+             "value": 1 if OUT.get("has_wgs") else 0},
+            {"measure": "a cognitive assessment dataset present", "value": 1 if OUT.get("has_cog") else 0}]
+    C.show("3", "The outcome side, counted without touching genomics", pd.DataFrame(rows), counts=["value"])
+    OUT["stroke"] = int(len(stroke))
+C.part("2 outcome counts", p_outcomes)
+
+
+def p_abandon():
+    n = OUT.get("stroke", 0)
+    # Trait frequency is about 8 percent among people of African ancestry and far lower elsewhere; this uses the
+    # whole cerebrovascular count with a deliberately generous 3 percent, so the figure is a ceiling.
+    mde = G.mde_odds_ratio(n_total=max(n * 10, 10), case_fraction=0.1, exposure_fraction=0.03)
+    t = G.abandon([
+        {"condition": "fewer than 500 cerebrovascular events to work with", "value": n,
+         "abandon_if": lambda v: v < 500},
+        {"condition": "no short-read WGS or variant table in this project",
+         "value": 0 if OUT.get("has_wgs") else 1, "abandon_if": lambda v: v > 0},
+        {"condition": "smallest detectable odds ratio above 1.5 at a 3 percent trait frequency",
+         "value": None if pd.isna(mde) else float(round(mde, 2)), "abandon_if": lambda v: v > 1.5},
+    ])
+    C.show("4", "Abandon conditions for topic 15, beside the numbers that decide them", t, counts=[],
+           note="The cognitive arm is not costed here: it needs the assessment tables to exist first, which "
+                "table 3 reports. Hail on Dataproc is the expensive environment, so this topic should not be "
+                "started until the counts above are known.")
+    print("TOPIC 15:", "ABANDON" if (t["met"] == "ABANDON").any() else "survives the counting stage")
+C.part("3 abandon conditions", p_abandon)
+C.end()
+##### END V15 #####

@@ -6,3 +6,5 @@ CAN WE DO IT: Only reshaped. Symptom onset and prior reasoning need clinical not
 IS IT WORTH IT: Yes, pre-diagnostic burden is genuinely understudied.
 WHY: ~500-1,500 coded FND patients, a guess. Reshape to utilisation before the first FND code.
 NEXT: Parked, but the most interesting of the reshaped ones.
+
+CODE: `V03_fnd_counts.py` at the repo root, run with `STAGE = "topic"` and `TOPIC = "03"` in RUN_PM_IN_WORKBENCH.py. It is a counting cell: it prints the numbers and the conditions for abandoning this topic, and fits nothing. Tested offline only, against synthetic data.

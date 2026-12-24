@@ -6,3 +6,5 @@ CAN WE DO IT: Only reshaped. Surgical urgency is not in structured OMOP; the pro
 IS IT WORTH IT: Probably. Disparities in preventable biliary complications still read as clinically useful.
 WHY: Binding constraint is the urgency proxy, not sample size. ~1,000-3,000 Hispanic cholecystectomy patients, a guess.
 NEXT: Not scheduled for tonight. Revisit only if the leading studies die.
+
+CODE: `V01_cholecystectomy.py` at the repo root, run with `STAGE = "topic"` and `TOPIC = "01"` in RUN_PM_IN_WORKBENCH.py. It is a full analysis: it prints its own feasibility gate first and fits nothing unless that gate passes. Tested offline only, against synthetic data.

@@ -12,3 +12,5 @@ official page says 594,000+; the two disagree, so neither goes in a manuscript. 
 Parkinson's cases [ChatGPT's guess], the usable-specimen subset has to stay above 21 per stratum to be shown at all.
 **Worth publishing:** yes, as biobank-methods and research-equity work, with the pre-diagnostic window (topic 23) as
 its second aim rather than a paper of its own. Every number is a masked count, so it needs almost no BigQuery.
+
+CODE: `V34_biospecimen.py` at the repo root, run with `STAGE = "topic"` and `TOPIC = "34"` in RUN_PM_IN_WORKBENCH.py. It is a counting cell: it prints the numbers and the conditions for abandoning this topic, and fits nothing. Tested offline only, against synthetic data.
