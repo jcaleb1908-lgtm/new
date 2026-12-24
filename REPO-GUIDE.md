@@ -53,7 +53,7 @@ topics/<NN>-<short-name>/
 ```
 
 Analysis cells live at the repo root, next to the Fitbit cells, so one notebook cell can paste any of them:
-`P00_probe.py`, `P01_extract.py` and `P02_counts.py` are shared by every candidate topic, and `V<topic>_<name>.py`
+`P00_probe.py`, `P00R_resources.py`, `P01_extract.py` and `P02_counts.py` are shared by every candidate topic, and `V<topic>_<name>.py`
 is one topic's analysis. `pmcore.py` holds their shared definitions, SQL and model helpers.
 
 ## Other files

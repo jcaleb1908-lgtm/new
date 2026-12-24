@@ -44,13 +44,13 @@ stayed, because everything in this repo imports it. Topics 17 and 31 leaned on i
 | 14 | Anti-seizure medication equity in brain tumours and metastases | B16 | EHR | Yes. Cohort is small but the exposure (first ASM class) is common within it |
 | 15 | Sickle cell trait (HBB rs334), with APOL1, cerebrovascular events and cognition | B17 + A1 | GEN, EHR, COG | Genotype-first needs srWGS or the variant table plus Hail. Strong science, wrong week |
 | 16 | Proteomic aging clock and dementia or vascular risk | G8A + A2 | OMX, EHR | Only about 10,000 proteomics samples (the file's figure, unverified). Fine for a clock, thin for dementia outcomes in one ancestry group |
-| 17 | Digital phenotyping of prodromal Parkinson's and Alzheimer's | A3 | FB, COG, GEN | The Fitbit cells that used to cover half of this were removed with the Fitbit study on 2026-12-24, at Jonathan's request. Nothing is built for it now |
-| 18 | Extreme heat and PM2.5 as triggers of asthma, COPD and stroke ED visits | G6A + A4 | GEO, EHR | The CHEL environmental linkage is not in the kit's data facts: confirm it exists in this CDR first. If it does not, the 3-digit-ZIP deprivation index is the fallback and the heat question dies |
+| 17 | Digital phenotyping of prodromal Parkinson's and Alzheimer's | A3 | FB, COG, GEN | **Reopened 2026-12-24.** Twenty wearable tables are in the CDR and a HealthKit release is loaded beside it. `V17_prodromal_counts.py` counts wear in the years before the first code |
+| 18 | Extreme heat and PM2.5 as triggers of asthma, COPD and stroke ED visits | G6A + A4 | GEO, EHR | **Corrected 2026-12-24.** CHEL is loaded as a separate dataset, but looks yearly, not daily, which a trigger study needs. `V18_environment_counts.py` reads its time column and decides |
 | 19 | Local-ancestry-aware CPIC drug–gene mismatch audit | G9B + A5 | GEN, EHR | Needs srWGS star alleles plus local ancestry: the most compute-heavy topic on the list |
 | 20 | Mitochondrial DNA variants and diabetic nephropathy or neuropathy | G9E + A6 | GEN, EHR | mtDNA calls are new in v9; needs Hail. Not this week |
 | 21 | GLP-1 RA vs SGLT2 inhibitor for incident dementia or stroke (target trial) | A7 | EHR | Yes, and this is the strongest pure-EHR causal design on the list. New-user active-comparator with IPTW; needs a careful washout and immortal-time handling |
 | 22 | Long-read methylation and early-onset colorectal or breast cancer | A8 | GEN | About 14,500 long-read samples (file's figure, unverified) minus cancer cases under 50 leaves very few. Likely not feasible |
-| 23 | Genotype-first TTR, LDLR, APOB penetrance | G9A + A10 | GEN, EHR | Variant-table query plus Hail. Clean design, heavy compute |
+| 23 | Genotype-first TTR, LDLR, APOB penetrance | G9A + A10 | GEN, EHR | **Reopened 2026-12-24.** The variant annotation table is loaded in BigQuery, so carriers can be counted without Hail; who they are depends on `cb_variant_to_person` being filled |
 | 24 | Genotype-first NOTCH3 (CADASIL) penetrance, stroke and migraine | G9C + A10 | GEN, EHR | Same as 23. Cysteine-altering EGFr-domain filtering is the whole study: needs careful variant curation |
 | 25 | Inflammatory bowel disease: diagnostic delay and emergency presentation | G1A | EHR | Yes. Symptom-to-diagnosis needs a defined look-back and a care-engagement restriction (AL2, AL6) |
 | 26 | SGLT2 inhibitor vs DPP-4 inhibitor and heart-failure hospitalisation (target trial) | G1B | EHR | Yes, same design family as 21. Hospitalisation capture is partial (AL2): use a sensitivity restricted to well-observed people |
@@ -61,7 +61,7 @@ stayed, because everything in this repo imports it. Topics 17 and 31 leaned on i
 | 31 | Sleep fragmentation and deep-sleep deficit predicting atrial fibrillation or stroke | G4A | FB | **Partly built**: the repo's `F01_fitbit_exposures.py` already computes sleep exposures; only the AF and stroke outcome cell would be new |
 | 32 | Vascular risk factors and objective processing speed in midlife | G5A | COG, EHR, PM | Hangs entirely on *Exploring the Mind* existing in this CDR. Confirm first |
 | 33 | Neighbourhood deprivation vs individual income and 30-day readmission | G6B | GEO, EHR, SV | Yes by the verified route: the Controlled Tier 3-digit-ZIP deprivation index (watch the leading-zero join bug). 30-day readmission capture is partial |
-| 34 | Biospecimen availability and equity audit (rare neurological, autoimmune, pre-diagnostic windows) | G7A + G7B | BIO, EHR | A feasibility audit, not a study. The biospecimen table is not in the kit's facts: confirm it exists. Cheap if it does |
+| 34 | Biospecimen availability and equity audit (rare neurological, autoimmune, pre-diagnostic windows) | G7A + G7B | BIO, EHR | **Data confirmed loaded 2026-12-24** as a dataset of its own. `V34_biospecimen.py` finds it and prints the go or no-go |
 | 35 | Whole-blood RNA-seq signatures of resistant hypertension and diabetic kidney disease | G8B | OMX, EHR | About 9,000 RNA-seq samples (unverified) minus the phenotype leaves a small group. Possible, not quick |
 | 36 | APOE ε4 effect modification by local ancestry on dementia and cognition | G9D | GEN, COG, EHR | Needs both srWGS and local ancestry, plus the cognitive tables. Heavy on two fronts |
 | 37 | SLC16A11 and liver disease, conditional on PNPLA3 | G9F (split from 9) | GEN, EHR | The one part of topic 9 the literature leaves open. Only worth it if the conditional liver association is the sole primary hypothesis |
@@ -92,8 +92,23 @@ Running several topics off one data pull is how to make the credit go far.
 5. **Genotype-first penetrance:** 15, 23, 24, 36 share one variant-table and Hail workflow.
 6. **Local ancestry pharmacogenomics:** 6, 7, 19 share star-allele extraction.
 7. **Multi-omics:** 16, 35 share the sample and covariate pull.
-8. **Fitbit:** 17 has no code left; the shared exposure cell went with the Fitbit study.
+8. **Fitbit:** 17 counts days of wear itself; the shared exposure cell went with the Fitbit study.
 9. **Liver and metabolic labs:** 9 shares AST, ALT, platelets and HbA1c with 8.
+
+## Loaded in the workspace, outside the CDR
+
+The first read of topics 17, 18, 23 and 34 was wrong because the probe listed only the CDR. `P00R_resources.py` now
+lists every workspace resource and its tables. What each one is worth to this list:
+
+| Resource | Use here |
+| --- | --- |
+| `C_V9_R3_aou_biospecimen` | Topic 34, the whole study |
+| `variant_annotation_table_CDRv9` | Topic 23, carriers per variant. Also a free check of allele counts for 15 and 36 |
+| `C_v9_R2_clad_chel_hex_offcycle` | Topic 18, if it has daily values, which looks unlikely |
+| `C_V9_R6_offcycle_healthkit` | Topic 17, as a second source beside the CDR's Fitbit tables |
+| `C_V9_R6_offcycle_nlp` | No topic of its own yet. The v9 clinical-note extraction is documented as conditions only, from selected sites, over 99,000 people ([QC report](https://support.researchallofus.org/hc/en-us/articles/50654383799700)); that this dataset is that extraction is not confirmed. Best use: find diagnoses written in notes but never coded, for topics 3 and 25. It holds no severity, urgency or drug detail, so it does not repair topic 1 |
+| `v9-genomics-folder` | Files, not tables: the sequence data topics 15, 36 and 37 need. Reading them means Hail or a command-line tool on a bigger machine, so not before the credit ends. P00R lists the folders, which shows whether local ancestry is there |
+| `long-reads-phase-2-imputation-ref` | No use here. By its name it is a reference panel for imputing variants from other data, not results about participants |
 
 ## What the credit can finish
 
@@ -106,12 +121,12 @@ enrolment physical measurements, hypertension and diabetes codes, antihypertensi
 SDOH survey items), need no genomics, no wearables and no table whose existence is unconfirmed, and each produces a
 clean descriptive result that stands on its own.
 
-**Fitbit:** there is no Fitbit code in this repo any more. Topic 17 needs its wear-and-diagnosis counts written
-from scratch before anything else.
+**Fitbit:** the old Fitbit cells are gone. `V17_prodromal_counts.py` now does the wear-before-diagnosis count.
 
 **Literature and feasibility notes only, no code yet:** everything else. Four of them wait on a question that one cheap
-query answers first — do *Exploring the Mind* (4, 5, 32, 36), the Feb 2026 mental-health survey (28), CHEL (18) and
-the biospecimen table (34) exist in this CDR? That check belongs in the same morning run.
+query answers first: do *Exploring the Mind* (4, 5, 32, 36) and the Feb 2026 mental-health survey (28) exist in this
+CDR? The cognitive tables do (`flanker` and others are in the P00 list). CHEL (18) and the biospecimen table (34) are
+loaded beside it.
 
 ## What changed after the literature check (2026-12-24, 04:00-04:30 UTC)
 
@@ -169,10 +184,11 @@ survives its counts.
 
 ## Run order for the morning
 
-1. `P00_probe.py` - which modalities and concepts this CDR holds. Costs nothing (INFORMATION_SCHEMA scans no data).
+1. `P00_probe.py`, then `P00R_resources.py` - what the CDR holds, and what else is loaded in the workspace. P00 scans
+   about 50 GiB (roughly USD 0.30); P00R is free.
 2. `P01_extract.py` - one pass per table, every code family at once. This is the whole data cost.
 3. `P02_counts.py` - the candidate topics on real numbers, with the kit's feasibility gate. No queries.
-4. `V34_biospecimen.py` - finds the biospecimen table itself, then prints the go-or-no-go for topic 34.
+4. `V34_biospecimen.py` - reads the loaded biospecimen release, then prints the go-or-no-go for topic 34.
 5. `V36_apoe_counts.py` - how many ε4 carriers with a cognitive score also have local ancestry, and the smallest difference that group could detect.
 6. `V37_slc16a11_counts.py` - liver-disease case counts and ancestry coverage for topic 37. Reads P01's saved state, so it runs no new query.
 

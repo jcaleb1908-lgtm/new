@@ -78,6 +78,11 @@ DX = {
     "alzheimer":  r"^(G30|331\.0)",                           # 34
     "pancreatic_ca": r"^(C25|157)",                           # 34
     "dementia":   r"^(F0[123]|G31\.0|290|294\.1)",            # 34
+    "asthma":     r"^(J45|493)",                              # 18
+    "copd":       r"^(J4[1-4]|49[126])",                      # 18
+    "amyloidosis": r"^(E85|277\.3)",                          # 23: the diagnosis TTR carriers should have and often lack
+    "carpal_tunnel": r"^(G56\.0|354\.0)",                    # 23: an early sign of transthyretin amyloidosis
+    "fh":         r"^E78\.01",                               # 23: ICD-9 had no code for it
 }
 # Procedure source codes (CPT-4, ICD-10-PCS, ICD-9 procedures).
 PX = {
