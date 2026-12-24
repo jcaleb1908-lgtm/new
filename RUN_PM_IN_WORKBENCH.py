@@ -4,6 +4,10 @@ What it runs, in order: P00 (which modalities and concepts this CDR holds), P01 
 topic) and P02 (the feasibility counts that rank the topics on real numbers). STAGE "topic" then runs one topic's
 own cell, named in TOPIC below: P02's table is what decides which topic is worth that run.
 
+STAGE "topic" also works in a workspace where nothing has run before. Each topic cell declares what it needs and
+fetches only that, so a surviving topic can move to a workspace of its own without P01 running again. Set BUCKET to
+that workspace's own bucket first: the default below is the UTI workspace's.
+
 Before the run: `git pull` in the repo folder, and raise the app's idle autostop above the expected run time
 (Edit app, or `wb app update gcp --id=<app> --new-idle-timeout-seconds=21600`). Copy out only the masked
 ALL_TABLES.txt. Never copy out state/ or anything with _INTERNAL in the name.

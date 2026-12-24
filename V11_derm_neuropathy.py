@@ -17,6 +17,7 @@ D.run_target_trial(
     washout_days=365,
     min_followup_days=365,
     exclude_keys=("neuropathy", "dm"),
+    run_control=globals().get("RUN_CONTROL", {}), label="topic 11, biologics and neuropathy",
     note="Diabetes is excluded, because diabetic neuropathy would otherwise dominate the outcome and has nothing "
          "to do with the skin disease or its treatment.",
 )

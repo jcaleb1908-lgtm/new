@@ -13,11 +13,17 @@ import pandas as pd
 import aou_core as C
 import designs as D
 import genocore as G
+import extract as X
 import pmcore as P
 
 C.begin("V15", "Sickle cell trait: counting cell")
 PROJECT = (C.CFG.get("cdr") or ".").split(".")[0]
-DX = C.load_state("dx")
+# What this topic needs from the CDR, and nothing more. ensure() reuses whatever a previous run in
+# this workspace already saved and queries only the gap, so the same cell works after P01 in the
+# screening workspace (querying nothing) and alone in a workspace of its own.
+NEEDS = X.needs(dx=["stroke", "ckd"])
+STATE = X.ensure(NEEDS, globals().get("RUN_CONTROL", {}), label="topic 15, sickle cell trait")
+DX = STATE["dx"]
 OUT = {}
 
 
