@@ -16,16 +16,24 @@ import hashlib
 import sys
 from pathlib import Path
 
-REPO = Path.home() / "repos" / "new"            # where this repo is cloned in the workspace
-CDR = "wb-silky-artichoke-2408.C2025Q4R6"       # v9 Controlled Tier; confirm with `wb resolve --id=<cdr id>`
-BUCKET = "ruti_runs"                            # workspace bucket; this run writes to new_runs/ inside it
-STAGE = "probe"      # "probe" = P00 only | "counts" = P00, P01, P02 | "extract" = P01, P02 | "topic" = one topic
-TOPIC = ""           # with STAGE "topic": the cell to run, e.g. "V34_biospecimen". See TOPIC_CELLS below.
+# Every setting below can be set in the notebook cell that runs this file, so the file itself never has to be
+# edited in the workspace:
+#
+#     REPO = "/home/jupyter/repos/new"; STAGE = "probe"; BUCKET = "my_bucket"
+#     exec(open(f"{REPO}/RUN_PM_IN_WORKBENCH.py").read())
+#
+# A value set that way wins; the defaults here are only what is used when the cell sets nothing.
+REPO = Path(globals().get("REPO", Path.home() / "repos" / "new"))   # where this repo is cloned in the workspace
+CDR = globals().get("CDR", "wb-silky-artichoke-2408.C2025Q4R6")     # v9 Controlled Tier
+BUCKET = globals().get("BUCKET", "ruti_runs")   # workspace bucket resource; the run writes to new_runs/ inside it
+STAGE = globals().get("STAGE", "probe")         # "probe" = P00 | "counts" = P00, P01, P02 | "extract" = P01, P02
+                                                # | "topic" = one topic's own cell
+TOPIC = globals().get("TOPIC", "")              # with STAGE "topic": a topic number such as "34", or a cell name
 
 # Set this from P00 table 4 before STAGE "counts": the src_id pattern of the programme's own physical measurements.
-PM_SRC_RX = ""
-EHR_SRC_RX = r"^EHR site"                       # src_id values counted as EHR (checked in P00)
-MAX_GIB = 120                                   # per-query scan guard; raise on purpose, never by habit
+PM_SRC_RX = globals().get("PM_SRC_RX", "")
+EHR_SRC_RX = globals().get("EHR_SRC_RX", r"^EHR site")   # src_id values counted as EHR (checked in P00)
+MAX_GIB = globals().get("MAX_GIB", 120)         # per-query scan guard; raise on purpose, never by habit
 
 # One cell per surviving topic. Each reads P01's saved state, prints its own feasibility gate first, and fits
 # nothing unless that gate passes. The three go-or-no-go cells are V34, V36 and V37.
