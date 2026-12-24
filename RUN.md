@@ -161,6 +161,33 @@ weighted; and in 21 `hx_dm` is still imbalanced after weighting.
 **What to run again, in this order:** 27 (the fix changes the answer), 26 and 21 (for table 5b), 23 (for tables 5
 and 6), 29 (for table 4b), 02 and 11.
 
+## What the second run settled (2026-12-24, after the fixes)
+
+All nineteen cells ran again on the fixed code and **not one part failed**: topics 23 and 34, which had each lost
+a part in the first run, came back whole.
+
+| Topic | Where it stands now |
+| --- | --- |
+| **23 TTR / FH recognition** | **The lead.** 3,941 V142I carriers, 2,572 with EHR; 315 with heart failure, of whom 44 have an amyloidosis code; 62 carriers with amyloidosis in all. FH: 1,665 carriers, 331 with cardiovascular disease, 90 with an FH code. No Hail, one query away from a manuscript |
+| **27 discrimination** | A real null: PR 1.008 (0.991-1.025) on 91,625. The first run's null was an artefact; this one is the finding |
+| **29 central obesity** | Reversed by table 4b: PR 1.186 (1.122-1.253) within normal BMI. 3.9% / 7.3% / 9.4% across the three body-shape groups |
+| **21 GLP-1 vs SGLT2** | All three measures agree now: PR 0.833, IRR 0.869, HR 0.827. Still flagged not estimable by one thin gender-identity level, now fixed |
+| **26 SGLT2 vs DPP-4** | Still contradictory: IRR 1.000 against HR 1.197. Two of my own faults found and fixed (the Cox omitted the index year; the sensitivity analysis used a third model). Not for writing up until it is run again |
+| **11 derm biologics** | A clean null: PR 0.915, IRR 0.904, on 10,898 new users and 1,570 events. Its table 6 vanished silently; a failed Cox now reports itself |
+| **02 post-operative opioids** | Filter fixed: 38,853 operations, 11,738 opioid-naive, 6,355 with a record 90 days or more later. Persistence needs one small per-fill query |
+| **34 biospecimen** | Null confirmed, and table 4 now counts people per specimen kind instead of inventory rows |
+| 01, 03, 05, 09, 10, 15, 17 | Unchanged from the first run, which is the point: the fixes touched only what was wrong |
+
+**What the fixes were, this round.** Pooling a rare covariate level by size was not enough: a level can clear 50
+people and still separate, because what breaks a dummy is the smaller of its two outcome cells. `design()` now
+pools on the outcome, and a pooled level that is still thin joins the reference level rather than carrying a dummy
+of its own. A Cox model whose robust standard errors come back non-finite falls back to model-based standard
+errors and says so, instead of being condemned as divergent. Table 6 adjusts for the same covariates as tables 5
+and 5b. A Cox fit that raises prints a table saying so. `P02`'s shared denominators are rounded to the nearest
+hundred, because suppressing them printed `<=20` for a column covering nearly everybody - the opposite of the
+truth. `pr_table`'s divergence column is renamed `divergent_count`, since it holds a count where the fit functions
+put names.
+
 ## The genomics workspace, after RUTI
 
 Four topics are **parked, not dropped**: they need data this workspace does not hold, and each has a folder under

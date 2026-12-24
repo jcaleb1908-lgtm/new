@@ -292,9 +292,38 @@ rare = pd.DataFrame({"sex": ["Female"] * 300 + ["Male"] * 300 + ["Gender Identit
                      "y": [0, 1] * 301 + [1], "x": [0, 1] * 301 + [0]})
 terms = C.design(rare, ["sex", "x"])[1]
 assert not any("Non Binary" in t for t in terms), f"a 3-person level was given its own dummy: {terms}"
-assert any(C.POOLED_LEVEL in t for t in terms), f"the pooled level is not named in the model: {terms}"
+# One small level pooled with nothing else is still one small level, so it joins the reference instead and the
+# model carries no dummy for it at all.
+assert not any(C.POOLED_LEVEL in t for t in terms), f"a 3-person level was pooled with itself: {terms}"
 fit, _ = P.fit_poisson_pr(rare, "y", "x", covs=["sex"])
 assert fit["status"] == "estimated", f"a rare covariate level still broke the fit: {fit}"
+
+# Two small levels that together clear the bar DO get one shared dummy, named so the pooling is visible.
+two = pd.DataFrame({"sex": ["Female"] * 300 + ["Male"] * 300 + ["A"] * 30 + ["B"] * 30,
+                     "y": ([0, 1] * 150) * 2 + [0, 1] * 30, "x": ([0] * 150 + [1] * 150) * 2 + [0, 1] * 30})
+pooled = C.design(two, ["sex", "x"], outcome=two["y"])[1]
+assert any(C.POOLED_LEVEL in t for t in pooled), f"two small levels were not pooled into one: {pooled}"
+assert not any(t.endswith("[A]") or t.endswith("[B]") for t in pooled), f"a 30-person level kept a dummy: {pooled}"
+
+# Size is not the test: a level can clear 50 people and still separate, because what breaks a dummy is the smaller
+# of its two outcome cells. Topic 21 reported all three of its fits not estimable on 2026-12-24 for exactly this,
+# with a level of 60-odd people holding one event. Pooling is decided on the outcome when the fit knows it.
+thin = pd.DataFrame({"sex": ["Female"] * 400 + ["Male"] * 400 + ["Gender Identity: Non Binary"] * 60,
+                     "y": [0, 1] * 200 + [0, 1] * 200 + [1] + [0] * 59,
+                     "x": ([0] * 200 + [1] * 200) * 2 + [0] * 60})
+assert any("Non Binary" in t for t in C.design(thin, ["sex", "x"])[1]), \
+    "without an outcome, a 60-person level should still get its own dummy"
+tterms = C.design(thin, ["sex", "x"], outcome=thin["y"])[1]
+assert not any("Non Binary" in t for t in tterms), \
+    f"a level with one event in 60 people was given its own dummy: {tterms}"
+tfit, _ = P.fit_poisson_pr(thin, "y", "x", covs=["sex"])
+assert tfit["status"] == "estimated", f"a level with too few events still broke the fit: {tfit}"
+# Follow-up drawn at random, so the Cox model is tested on the thin LEVEL and not on a time that lines up with
+# the exposure: an ordered time column separates the arms by itself and would fail for a reason of its own.
+tcox = C.fit_cox(thin.assign(t=np.random.default_rng(7).integers(30, 3000, len(thin)).astype(float)),
+                 "t", "y", "x", covs=["sex"])
+assert tcox["status"] == "estimated", f"the Cox fit still broke on a thin level: {tcox}"
+print(f"thin level (60 people, 1 event): pooled, PR {tfit['PR']:.2f} and HR {tcox['HR']:.2f} both estimated")
 
 # Counts that sit beside each other are coarsened above a thousand; small ones are left for suppress() to hide.
 co = C.coarse(pd.Series([529591, 529580, 18, 1000])).tolist()

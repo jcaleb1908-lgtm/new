@@ -25,3 +25,19 @@ carrier-by-person part failed, which left tables 5 and 6 empty and the topic und
 populated, but its person list is a RECORD holding `list`/`element` rather than a plain array, so the query was
 malformed. Fixed. **Re-run for tables 5 and 6**, which are the ones that answer the question — how often carriers
 with heart failure or carpal tunnel syndrome have an amyloidosis diagnosis at all.
+
+## Second run, 2026-12-24 (fixed code, CDR v9 `C2025Q4R6`, UTI workspace)
+
+**Tables 5 and 6 came back, and this is now the lead topic.** The nested person list is read correctly, every
+abandon condition passes, and no Hail was needed.
+
+- **TTR V142I**: 3,941 carriers, 2,572 with an EHR visit, 315 with a heart-failure code, 282 with carpal tunnel,
+  and **62 with any amyloidosis code at all**. Of the 315 with heart failure, 44 also have an amyloidosis code.
+- **Familial hypercholesterolaemia** (LDLR 215 pathogenic variants, APOB 53): 1,665 carriers, 1,056 with an EHR
+  visit, 331 with cardiovascular disease, 217 with LDL at or above 190, and **90 with an FH code**.
+- Both named variants were confirmed by rs number and protein change. LDLR has no single named variant, which is
+  why its "carriers of the named variant" column is zero and its 1,038 carriers are spread over 215 variants.
+
+Penetrance itself is published for FH, and V142I with heart failure was covered in a pooled analysis that
+included All of Us (PMID 39520444). What this run shows is **recognition**: most carriers who have the disease
+coded do not have the diagnosis that explains it. That is the study, it is large, and it costs one more query.
