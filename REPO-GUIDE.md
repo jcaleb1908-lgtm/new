@@ -52,9 +52,14 @@ topics/<NN>-<short-name>/
   ai_inputs/         raw drafts from ChatGPT / Gemini / Perplexity (unverified)
 ```
 
-Analysis cells live at the repo root, next to the Fitbit cells, so one notebook cell can paste any of them:
-`P00_probe.py`, `P00R_resources.py`, `P01_extract.py` and `P02_counts.py` are shared by every candidate topic, and `V<topic>_<name>.py`
-is one topic's analysis. `pmcore.py` holds their shared definitions, SQL and model helpers.
+Analysis cells live at the repo root, so one notebook cell can paste any of them: `P00_probe.py`,
+`P00R_resources.py`, `P00C_capability.py`, `P01_extract.py` and `P02_counts.py` are shared by every candidate topic,
+and `V<topic>_<name>.py` is one topic's analysis. `pmcore.py` holds their shared definitions, SQL and model helpers.
+
+**Opening a workspace that is not RUTI starts with one free cell:** `STAGE = "capability"` runs `P00R_resources.py`,
+which lists every dataset, table and bucket folder the workspace can see, then `P00C_capability.py`, which matches
+that list against what each topic needs and prints runnable, blocked-on-a-named-asset, or data-is-here-but-the-
+exposure-needs-more-than-BigQuery. Neither queries the CDR, so neither costs anything.
 
 ## Other files
 
