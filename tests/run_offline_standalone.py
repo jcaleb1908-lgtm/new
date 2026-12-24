@@ -76,6 +76,13 @@ def _dates(frac, offset):
 
 
 def _fake_bq(sql, params, label):
+    # v9 keeps src_id in the _ext tables, not on the clinical table, so the resolver asks where it lives.
+    if label.startswith("where src_id lives for"):
+        t = label.split()[-1]
+        return pd.DataFrame([{"table_name": f"{t}_ext", "column_name": "src_id"},
+                             {"table_name": f"{t}_ext", "column_name": f"{t}_id"},
+                             {"table_name": t, "column_name": f"{t}_id"}])
+
     ISSUED[CURRENT["cell"]].append(label)
 
     if label == "person":
@@ -193,10 +200,11 @@ def _fake_bq(sql, params, label):
     if label.startswith("columns of"):
         if "biospecimen" not in label:
             return pd.DataFrame(columns=["table_name", "column_name", "data_type"])
-        return pd.DataFrame([{"table_name": "participant_sample_availability", "column_name": c,
-                              "data_type": "STRING"} for c in
-                             ("person_id", "pst_plasma_availability", "serum_availability",
-                              "dna_availability", "sample_collection_date")])
+        # The OMOP shape the probe found in this CDR: `specimen` in the CDR dataset itself, with specimen_date
+        # rather than a collection_date column. The other suites cover the availability-flag shape.
+        return pd.DataFrame([{"table_name": "specimen", "column_name": c, "data_type": "STRING"} for c in
+                             ("specimen_id", "person_id", "specimen_concept_id",
+                              "specimen_type_concept_id", "specimen_date", "specimen_source_value")])
     if label in ("biospecimen metadata", "biospecimen availability"):
         s = rng.random(N) < 0.45
         kinds = rng.choice(["pst_plasma_availability", "serum_availability", "dna_availability"], s.sum())

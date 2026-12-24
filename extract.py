@@ -101,7 +101,8 @@ def pm_table(run_control=None):
             raise SystemExit("STOPPED: no physical-measurement concept resolved in this CDR.")
         C.save_state(res, "pm_concepts", internal=False)
     ids = res.loc[res["name_ok"], "concept_id"].astype(int).unique().tolist()
-    d = P.qn(P.PM_SQL, [C.A("ids", "INT64", ids), C.S("pm_src_rx", "STRING", src)],
+    d = P.qn(P.with_src(P.PM_SQL, "measurement", "m"),
+             [C.A("ids", "INT64", ids), C.S("pm_src_rx", "STRING", src)],
              "enrolment physical measurements", max_gib=_mg(run_control))
     if d.empty:
         raise SystemExit(f"STOPPED: no measurement matched src_id /{src}/. Check P00 table 4 and reset it.")
@@ -246,8 +247,9 @@ def survey_table(run_control=None):
 def visits_table(run_control=None):
     e = C.load_state("enroll", required=False)
     ref = pd.Timestamp(e["primary_consent_date"].median()) if e is not None and len(e) else pd.Timestamp("2020-01-01")
-    d = P.qn(P.VISIT_SQL, [C.S("ref", "DATE", str(ref.date())),
-                           C.S("ehr_rx", "STRING", (run_control or {}).get("ehr_src_rx", r"^EHR site"))],
+    d = P.qn(P.with_src(P.VISIT_SQL, "visit_occurrence", "v"),
+             [C.S("ref", "DATE", str(ref.date())),
+              C.S("ehr_rx", "STRING", (run_control or {}).get("ehr_src_rx", r"^EHR site"))],
              "EHR visits", max_gib=_mg(run_control))
     for c in ("first_visit", "last_visit"):
         d[c] = C.to_date(d[c])
