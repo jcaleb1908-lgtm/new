@@ -1,0 +1,50 @@
+# The 34 EGF-like repeat domains of human NOTCH3, as amino-acid positions in the canonical protein.
+#
+# Source: UniProtKB/Swiss-Prot Q9UM47 (NOTCH3_HUMAN, HGNC:7883), entry version
+# 238, last annotation update 2026-11-04, read from
+# https://rest.uniprot.org/uniprotkb/Q9UM47.json on 2026-12-24. The coordinates below are its
+# "Domain" features whose description begins "EGF-like"; nothing here was inferred, adjusted or filled in by hand.
+#
+# They number the canonical sequence of 2321 residues, CRC64 3E70EC12A59CD638. A protein
+# change read from the CDR's variant annotation table has to be on that same isoform, or the positions do not mean
+# the same thing: check the transcript before trusting a domain call.
+#
+# calcium_binding marks the repeats UniProt also annotates as calcium-binding. It is carried for reference and is
+# not part of the exposure definition.
+#
+# Who used it: V24_notch3_counts.py, to decide whether a cysteine-altering variant sits inside an EGFr domain.
+egfr	start_aa	end_aa	calcium_binding
+1	40	77	no
+2	78	118	no
+3	119	156	no
+4	158	195	yes
+5	197	234	no
+6	236	272	yes
+7	274	312	no
+8	314	350	yes
+9	351	389	no
+10	391	429	yes
+11	431	467	yes
+12	469	505	yes
+13	507	543	yes
+14	545	580	yes
+15	582	618	yes
+16	620	655	yes
+17	657	693	yes
+18	695	730	no
+19	734	770	no
+20	771	808	no
+21	810	847	yes
+22	849	885	yes
+23	887	922	yes
+24	924	960	no
+25	962	998	no
+26	1000	1034	no
+27	1036	1082	no
+28	1084	1120	no
+29	1122	1158	yes
+30	1160	1203	yes
+31	1205	1244	no
+32	1246	1287	no
+33	1289	1325	no
+34	1335	1373	no

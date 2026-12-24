@@ -22,3 +22,30 @@ place of the ClinVar filter.
 reference, not from a regular expression over the protein-change string.
 
 CODE: none yet. It waits on V23's tables 5 and 6.
+
+## Cell written, 2026-12-24
+
+`V24_notch3_counts.py` exists and runs. It is reached with `STAGE = "parked"` and `TOPIC = "24"`, which checks first
+that this workspace has the two tables and then runs it in the same pass.
+
+**The exposure, and what is kept out of it.** Every NOTCH3 row in the annotation table is classified from its
+protein change, into five groups that are never pooled: cysteine-altering inside an EGFr domain (the exposure),
+cysteine-altering outside those domains, missense with no cysteine change, truncating, and not classifiable.
+Truncating variants are separated on purpose - NOTCH3 loss of function does not cause CADASIL, so pooling them
+would fill the carrier group with people who are not at risk. The "not classifiable" count is printed rather than
+dropped, because it is the size of what the parser could not read.
+
+**Where the domains come from.** `reference/NOTCH3_EGFr.tsv`: the 34 EGF-like repeat features of UniProtKB/Swiss-Prot
+Q9UM47 (NOTCH3_HUMAN, HGNC:7883), entry version 238, read 2026-12-24, with the sequence length and CRC64 of the
+isoform they number recorded in the file's header. The cell stops if the file is absent and will not fall back to a
+regular expression over the protein string, which is what this topic's binding constraint forbids. The cell also
+cannot check which transcript the CDR's protein change is on; whoever runs it has to.
+
+**What it reports.** Carriers of the exposure with an EHR visit, split EGFr 1-6 against 7-34, and for each group how
+many have any stroke, migraine, white-matter-disease or dementia code - and, the point of the topic, how many have
+none of them. Hypertension is counted beside those as the competing explanation for the same imaging findings.
+
+**Still open:** whether `cb_variant_to_person` writes the variant ID the same way the annotation table does. If it
+does not, table 6 falls back to a projection and says so, exactly as it did for topic 23 before the fix.
+
+CODE: `V24_notch3_counts.py`, `reference/NOTCH3_EGFr.tsv`. Tested offline in all three suites.

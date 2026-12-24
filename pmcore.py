@@ -83,6 +83,9 @@ DX = {
     "amyloidosis": r"^(E85|277\.3)",                          # 23: the diagnosis TTR carriers should have and often lack
     "carpal_tunnel": r"^(G56\.0|354\.0)",                    # 23: an early sign of transthyretin amyloidosis
     "fh":         r"^E78\.01",                               # 23: ICD-9 had no code for it
+    # 24: the imaging finding CADASIL carriers get coded with, and the vascular leukoencephalopathy codes. R90.82
+    # is "white matter disease, unspecified" among abnormal findings on imaging of the central nervous system.
+    "white_matter": r"^(I67\.3|I67\.8[12]?|R90\.82|437\.1)",
 }
 # Procedure source codes (CPT-4, ICD-10-PCS, ICD-9 procedures).
 PX = {
@@ -451,7 +454,13 @@ def all_code_regex(keys=None):
 
 
 def assign_dx_keys(con):
-    """Label each resolved source concept with every DX key whose regex it matches (a code can serve two keys)."""
+    """Label each resolved source concept with every DX key whose regex it matches (a code can serve two keys).
+
+    An empty result with no columns is what a workspace hands back when nothing in its concept table matches any of
+    the families at all. That is a finding to carry, not a crash: the caller then saves empty families and records
+    that it asked, so the next run does not ask again."""
+    if "concept_code" not in getattr(con, "columns", []):
+        return pd.DataFrame(columns=["set_key", "concept_id", "concept_name", "concept_code"])
     rows = []
     for key, rx in DX.items():
         m = con.loc[con["concept_code"].astype(str).str.contains(rx, regex=True, na=False)]
