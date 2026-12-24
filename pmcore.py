@@ -180,10 +180,20 @@ GROUP BY 1, 2, 3, 4
 ORDER BY persons DESC
 """
 
+# Where src_id lives. In this CDR (v9) the OMOP clinical tables do NOT carry src_id: it sits in the matching
+# _ext table, and a query that writes m.src_id fails outright with "Name src_id not found inside m". So the column
+# is resolved from INFORMATION_SCHEMA, which scans nothing, instead of being assumed (M1, M2).
+SRC_COLUMNS_SQL = """
+SELECT table_name, column_name
+FROM `{CDR}`.INFORMATION_SCHEMA.COLUMNS
+WHERE table_name IN UNNEST(@tables) AND column_name IN UNNEST(@cols)
+"""
+
 MEASUREMENT_SRC_SQL = """
-SELECT REGEXP_REPLACE(COALESCE(m.src_id, 'none'), r'[0-9]+', '#') AS src_pattern,
+SELECT REGEXP_REPLACE(COALESCE({SRC_EXPR}, 'none'), r'[0-9]+', '#') AS src_pattern,
        COUNT(DISTINCT m.person_id) AS persons, COUNT(*) AS n_rows
 FROM `{CDR}.measurement` m
+{SRC_JOIN}
 WHERE m.measurement_concept_id IN UNNEST(@ids)
 GROUP BY 1 ORDER BY n_rows DESC
 """
@@ -196,8 +206,9 @@ WITH pm AS (
          CAST(m.value_as_number AS FLOAT64) AS v, LOWER(COALESCE(cu.concept_name, '')) AS unit
   FROM `{CDR}.measurement` m
   LEFT JOIN `{CDR}.concept` cu ON cu.concept_id = m.unit_concept_id
+  {SRC_JOIN}
   WHERE m.measurement_concept_id IN UNNEST(@ids)
-    AND REGEXP_CONTAINS(COALESCE(m.src_id, ''), @pm_src_rx)
+    AND REGEXP_CONTAINS(COALESCE({SRC_EXPR}, ''), @pm_src_rx)
     AND m.value_as_number IS NOT NULL
 ),
 first_day AS (SELECT person_id, MIN(d) AS pm_date FROM pm GROUP BY person_id)
@@ -290,7 +301,8 @@ SELECT v.person_id,
        COUNT(*) AS n_visits,
        COUNTIF(v.visit_start_date BETWEEN DATE_SUB(@ref, INTERVAL 365 DAY) AND @ref) AS n_visits_ref_year
 FROM `{CDR}.visit_occurrence` v
-WHERE REGEXP_CONTAINS(COALESCE(v.src_id, ''), @ehr_rx)
+{SRC_JOIN}
+WHERE REGEXP_CONTAINS(COALESCE({SRC_EXPR}, ''), @ehr_rx)
 GROUP BY 1
 """
 
@@ -317,6 +329,50 @@ FROM `{CDR}.INFORMATION_SCHEMA.TABLES`
 # --------------------------------------------------------------------------------------------------------
 # HELPERS
 # --------------------------------------------------------------------------------------------------------
+SRC_CACHE = {}
+
+
+def resolve_src(table, alias):
+    """Where src_id lives for `table` in THIS CDR, and the SQL to reach it.
+
+    v9 keeps src_id in the matching _ext table, not on the clinical table, and an earlier version of this code
+    assumed otherwise and failed with "Name src_id not found inside m". So this asks INFORMATION_SCHEMA, which
+    scans no data and costs nothing, and the answer is cached for the session.
+
+    Returns (join_sql, src_expr). When no src_id can be found anywhere, src_expr is a NULL literal and the caller
+    is told: a filter on src_id then matches nothing, which is a visible failure rather than a silent one."""
+    key = str(table)
+    if key in SRC_CACHE:
+        join, expr = SRC_CACHE[key]
+        return join.replace("{A}", alias), expr.replace("{A}", alias)
+    ext = f"{table}_ext"
+    id_col = f"{table}_id"
+    found = qn(SRC_COLUMNS_SQL,
+               [C.A("tables", "STRING", [table, ext]), C.A("cols", "STRING", ["src_id", id_col])],
+               f"where src_id lives for {table}")
+    have = set(zip(found["table_name"].astype(str), found["column_name"].astype(str))) if len(found) else set()
+    if (table, "src_id") in have:
+        out = ("", "{A}.src_id")
+    elif (ext, "src_id") in have and (ext, id_col) in have and (table, id_col) in have:
+        out = (f"LEFT JOIN `{{CDR}}.{ext}` src_x ON src_x.{id_col} = {{A}}.{id_col}", "src_x.src_id")
+    elif (ext, "src_id") in have and (ext, id_col) in have:
+        # The clinical table's own id column was not listed; OMOP always has it, so join on it anyway and let a
+        # failure here be loud rather than silently dropping the filter.
+        out = (f"LEFT JOIN `{{CDR}}.{ext}` src_x ON src_x.{id_col} = {{A}}.{id_col}", "src_x.src_id")
+    else:
+        print(f"NOTE: no src_id found for {table} or {ext} in this CDR. A filter on it would match nothing, so "
+              f"it is left out and the rows are not restricted by source.")
+        out = ("", "CAST(NULL AS STRING)")
+    SRC_CACHE[key] = out
+    return out[0].replace("{A}", alias), out[1].replace("{A}", alias)
+
+
+def with_src(sql, table, alias):
+    """Fill a template's {SRC_JOIN} and {SRC_EXPR} for one table."""
+    join, expr = resolve_src(table, alias)
+    return sql.replace("{SRC_JOIN}", join).replace("{SRC_EXPR}", expr)
+
+
 def qn(sql, prms=(), label="query", max_gib=None):
     """aou_core.q with BigQuery nullable Int64/boolean columns normalised (RUTI C2)."""
     d = C.q(sql, prms, label, max_gib=max_gib)

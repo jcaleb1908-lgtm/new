@@ -153,6 +153,13 @@ survey_roles = pd.DataFrame([{"role": r, "question_code": c} for r, c in q_codes
 
 
 def _fake_bq(sql, params, label):
+    # v9 keeps src_id in the _ext tables, not on the clinical table, so the resolver asks where it lives.
+    if label.startswith("where src_id lives for"):
+        t = label.split()[-1]
+        return pd.DataFrame([{"table_name": f"{t}_ext", "column_name": "src_id"},
+                             {"table_name": f"{t}_ext", "column_name": f"{t}_id"},
+                             {"table_name": t, "column_name": f"{t}_id"}])
+
     """Nothing reaches BigQuery. The genomic and biospecimen cells discover their tables, so answer those."""
     if label in ("datasets", "project datasets"):
         return pd.DataFrame({"schema_name": ["C2025Q4R6", "C_V9_R3_aou_biospecimen", "C_V9_R3_aou_local_ancestry",

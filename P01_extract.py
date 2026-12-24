@@ -41,7 +41,8 @@ def p_pm():
                          "programme's physical measurements. Without it, 'measured at enrolment' is not what the "
                          "variable would mean.")
     ids = res.loc[res["name_ok"], "concept_id"].astype(int).unique().tolist()
-    d = P.qn(P.PM_SQL, [C.A("ids", "INT64", ids), C.S("pm_src_rx", "STRING", PM_SRC_RX)],
+    d = P.qn(P.with_src(P.PM_SQL, "measurement", "m"),
+             [C.A("ids", "INT64", ids), C.S("pm_src_rx", "STRING", PM_SRC_RX)],
              "enrolment physical measurements", max_gib=MG)
     if d.empty:
         raise SystemExit(f"STOPPED: no measurement matched src_id /{PM_SRC_RX}/. Check P00 table 4 and reset it.")
@@ -182,7 +183,8 @@ def p_visits():
     """EHR engagement: span, visit count, and visits in the year before enrolment (AL2, AL6)."""
     e = C.load_state("enroll")
     ref = e["primary_consent_date"].median()
-    d = P.qn(P.VISIT_SQL, [C.S("ref", "DATE", str(pd.Timestamp(ref).date())), C.S("ehr_rx", "STRING", EHR_RX)],
+    d = P.qn(P.with_src(P.VISIT_SQL, "visit_occurrence", "v"),
+             [C.S("ref", "DATE", str(pd.Timestamp(ref).date())), C.S("ehr_rx", "STRING", EHR_RX)],
              "EHR visits", max_gib=MG)
     for c in ("first_visit", "last_visit"):
         d[c] = C.to_date(d[c])

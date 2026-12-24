@@ -104,6 +104,13 @@ survey = pd.concat(sv_rows, ignore_index=True)
 survey_roles = pd.DataFrame([{"role": r, "question_code": c} for r, c in q_codes.items()])
 
 def _fake_bq(sql, params, label):
+    # v9 keeps src_id in the _ext tables, not on the clinical table, so the resolver asks where it lives.
+    if label.startswith("where src_id lives for"):
+        t = label.split()[-1]
+        return pd.DataFrame([{"table_name": f"{t}_ext", "column_name": "src_id"},
+                             {"table_name": f"{t}_ext", "column_name": f"{t}_id"},
+                             {"table_name": t, "column_name": f"{t}_id"}])
+
     """Nothing may reach BigQuery in a test. V34 discovers its table from INFORMATION_SCHEMA, so the test answers
     those two queries with a synthetic schema and synthetic specimens."""
     if label in ("datasets", "project datasets"):
