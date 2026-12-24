@@ -44,7 +44,7 @@ Topic 34 is the lead. It needs almost no BigQuery, no prior All of Us audit was 
 ### Counts come free in step 3, no cell written yet
 
 9 silent fibrosis by FIB-4 · 10 zoster antiviral timing and PHN · 11 psoriasis or hidradenitis and incident
-neuropathy · 15 sickle cell trait and cognition · 17 prodromal Parkinson's and Alzheimer's · 21 GLP-1 vs SGLT2
+neuropathy · 15 sickle cell trait and cognition · 17 prodromal Parkinson's and Alzheimer's (no code left) · 21 GLP-1 vs SGLT2
 target trial · 23 genotype-first TTR, LDLR, APOB penetrance · 25 IBD diagnostic delay · 26 SGLT2 vs DPP-4 target
 trial · 27 discrimination and uncontrolled hypertension or diabetes · 29 normal-weight central obesity
 
@@ -59,7 +59,10 @@ microvascular disease · 24 NOTCH3 penetrance
 
 Topics 19, 20 and 24 all need Hail on Dataproc, which is the expensive route.
 
-## Also in the repo, not filtered
+## Removed with the cleanup
 
-`F00_feasibility.py`, `F01`, `F02` and `T1`-`T5` are a Fitbit-and-neurology study that was already on `main` before
-tonight's work. It came from elsewhere and never went through this filter, so it was left alone.
+The Fitbit and neurology study that was on `main` before this round (`F00`-`F02`, `T1`-`T5`, `fitneuro.py`,
+`landmark.py`) came out at Jonathan's request on 2026-12-24. It never went through this filter and its own
+feasibility cell never ran, so nothing here is known to be lost. Git history keeps it.
+
+That leaves topic 17 with no code: its Fitbit half used those cells.
