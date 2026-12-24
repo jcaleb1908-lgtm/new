@@ -72,12 +72,27 @@ def workspace(biospecimen="flags", chel="annual", person_variants=True):
             "gs://fake-data-bucket/v0/wgs/short_read/snpindel": [
                 "gs://fake-data-bucket/v0/wgs/short_read/snpindel/aux/",
                 "gs://fake-data-bucket/v0/wgs/short_read/snpindel/vcf/"],
+            # The folders CDR v9 keeps under aux/: global ancestry and local ancestry are different folders, and
+            # a run that finds the first has not found the second.
             "gs://fake-data-bucket/v0/wgs/short_read/snpindel/aux": [
                 "gs://fake-data-bucket/v0/wgs/short_read/snpindel/aux/ancestry/",
+                "gs://fake-data-bucket/v0/wgs/short_read/snpindel/aux/local_ancestry_inference/",
+                "gs://fake-data-bucket/v0/wgs/short_read/snpindel/aux/mitochondria/",
+                "gs://fake-data-bucket/v0/wgs/short_read/snpindel/aux/pgx/",
                 "gs://fake-data-bucket/v0/wgs/short_read/snpindel/aux/qc/"],
             "gs://fake-data-bucket/v0/wgs/short_read/snpindel/aux/ancestry": [
                 "gs://fake-data-bucket/v0/wgs/short_read/snpindel/aux/ancestry/ancestry_preds.tsv",
-                "gs://fake-data-bucket/v0/wgs/short_read/snpindel/aux/ancestry/flare_local_ancestry_chr1.vcf.gz"],
+                "gs://fake-data-bucket/v0/wgs/short_read/snpindel/aux/ancestry/eigenvalues.txt"],
+            # The release nests its own version inside the asset folder, so the files are one rung below the name.
+            "gs://fake-data-bucket/v0/wgs/short_read/snpindel/aux/local_ancestry_inference": [
+                "gs://fake-data-bucket/v0/wgs/short_read/snpindel/aux/local_ancestry_inference/v0/"],
+            "gs://fake-data-bucket/v0/wgs/short_read/snpindel/aux/local_ancestry_inference/v0": [
+                f"gs://fake-data-bucket/v0/wgs/short_read/snpindel/aux/local_ancestry_inference/v0/"
+                f"flare_chr{i}.vcf.bgz" for i in range(1, 23)],
+            "gs://fake-data-bucket/v0/wgs/short_read/snpindel/aux/mitochondria": [
+                "gs://fake-data-bucket/v0/wgs/short_read/snpindel/aux/mitochondria/chrM_haplogroups.tsv"],
+            "gs://fake-data-bucket/v0/wgs/short_read/snpindel/aux/pgx": [
+                "gs://fake-data-bucket/v0/wgs/short_read/snpindel/aux/pgx/pgx_star_alleles.tsv"],
             "gs://fake-data-bucket/v0/wgs/short_read/snpindel/vcf": [
                 f"gs://fake-data-bucket/v0/wgs/short_read/snpindel/vcf/chr{i}.vcf.gz" for i in range(1, 23)]}}
 
