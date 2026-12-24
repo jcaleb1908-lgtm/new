@@ -110,3 +110,37 @@ Fitbit topics already in this repo and settles topics 17 and 31.
 **Literature and feasibility notes only, no code yet:** everything else. Four of them wait on a question that one cheap
 query answers first — do *Exploring the Mind* (4, 5, 32, 36), the Feb 2026 mental-health survey (28), CHEL (18) and
 the biospecimen table (34) exist in this CDR? That check belongs in the same morning run.
+
+## What changed after the literature check (2026-12-24, 04:00-04:30 UTC)
+
+The ranking above was written before anyone checked what has already been published. Checking that first turned out to
+be the cheapest work of the night: it removed more topics than any count query could have, and for less.
+
+**Verified by me, by reading the paper or the journal's own page:**
+
+- **Topic 30 is already published.** *Hypertension* (2024, PMC10962384) ran it in All of Us v7: 219,700 participants,
+  the same definition (mean of three baseline readings at or above 140/90, excluding known hypertension), 42,128
+  undiagnosed, by race, ethnicity and 3-digit-ZIP deprivation. My earlier pick of this topic was wrong.
+- **Topic 29 is close to taken.** A November 2026 All of Us preprint, "Waist-to-Height Ratio Identifies Cardiometabolic
+  Risk Not Captured by Body Mass Index", covers most of it.
+- **Topic 27 has close prior work**: perceived discrimination and health outcomes in All of Us
+  (*J Gen Intern Med* 2025, 10.1007/s11606-025-09627-y).
+
+**From two models with web search (unverified; citations not opened):** topics 7, 8, 10, 31, 32 and 33 are out, on
+novelty rather than feasibility; topic 11 survives only as non-diabetic peripheral neuropathy; topics 13, 14, 15 and 4
+are out on misclassification, which the counts cannot fix. One model kills topic 34 on the grounds that nearly every
+participant donated blood, which is the same failure condition the other one wrote into its own spec. That
+disagreement is settled by one cheap query, which is why `V34_biospecimen.py` prints a go-or-no-go verdict from the
+Stage A, B and C counts before any analysis is worth writing.
+
+Per-topic verdicts are in `topics/<topic>/VERDICT.md`. Each is under ten lines: the verdict, the binding constraint, an
+N estimate marked as an estimate, and whether it is worth publishing.
+
+## Run order for the morning
+
+1. `P00_probe.py` - which modalities and concepts this CDR holds. Costs nothing (INFORMATION_SCHEMA scans no data).
+2. `P01_extract.py` - one pass per table, every code family at once. This is the whole data cost.
+3. `P02_counts.py` - the candidate topics on real numbers, with the kit's feasibility gate. No queries.
+4. `V34_biospecimen.py` - finds the biospecimen table itself, then prints the go-or-no-go for the lead study.
+
+Then, and only then, the analysis cell of whichever topic survives both the counts and the novelty check.
