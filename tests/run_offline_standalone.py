@@ -211,7 +211,7 @@ RUN_CONTROL = {"new_run": False, "pm_src_rx": r"^PPI", "ehr_src_rx": r"^EHR site
 CELLS = ("V01_cholecystectomy", "V02_postop_opioid_counts", "V03_fnd_counts", "V05_ms_cardiometabolic",
          "V09_fib4_gap", "V10_zoster_phn", "V11_derm_neuropathy", "V15_sickle_trait_counts",
          "P00C_capability", "V17_prodromal_counts", "V21_glp1_vs_sglt2",
-         "V23_penetrance_counts", "V25_ibd_delay", "V26_sglt2_vs_dpp4", "V27_discrimination", "V29_central_obesity",
+         "V23_penetrance_counts", "V24_notch3_counts", "V25_ibd_delay", "V26_sglt2_vs_dpp4", "V27_discrimination", "V29_central_obesity",
          "V34_biospecimen", "V36_apoe_counts", "V37_slc16a11_counts")
 
 # Cells whose topic needs no laboratory value and no physical measurement must never query `measurement`.
@@ -332,6 +332,20 @@ assert co == [529600, 529600, 18, 1000], f"coarse() changed the wrong counts: {c
 # A flow step that counts a flag is not nested in the step above it, so no exclusion is printed for it.
 fl = C.flow_mask([("cohort", 1000), ("still in", 900), ("has the flag", 950)])
 assert list(fl["excluded"]) == ["", 100, ""], f"a negative exclusion was printed: {fl.to_dict('records')}"
+
+# ---------------------------------------------------------------------------------------------------------------
+# Topic 24's exposure is read off the protein change, so the parser is the study definition: a frameshift read as a
+# missense would put people who are not at risk into the carrier group. Each case below is a spelling the CDR's
+# annotation table uses.
+_v24 = {}
+exec(compile(open(os.path.join(ROOT, "V24_notch3_counts.py")).read().split("def p_find")[0]
+             .replace("C.begin(", "pass  # C.begin("), "V24_parse", "exec"), _v24)
+for _text, _want in (("p.Arg182Cys", ("R", 182, "C")), ("p.R182C", ("R", 182, "C")),
+                     ("p.(Cys183Arg)", ("C", 183, "R")), ("p.Arg182Ter", ("R", 182, "*")),
+                     ("p.Arg182*", ("R", 182, "*")), ("p.Cys183fs", ("C", 183, "fs")),
+                     ("p.Arg182=", ("R", 182, "=")), ("c.1234+5G>A", (None, None, None))):
+    assert _v24["parse_protein"](_text) == _want, f"{_text}: {_v24['parse_protein'](_text)} is not {_want}"
+print("\ntopic 24's protein-change parser reads all eight spellings, frameshift and terminator included")
 
 # ---------------------------------------------------------------------------------------------------------------
 # The parked gate: one cell, four verdicts, each against a workspace listing made for it. The gate is the first

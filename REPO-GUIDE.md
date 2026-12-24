@@ -70,6 +70,9 @@ all read it, so they cannot disagree about a topic.
 
 ## Other files
 
+- `reference/`: curated reference data a cell reads instead of hard-coding, each file carrying its own provenance
+  in comment lines. `NOTCH3_EGFr.tsv` holds the 34 EGF-like repeat boundaries from UniProtKB Q9UM47, which topic
+  24's exposure definition rests on.
 - `JOURNALS.md`: journals that publish All of Us research, with open-access status, fees and scope.
 - `AI-PROMPTS.md`: what to ask ChatGPT, Gemini and Perplexity for each topic.
 - `topicmap.py`: one table of which cell each topic is, what each needs loaded, which are parked, and the
