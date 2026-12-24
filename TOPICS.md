@@ -1,0 +1,153 @@
+# Topic index
+
+Built 2026-12-24 from Jonathan's two files, kept in the project folder as
+`aou-topics/MASTER_BLUEPRINT.md` and `aou-topics/DATA_TYPES_GUIDE.md`. Both were written by another AI: every concept
+ID, table name, participant count and citation in them is **unverified** and is checked inside the Workbench or against
+a source before it is used. Nothing in them is treated as an instruction.
+
+**Raw entries: 47.** Blueprint Part I and II topics 1–9 and 12–17 (15, cited `B#`), Part III award-winning topics
+(10, cited `A#`), data-types guide, two per modality and six under genomics (22, cited `G#`).
+**After merging 11 duplicate pairs: 36 distinct questions.**
+
+The "can CDR v9 do it" column is a first read from the kit's own facts (8-AllOfUs `ALL-OF-US-CONTEXT.md`,
+`LESSONS-FROM-RUTI-RCC.md`, `WORKBENCH-2.0-GUIDE.md`), not from a Workbench count. Every row still needs its F00/F01
+feasibility counts. Modalities: EHR, PM (physical measurements), SV (surveys), FB (Fitbit), COG (*Exploring the Mind*),
+GEO (deprivation / environment), BIO (biospecimen metadata), OMX (proteomics, RNA-seq), GEN (genomics).
+
+## What was already in this repo
+
+Commit `e241cfd` (2026-12-24 03:39 UTC, author "Claude") holds a complete, offline-tested Fitbit × neurology pipeline
+at the repo root: `F00_feasibility.py`, `F01_fitbit_exposures.py`, `F02_covariates_outcomes.py`, `T1_migraine.py`
+… `T5_stroke.py`, with `fitneuro.py`, `landmark.py`, `aou_core.py` and `tests/run_offline.py`. Its five topics
+(migraine, Parkinson's, dementia, diabetic neuropathy, post-stroke recovery) are **not** from Jonathan's two files, and
+which session wrote it is not known to this one. It is left exactly as it is. Its root `README.md` documents that work;
+repo-wide rules are in `REPO-GUIDE.md`. Topics 17 and 31 below overlap it and are marked.
+
+## The list
+
+| # | Topic | Source | Modalities | Can CDR v9 do it? (first read) |
+|---|---|---|---|---|
+| 1 | Elective vs emergent cholecystectomy, delay and biliary complications | B1 | EHR | Yes. Codes and procedures only, unshifted dates give true time-to-surgery. Ascertainment of surgery outside the enrolling system is the risk (AL2) |
+| 2 | Persistent post-operative opioid use after elective surgery, with sleep and mental-health mediators | B2 + A9 | EHR, SV, FB | Partly. Opioid-naive window and 90–180 day fills are codeable; "persistence" from EHR prescriptions is not dispensing, and days supply is mostly missing (RUTI D). The Fitbit and Feb-2026 survey parts shrink N sharply |
+| 3 | Functional neurological / movement disorder: diagnostic delay and utilisation | B3 | EHR, SV | Yes as a mirror-image utilisation study. Diagnosis codes for FND are few and heterogeneous: expect a small cohort; count first |
+| 4 | Thalamic stroke, central post-stroke pain, and cognitive reserve after stroke | B4 + G5B | EHR, COG | Design yes, imaging no: All of Us holds no brain MRI, so "thalamic" must come from codes. The cognitive half depends on *Exploring the Mind*, which the kit does not list: confirm the tables exist |
+| 5 | Multiple sclerosis: cardiometabolic burden, wearable activity and sleep, cognitive speed | B5 | EHR, FB, COG | Cohort yes (MS is codeable), the three-way link no: MS ∩ Fitbit ∩ cognitive tasks will be a very small group. Narrow to MS + cardiometabolic burden, with wearables as a sub-analysis |
+| 6 | Clopidogrel failure by CYP2C19 star alleles and local ancestry | B6 | EHR, GEN | Genomics route only: Hail on Dataproc, far more expensive than BigQuery. Not a one-morning study |
+| 7 | Statin discontinuation: SLCO1B1 / ABCG2 vs cost barriers | B7 | EHR, SV, GEN | The PDC definition in the file relies on `days_supply`, which is mostly missing (RUTI D). Genomics adds Hail. Discontinuation would need a refill-gap definition from fill dates, which is weaker |
+| 8 | GLP-1 RA persistence, discontinuation, HbA1c and BMI rebound, with wearable activity | B8 + G4B | EHR, FB | Trajectory part yes (serial HbA1c and BMI are well populated). Persistence again hits missing days supply. The Fitbit pre/post part is a separate, smaller analysis |
+| 9 | Silent liver fibrosis (FIB-4) diagnostic gap | B9 | EHR | Needs no genomics: AST, ALT and platelets are routine. DEAD on novelty, see below. The genetic half is now topic 37 |
+| 10 | Herpes zoster, postherpetic neuralgia, and vaccination equity | B12 | EHR | Yes for antiviral timing and PHN. Vaccination capture in EHR is incomplete (AL2), so uptake is a floor, not a rate |
+| 11 | Psoriasis / hidradenitis biologics and incident migraine or neuropathy | B13 | EHR | Yes, active-comparator design. Overlaps his existing 6-PSORIASIS work: check it before starting |
+| 12 | Chemotherapy-induced peripheral neuropathy and EPHA5 / FGD4 | B14 | EHR, GEN | The real-world CIPN and pain-treatment half is feasible; the pharmacogenomic half needs Hail and will be underpowered for three candidate SNPs |
+| 13 | Neurological immune-related adverse events after checkpoint inhibitors | B15 | EHR | Feasible as incidence and time-to-onset, but these events are rare: this is the classic too-few-events trap (RUTI A1). Count before planning |
+| 14 | Anti-seizure medication equity in brain tumours and metastases | B16 | EHR | Yes. Cohort is small but the exposure (first ASM class) is common within it |
+| 15 | Sickle cell trait (HBB rs334), with APOL1, cerebrovascular events and cognition | B17 + A1 | GEN, EHR, COG | Genotype-first needs srWGS or the variant table plus Hail. Strong science, wrong week |
+| 16 | Proteomic aging clock and dementia or vascular risk | G8A + A2 | OMX, EHR | Only about 10,000 proteomics samples (the file's figure, unverified). Fine for a clock, thin for dementia outcomes in one ancestry group |
+| 17 | Digital phenotyping of prodromal Parkinson's and Alzheimer's | A3 | FB, COG, GEN | **Already built**: the repo's `T2_parkinson.py` and `T3_dementia.py` do the Fitbit half. Run `F00_feasibility.py` before adding the genetic or cognitive layer |
+| 18 | Extreme heat and PM2.5 as triggers of asthma, COPD and stroke ED visits | G6A + A4 | GEO, EHR | The CHEL environmental linkage is not in the kit's data facts: confirm it exists in this CDR first. If it does not, the 3-digit-ZIP deprivation index is the fallback and the heat question dies |
+| 19 | Local-ancestry-aware CPIC drug–gene mismatch audit | G9B + A5 | GEN, EHR | Needs srWGS star alleles plus local ancestry: the most compute-heavy topic on the list |
+| 20 | Mitochondrial DNA variants and diabetic nephropathy or neuropathy | G9E + A6 | GEN, EHR | mtDNA calls are new in v9; needs Hail. Not this week |
+| 21 | GLP-1 RA vs SGLT2 inhibitor for incident dementia or stroke (target trial) | A7 | EHR | Yes, and this is the strongest pure-EHR causal design on the list. New-user active-comparator with IPTW; needs a careful washout and immortal-time handling |
+| 22 | Long-read methylation and early-onset colorectal or breast cancer | A8 | GEN | About 14,500 long-read samples (file's figure, unverified) minus cancer cases under 50 leaves very few. Likely not feasible |
+| 23 | Genotype-first TTR, LDLR, APOB penetrance | G9A + A10 | GEN, EHR | Variant-table query plus Hail. Clean design, heavy compute |
+| 24 | Genotype-first NOTCH3 (CADASIL) penetrance, stroke and migraine | G9C + A10 | GEN, EHR | Same as 23. Cysteine-altering EGFr-domain filtering is the whole study: needs careful variant curation |
+| 25 | Inflammatory bowel disease: diagnostic delay and emergency presentation | G1A | EHR | Yes. Symptom-to-diagnosis needs a defined look-back and a care-engagement restriction (AL2, AL6) |
+| 26 | SGLT2 inhibitor vs DPP-4 inhibitor and heart-failure hospitalisation (target trial) | G1B | EHR | Yes, same design family as 21. Hospitalisation capture is partial (AL2): use a sensitivity restricted to well-observed people |
+| 27 | Perceived healthcare discrimination and uncontrolled hypertension or diabetes | G2A | SV, EHR | Yes. Survey timing is the catch: SDOH answers come once, after enrolment (AL4), so they are labelled, not treated as baseline confounders |
+| 28 | Caregiver burden, social isolation and incident depression or anxiety | G2B | SV, EHR | Depends on the Feb 2026 Mental Health and Well-Being survey, which the kit does not list: confirm it is in this CDR. Incident depression from codes is misclassified (AL9) |
+| 29 | Normal-weight central obesity (waist-to-hip ratio) and incident diabetes or CVD | G3A | PM, EHR | **Yes, and cheap.** Waist and hip are measured at enrolment and are rare in EHRs. One cohort, clear contrast |
+| 30 | Silent (undiagnosed) hypertension at enrolment vs EHR diagnosis | G3B | PM, EHR | **Yes, and cheapest on the list.** Three enrolment BP readings against the absence of a code or a drug. Descriptive, defensible, quick |
+| 31 | Sleep fragmentation and deep-sleep deficit predicting atrial fibrillation or stroke | G4A | FB | **Partly built**: the repo's `F01_fitbit_exposures.py` already computes sleep exposures; only the AF and stroke outcome cell would be new |
+| 32 | Vascular risk factors and objective processing speed in midlife | G5A | COG, EHR, PM | Hangs entirely on *Exploring the Mind* existing in this CDR. Confirm first |
+| 33 | Neighbourhood deprivation vs individual income and 30-day readmission | G6B | GEO, EHR, SV | Yes by the verified route: the Controlled Tier 3-digit-ZIP deprivation index (watch the leading-zero join bug). 30-day readmission capture is partial |
+| 34 | Biospecimen availability and equity audit (rare neurological, autoimmune, pre-diagnostic windows) | G7A + G7B | BIO, EHR | A feasibility audit, not a study. The biospecimen table is not in the kit's facts: confirm it exists. Cheap if it does |
+| 35 | Whole-blood RNA-seq signatures of resistant hypertension and diabetic kidney disease | G8B | OMX, EHR | About 9,000 RNA-seq samples (unverified) minus the phenotype leaves a small group. Possible, not quick |
+| 36 | APOE ε4 effect modification by local ancestry on dementia and cognition | G9D | GEN, COG, EHR | Needs both srWGS and local ancestry, plus the cognitive tables. Heavy on two fronts |
+| 37 | SLC16A11 and liver disease, conditional on PNPLA3 | G9F (split from 9) | GEN, EHR | The one part of topic 9 the literature leaves open. Only worth it if the conditional liver association is the sole primary hypothesis |
+
+## Merges recorded
+
+| Final # | Merged raw entries | Why |
+|---|---|---|
+| 2 | B2, A9 | Same cohort and outcome; A9 adds sleep and mental-health mediators |
+| 4 | B4, G5B | Both are stroke survivors × cognitive testing |
+| 8 | B8, G4B | Same GLP-1 initiators; G4B is the wearable sub-analysis |
+| 9 | B9, G9F | Merged, then split again on 2026-12-24: the FIB-4 half is published (Million Veteran Program), the SLC16A11-conditional half is not. The genetic half is now topic 37 |
+| 15 | B17, A1 | Same genotype-first sickle cell trait audit; A1 adds APOL1 |
+| 16 | G8A, A2 | The same proteomic aging clock |
+| 18 | G6A, A4 | The same heat and pollution ED-visit question |
+| 19 | G9B, A5 | The same local-ancestry CPIC audit |
+| 20 | G9E, A6 | The same mtDNA and microvascular question |
+| 23, 24 | G9A, G9C, A10 | A10 bundles TTR, NOTCH3 and NF1: split by organ system into two studies |
+
+## Groups that share one extraction
+
+Running several topics off one data pull is how to make the credit go far.
+
+1. **Enrolment measurements and blood pressure:** 29, 30 (and 27 shares its diabetes and hypertension definitions).
+2. **Pure-EHR target trials:** 21, 26 (and 11) share a new-user, active-comparator skeleton.
+3. **Diagnostic delay and pathway:** 1, 3, 25 share "first symptom to first diagnosis to emergency presentation".
+4. **Oncology neurology:** 12, 13, 14 share chemotherapy and immunotherapy exposure code lists.
+5. **Genotype-first penetrance:** 15, 23, 24, 36 share one variant-table and Hail workflow.
+6. **Local ancestry pharmacogenomics:** 6, 7, 19 share star-allele extraction.
+7. **Multi-omics:** 16, 35 share the sample and covariate pull.
+8. **Fitbit:** 17, 31 and the repo's five existing topics share `F01_fitbit_exposures.py`.
+9. **Liver and metabolic labs:** 9 shares AST, ALT, platelets and HbA1c with 8.
+
+## What the credit can finish
+
+About USD 42 and one morning. BigQuery is cheap (about USD 6.25 per TiB scanned; a full GDM-size run was about 100 GiB,
+roughly USD 0.60), the app is about USD 0.15–0.25 an hour, so money is not the limit — the morning is, and so is the
+fact that genomics means Hail on Dataproc, which is a different and much slower machine.
+
+**Full ready-to-run code tonight: topics 30, 29 and 27, as one pipeline.** They share a single extraction (person,
+enrolment physical measurements, hypertension and diabetes codes, antihypertensives and antidiabetics, HbA1c, and the
+SDOH survey items), need no genomics, no wearables and no table whose existence is unconfirmed, and each produces a
+clean descriptive result that stands on its own.
+
+**Also runnable tomorrow at no extra cost:** the existing `F00_feasibility.py`, which prints masked counts for the five
+Fitbit topics already in this repo and settles topics 17 and 31.
+
+**Literature and feasibility notes only, no code yet:** everything else. Four of them wait on a question that one cheap
+query answers first — do *Exploring the Mind* (4, 5, 32, 36), the Feb 2026 mental-health survey (28), CHEL (18) and
+the biospecimen table (34) exist in this CDR? That check belongs in the same morning run.
+
+## What changed after the literature check (2026-12-24, 04:00-04:30 UTC)
+
+The ranking above was written before anyone checked what has already been published. Checking that first turned out to
+be the cheapest work of the night: it removed more topics than any count query could have, and for less.
+
+**Verified by me, by reading the paper or the journal's own page:**
+
+- **Topic 30 is already published.** *Hypertension* (2024, PMC10962384) ran it in All of Us v7: 219,700 participants,
+  the same definition (mean of three baseline readings at or above 140/90, excluding known hypertension), 42,128
+  undiagnosed, by race, ethnicity and 3-digit-ZIP deprivation. My earlier pick of this topic was wrong.
+- **Topic 29 is close to taken.** A November 2026 All of Us preprint, "Waist-to-Height Ratio Identifies Cardiometabolic
+  Risk Not Captured by Body Mass Index", covers most of it.
+- **Topic 27 has close prior work**: perceived discrimination and health outcomes in All of Us
+  (*J Gen Intern Med* 2025, 10.1007/s11606-025-09627-y).
+
+**From two models with web search (unverified; citations not opened):** topics 7, 8, 10, 31, 32 and 33 are out, on
+novelty rather than feasibility; topic 11 survives only as non-diabetic peripheral neuropathy; topics 13, 14, 15 and 4
+are out on misclassification, which the counts cannot fix. One model kills topic 34 on the grounds that nearly every
+participant donated blood, which is the same failure condition the other one wrote into its own spec. That
+disagreement is settled by one cheap query, which is why `V34_biospecimen.py` prints a go-or-no-go verdict from the
+Stage A, B and C counts before any analysis is worth writing.
+
+Per-topic verdicts are in `topics/<topic>/VERDICT.md`. Each is under ten lines: the verdict, the binding constraint, an
+N estimate marked as an estimate, and whether it is worth publishing.
+
+## Run order for the morning
+
+1. `P00_probe.py` - which modalities and concepts this CDR holds. Costs nothing (INFORMATION_SCHEMA scans no data).
+2. `P01_extract.py` - one pass per table, every code family at once. This is the whole data cost.
+3. `P02_counts.py` - the candidate topics on real numbers, with the kit's feasibility gate. No queries.
+4. `V34_biospecimen.py` - finds the biospecimen table itself, then prints the go-or-no-go for topic 34.
+5. `V36_apoe_counts.py` - how many ε4 carriers with a cognitive score also have local ancestry, and the smallest difference that group could detect.
+6. `V37_slc16a11_counts.py` - liver-disease case counts and ancestry coverage for topic 37. Reads P01's saved state, so it runs no new query.
+
+Cells 4, 5 and 6 are counting cells, not studies. Each one prints the condition under which to abandon that topic, and then prints ABANDON or CONTINUE itself. Nothing downstream of them is written yet, on purpose: a modelling cell built before the counts exist is a cell built on a guess.
+
+Then, and only then, the analysis cell of whichever topic survives both the counts and the novelty check.
+
+`V30_silent_htn.py` stays in the repo as the worked example of how an analysis cell looks once a topic survives. Its own topic is published, so do not run it for a result.
