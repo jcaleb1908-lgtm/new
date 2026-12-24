@@ -20,11 +20,27 @@ what was reused, what was fetched, and which CDR tables that fetch scanned.
 
 ## Setting up either workspace
 
-1. Clone into `~/repos/new` exactly — the runner looks there and stops if it is not: `git clone
-   https://github.com/jcaleb1908-lgtm/new.git ~/repos/new`
-2. Paste `RUN_PM_IN_WORKBENCH.py` into one cell. Set `BUCKET` to that workspace's own bucket: the default is the
-   UTI workspace's and the cell stops anywhere else until it is changed. `CDR` stays as it is.
-3. Set `STAGE` and run. That is the only cell to edit.
+In the app's terminal:
+
+```
+git clone https://github.com/jcaleb1908-lgtm/new.git ~/repos/new || git -C ~/repos/new pull
+ls ~/workspace/*/
+```
+
+The second command lists this workspace's mounted resources; the bucket among them is what `BUCKET` has to be.
+
+Then, in a notebook cell, set what this workspace needs and run the file. The file itself never needs editing:
+anything set in the cell wins over its defaults.
+
+```python
+REPO = "/home/jupyter/repos/new"
+BUCKET = "<this workspace's bucket>"
+STAGE = "probe"
+exec(open(f"{REPO}/RUN_PM_IN_WORKBENCH.py").read())
+```
+
+Later stages are the same four lines with `STAGE` changed, plus `PM_SRC_RX` once P00 has printed it and `TOPIC`
+for a single topic.
 
 ## Stage 1, in order
 
