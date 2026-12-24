@@ -21,7 +21,9 @@ import pandas as pd
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, ROOT)
+sys.path.insert(0, HERE)
 import aou_core as C  # noqa: E402
+import bqcheck  # noqa: E402
 import pmcore as P  # noqa: E402
 
 rng = np.random.default_rng(23)
@@ -33,6 +35,14 @@ TMP = tempfile.mkdtemp(prefix="pm_standalone_")
 ISSUED = defaultdict(list)          # cell -> labels of the queries it ran
 CURRENT = {"cell": "(setup)"}
 PM_CID = {}
+# Question codes and wording of the kind the first real probe returned. The last two must NOT be matched to a role.
+SURVEY_QUESTIONS = {
+    "sdoh_dms_1": "How often are you treated with less courtesy than other people when you go to a doctor's office?",
+    "sdoh_dms_4": "How often does a doctor or nurse act as if they think you are not smart?",
+    "sdoh_eds_1": "In your day-to-day life, how often are you treated with less respect than other people are?",
+    "Insurance_HealthInsurance": "Are you covered by health insurance or some other kind of health care plan?",
+    "ace_8": "Before you were 18, how often did a parent or adult in your home ever swear at you, insult you?",
+    "other_1": "How many hours do you sleep?"}
 
 
 def _concepts_for(regexes):
@@ -58,16 +68,13 @@ def _concepts_for(regexes):
     return pd.DataFrame(rows)
 
 
+def _prm(params, name, default=()):
+    return next((p.value for p in params if p.name == name), default)
+
+
 def _keys_param(params):
-    """The set_key STRUCT a query carries, so the mock can answer with exactly those families."""
-    for p in params:
-        if getattr(p, "name", "") == "keys":
-            v = getattr(p, "value", None)
-            if isinstance(v, list) and v and isinstance(v[0], dict):
-                return sorted({r["set_key"] for r in v})
-        if getattr(p, "name", "") == "names":
-            return list(getattr(p, "value", []) or [])
-    return []
+    """The set_keys a query carries, so the mock can answer with exactly those families."""
+    return sorted(set(_prm(params, "key_sets")))
 
 
 def _dates(frac, offset):
@@ -121,12 +128,13 @@ def _fake_bq(sql, params, label):
             columns=["person_id", "set_key", "first_date", "last_date", "n_records"])
 
     if label == "RxNorm ingredients by name":
-        names = _keys_param(params)
+        # RxNorm files some of these under a longer name, which is how the real CDR answered.
+        longer = {"insulin": "insulin glargine", "certolizumab": "certolizumab pegol"}
+        names = [longer.get(n, n) for n in _prm(params, "names")]
         return pd.DataFrame({"concept_id": list(range(8_000_001, 8_000_001 + len(names))),
                              "concept_name": names})
-    if label == "drug descendants":
-        ids = next((list(getattr(p, "value", []) or []) for p in params if getattr(p, "name", "") == "ids"), [])
-        return pd.DataFrame({"root_id": ids, "concept_id": [i + 500_000 for i in ids]})
+    if label == "drug concepts per class":
+        return pd.DataFrame({"set_key": _keys_param(params), "drug_concepts": 100})
     if label == "drug exposure dates":
         keys = _keys_param(params)
         out = []
@@ -171,11 +179,24 @@ def _fake_bq(sql, params, label):
         return pd.concat(rows, ignore_index=True)
 
     if label == "survey answers":
-        s = rng.random(N) < 0.7
-        return pd.DataFrame({"person_id": pid[s], "question_code": "q_dhc", "answer_code": "a1",
-                             "question": "In the past year, were you treated with less courtesy?",
-                             "answer": rng.choice(["Never", "Sometimes", "Often", "Yes"], s.sum()),
-                             "first_date": t0[s] + pd.Timedelta(days=60)})
+        # The columns SURVEY_SQL really returns (no question text), and real-looking codes: a skip is a concept code.
+        out = []
+        for code in _prm(params, "qcodes"):
+            s = rng.random(N) < 0.7
+            ans = rng.choice(["Never", "Rarely", "Sometimes", "Most of the time", "PMI: Skip"], s.sum())
+            out.append(pd.DataFrame({"person_id": pid[s], "question_code": code,
+                                     "answer_code": np.where(ans == "PMI: Skip", "PMI_Skip", "a_code"), "answer": ans,
+                                     "first_date": t0[s] + pd.Timedelta(days=60)}))
+        return pd.concat(out, ignore_index=True)
+
+    if label == "table list":
+        return pd.DataFrame({"table_name": ["person", "condition_occurrence", "specimen", "activity_summary"],
+                             "ddl": ""})
+    if label == "measurement src_id patterns":
+        return pd.DataFrame({"src_pattern": ["Staff Portal: HealthPro", "EHR site #"], "persons": [500_000, 12]})
+    if label == "survey inventory":
+        return pd.DataFrame([{"question_code": c, "question": q, "answer_code": a, "answer": a, "persons": n}
+                             for c, q in SURVEY_QUESTIONS.items() for a, n in (("x", 5000), ("y", 9))])
 
     # The genomic and biospecimen cells discover their own tables.
     if label in ("datasets", "project datasets"):
@@ -233,7 +254,7 @@ for cell in CELLS:
     # A fresh run folder per cell: nothing saved, which is what a new workspace looks like.
     run = tempfile.mkdtemp(prefix=f"{cell}_", dir=TMP)
     C.CFG.update(project="PM-STANDALONE", version="test", run_dir=run, hide_max=20,
-                 cdr="testproject.C2025Q4R6", q_override=_fake_bq)
+                 cdr="testproject.C2025Q4R6", q_override=bqcheck.checked(_fake_bq))
     C.STATE["run"] = None
     C.STATE["failed"] = []
     CURRENT["cell"] = cell
@@ -241,6 +262,43 @@ for cell in CELLS:
     exec(compile(open(os.path.join(ROOT, f"{cell}.py")).read(), cell, "exec"),
          {"RUN_CONTROL": RUN_CONTROL, "CODE_HASH": "test", "__name__": "__main__"})
     fails += [f"{cell}: {f}" for f in C.STATE["failed"]]
+
+# The screening path exactly as the runner takes it: P00, P01, P02 in one run folder, then P01 again. No suite ran P01
+# before 2026-12-24, so its three broken queries were first executed in the Workbench.
+run = tempfile.mkdtemp(prefix="screening_", dir=TMP)
+C.CFG.update(run_dir=run)
+C.STATE["run"], C.STATE["failed"] = None, []
+P.SRC_CACHE.clear()
+for cell, tag in (("P00_probe", "P00"), ("P01_extract", "P01"), ("P02_counts", "P02"), ("P01_extract", "P01 again")):
+    CURRENT["cell"] = tag
+    print(f"\n=========== {tag} ===========")
+    exec(compile(open(os.path.join(ROOT, f"{cell}.py")).read(), cell, "exec"),
+         {"RUN_CONTROL": {**RUN_CONTROL, "new_run": tag == "P00"}, "CODE_HASH": "test", "__name__": "__main__"})
+fails += [f"screening: {f}" for f in C.STATE["failed"]]
+again = ISSUED.get("P01 again", [])
+assert not again, f"P01 queried again what it had already saved: {again}"
+assert "drug exposure dates" in ISSUED["P01"] and "procedure dates" in ISSUED["P01"], "P01 skipped a table"
+roles = C.load_state("survey_roles", internal=False)
+assert not roles["question_code"].isin(["ace_8", "other_1"]).any(), "a question about something else took a role"
+assert set(roles.loc[roles["role"].eq("discrim_hc"), "question_code"]) == {"sdoh_dms_1", "sdoh_dms_4"}, roles
+dc = C.load_state("drug_concepts", internal=False)
+assert {"insulin glargine", "certolizumab pegol"} <= set(dc["ingredient"]), "a longer RxNorm name was missed"
+bqcheck.assert_masked(os.path.join(run, "tables"))
+
+# Shapes the real CDR returned that the synthetic people did not have.
+who = pd.DataFrame({"person_id": [1, 2, 3], "race_omop": ["White", "None Indicated", "Asian"],
+                    "ethnicity_omop": ["Not Hispanic or Latino", "Hispanic or Latino", "PMI: Skip"]})
+import designs as D  # noqa: E402
+got = D.race_ethnicity_series([1, 2, 3], who).tolist()
+assert got == ["White", "Hispanic or Latino", "Asian"], f"race and Hispanic origin are mislabelled: {got}"
+
+# History is what came before the index date, and age reaches the model when it is only named as numeric.
+dxs = pd.DataFrame({"person_id": [1, 2], "set_key": "dm",
+                    "first_date": pd.to_datetime(["2019-01-01", "2021-01-01"])})
+ppl = pd.DataFrame({"person_id": [1, 2], "birth_datetime": pd.Timestamp("1960-01-01"), "gender": "Female"})
+cv = D.covariates([1, 2], ppl, dxs, index=pd.Series(pd.Timestamp("2020-01-01"), index=[1, 2]))
+assert cv["hx_dm"].tolist() == [1, 0], "a diagnosis after the index date was counted as history"
+assert "age" in C.design(pd.DataFrame({"age": [1., 2.], "x": [0, 1]}), ["x"], numeric=["age"])[1], "age was dropped"
 
 print("\n--- queries each cell issued on its own")
 for cell in CELLS:

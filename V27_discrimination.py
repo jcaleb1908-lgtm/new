@@ -38,25 +38,31 @@ def p_label():
            roles if roles is not None and len(roles) else pd.DataFrame({"role": ["(none recorded)"]}), counts=[],
            note="Roles come from P00's survey inventory, matched on the question text, because the question codes "
                 "in the topic file are unverified.")
-    disc = survey.loc[survey["question_code"].astype(str).str.contains("|".join(
-        [r"discriminat", r"treated with less courtesy", r"treated with less respect", r"poorer service"]),
-        case=False, na=False)] if "question_code" in survey.columns else pd.DataFrame()
+    # The healthcare items only (the sdoh_dms family), chosen by role. Until 2026-12-24 this searched for the question
+    # wording inside question_code, which holds codes such as "sdoh_dms_1", so on real data it could only stop.
+    codes = set() if roles is None or not len(roles) else set(
+        roles.loc[roles["role"].eq("discrim_hc"), "question_code"].astype(str))
+    disc = survey.loc[survey["question_code"].astype(str).isin(codes)]
     if not len(disc):
-        txt = survey.get("question", pd.Series(dtype=str)).astype(str)
-        disc = survey.loc[txt.str.contains(r"discriminat|less courtesy|less respect|poorer service",
-                                           case=False, na=False)]
-    if not len(disc):
-        print("V27: STOP - no discrimination question was found in the extracted survey answers. "
+        print("V27: STOP - no healthcare-discrimination question was found in the extracted survey answers. "
               "Check P00's survey inventory for the question text this CDR uses.")
         return
-    reported = disc.loc[~disc["answer_code"].astype(str).isin(P.SKIP_CODES)]
-    flag = reported.groupby("person_id")["answer"].apply(
-        lambda s: int(s.astype(str).str.contains(r"yes|some ?of the time|most|always|often",
-                                                 case=False, na=False).any()))
+    answered = disc.loc[~disc["answer_code"].astype(str).isin(P.SKIP_CODES)]
+    if not len(answered):
+        print("V27: STOP - every answer to the healthcare-discrimination questions is a skip.")
+        return
+    C.show("1b", "The answer levels, and which count as reporting discrimination",
+           answered.assign(counts_as_reported=answered["answer"].astype(str).str.strip().str.lower()
+                           .str.match(P.DISCRIM_REPORTED_RX))
+           .groupby(["answer", "counts_as_reported"])["person_id"].nunique().rename("persons").reset_index(),
+           counts=["persons"], note="One person can appear in several rows, once per item. 'Rarely' is not counted.")
+    flag = (answered["answer"].astype(str).str.strip().str.lower().str.match(P.DISCRIM_REPORTED_RX)
+            .groupby(answered["person_id"]).any().astype(int))
     OUT["disc"] = flag
     C.show("2", "Who answered the discrimination question",
            pd.DataFrame([{"answered": int(flag.size), "reported discrimination": int(flag.sum())}]),
-           counts=["answered", "reported discrimination"], note=TIMING)
+           counts=["answered", "reported discrimination"],
+           partitions=[("answered", "reported discrimination")], note=TIMING)
 C.part("1 the label", p_label)
 
 
@@ -89,7 +95,13 @@ def p_control():
                         ("uncontrolled", int(g["uncontrolled"].sum()))]), counts=["n"],
            note=f"Uncontrolled means blood pressure at or above {P.HTN_BP[0]}/{P.HTN_BP[1]} or HbA1c at or above "
                 "8.0 percent. " + TIMING)
-    cov = D.covariates(g.index, STATE["persons"], STATE["dx"], STATE.get("pm"))
+    # Age and history at the enrolment measurement, or at the CDR cutoff for someone without one. Without an index
+    # date covariates() returns no age, and the model was silently unadjusted for it.
+    when = pd.Series(pd.Timestamp(P.CDR_CUTOFF), index=g.index)
+    if pm is not None and len(pm):
+        d0 = (pm.set_index("person_id") if "person_id" in pm.columns else pm)["pm_date"].reindex(g.index)
+        when = d0.where(d0.notna(), when)
+    cov = D.covariates(g.index, STATE["persons"], STATE["dx"], STATE.get("pm"), index=when)
     OUT["g"] = g.join(cov)
     t, ok = D.gate(OUT["g"].assign(event=g["uncontrolled"]), "uncontrolled hypertension or diabetes",
                    n_params=8, exposure="reported_discrimination")

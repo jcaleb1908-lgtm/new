@@ -75,7 +75,13 @@ def covariates(ids, persons, dx, pm=None, index=None):
                 else sex.astype(str).replace({"nan": "Not reported", "None": "Not reported"}))
     for key in ("htn", "dm", "ckd", "cvd", "obesity", "depression"):
         f = _first(dx, key)
-        d[f"hx_{key}"] = d.index.map(f.notna().to_dict()).fillna(False).astype(int) if len(f) else 0
+        if index is None or not len(f):
+            d[f"hx_{key}"] = d.index.map(f.notna().to_dict()).fillna(False).astype(int) if len(f) else 0
+        else:
+            # History means before the index date. A code that came later can be a consequence of the exposure, and
+            # adjusting for it biases the estimate (this counted every code at any time until 2026-12-24).
+            at = pd.to_datetime(pd.Series(index).reindex(d.index))
+            d[f"hx_{key}"] = (f.reindex(d.index) <= at).fillna(False).astype(int)
     if pm is not None and len(pm) and "bmi" in getattr(pm, "columns", []):
         b = pm.set_index("person_id")["bmi"] if "person_id" in pm.columns else pm["bmi"]
         d["bmi"] = pd.to_numeric(b.reindex(d.index), errors="coerce")
@@ -382,25 +388,14 @@ def run_target_trial(cell, title, arm_a, arm_b, outcome_keys, outcome_name, wash
 
 
 def race_ethnicity_series(ids, persons, survey=None, roles=None):
-    """Race and Hispanic origin as ONE label per person, aligned to `ids`, built the way the kit builds it: from the
-    survey crosswalk where the survey answered, and from the OMOP columns otherwise. Returns a Series of strings.
+    """Race and Hispanic origin as ONE label per person, aligned to `ids`. Hispanic or Latino of any race comes first;
+    everyone else keeps their race. `survey` and `roles` are accepted for the callers and not used: see
+    pmcore.race_ethnicity for why the survey answer is the wrong source.
 
-    Several cells need exactly this, and getting the crosswalk's shape wrong is an easy mistake: `P.crosswalk`
-    wants role -> list of question codes (from the `survey_roles` state that P00 writes), not the regexes, and it
-    returns a pair."""
-    cw = {}
-    if survey is not None and len(survey) and roles is not None and len(roles):
-        role_codes = {r: roles.loc[roles["role"].eq(r), "question_code"].astype(str).tolist()
-                      for r in roles["role"].unique()}
-        try:
-            cw, _ = P.crosswalk(survey, role_codes)
-        except Exception:
-            cw = {}
-    d = P.race_ethnicity(persons if "person_id" in persons.columns else persons.reset_index(), cw)
-    d = d.set_index("person_id")
-    lab = d["race"].astype(str)
-    hisp = d["hispanic"].astype(str).str.contains("hispanic|latino", case=False, na=False)
-    lab = lab.where(~hisp, "Hispanic or Latino")
+    The comparison is exact. An earlier version searched for "hispanic|latino", which also matches "Not Hispanic or
+    Latino" and would have labelled nearly the whole cohort Hispanic."""
+    d = P.race_ethnicity(persons if "person_id" in persons.columns else persons.reset_index()).set_index("person_id")
+    lab = d["race"].where(d["hispanic"].ne("Hispanic or Latino"), "Hispanic or Latino")
     return lab.reindex(pd.Index(ids)).fillna("Not reported").astype(str)
 
 

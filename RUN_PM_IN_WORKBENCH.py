@@ -39,6 +39,7 @@ NOTEBOOK = globals().get("NOTEBOOK", "")
 PM_SRC_RX = globals().get("PM_SRC_RX", "")
 EHR_SRC_RX = globals().get("EHR_SRC_RX", r"^EHR site")   # src_id values counted as EHR (checked in P00)
 MAX_GIB = globals().get("MAX_GIB", 120)         # per-query scan guard; raise on purpose, never by habit
+REFRESH = globals().get("REFRESH", False)       # True = P01 fetches again what an earlier run already saved
 
 # One cell per surviving topic. Each reads P01's saved state, prints its own feasibility gate first, and fits
 # nothing unless that gate passes. The three go-or-no-go cells are V34, V36 and V37.
@@ -64,19 +65,19 @@ else:
              "counts": ["P00_probe", "P01_extract", "P02_counts"],
              "extract": ["P01_extract", "P02_counts"]}[STAGE]
 RUN_CONTROL = {"new_run": CELLS[0] == "P00_probe", "pm_src_rx": PM_SRC_RX, "ehr_src_rx": EHR_SRC_RX,
-               "max_gib": MAX_GIB}
+               "max_gib": MAX_GIB, "refresh": REFRESH}
 
 if not (REPO / "pmcore.py").exists():
     raise SystemExit(f"STOPPED: {REPO / 'pmcore.py'} not found. Clone or update the repo in {REPO} first.")
 sys.path = [p for p in sys.path if not p.endswith("/new")]
 sys.path.insert(0, str(REPO))
-for _m in ("aou_core", "pmcore"):
+# Every module of this repo, not two of them: a `git pull` in a running kernel otherwise keeps the old extract.py.
+for _m in [f.stem for f in REPO.glob("*.py")]:
     sys.modules.pop(_m, None)
 import aou_core as C  # noqa: E402
 import pmcore as P  # noqa: E402
 
-CODE_HASH = hashlib.sha256(b"".join((REPO / f).read_bytes() for f in sorted(
-    x.name for x in REPO.glob("P0*.py")) + ["pmcore.py"])).hexdigest()[:12]
+CODE_HASH = hashlib.sha256(b"".join(f.read_bytes() for f in sorted(REPO.glob("*.py")))).hexdigest()[:12]
 C.CFG.update(project="PM-TOPICS", version=P.VERSION, hide_max=20, footnote_extra=f"code {CODE_HASH}")
 C.CFG["cdr"] = CDR or (C.resolve_resource("cdr") or "")
 if BUCKET:
@@ -100,9 +101,12 @@ for cell in CELLS:
     print(f"\n==================== {cell} | code {CODE_HASH} ====================")
     exec(compile((REPO / f"{cell}.py").read_text(), cell, "exec"),
          {"RUN_CONTROL": RUN_CONTROL, "CODE_HASH": CODE_HASH, "__name__": "__main__"})
+    # Stop here rather than after the loop. On 2026-12-24 P01 failed three parts, P02 then ran on what was missing and
+    # crashed with a FileNotFoundError that hid the real errors above it.
+    if C.STATE["failed"]:
+        raise RuntimeError(f"STOPPED after {cell}: failed parts: " + "; ".join(C.STATE["failed"])
+                           + ". The parts that worked are saved and will be reused; send the PART FAILED lines above.")
 
-if C.STATE["failed"]:
-    raise RuntimeError("STOPPED: failed parts: " + "; ".join(C.STATE["failed"]))
 out = C._run() / "tables" / "ALL_TABLES.txt"
 print(f"\nDone. Masked tables: {out}")
 print("Copy out ONLY that file. Never state/ or any file with _INTERNAL in its name.")
