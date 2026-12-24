@@ -241,7 +241,7 @@ also need `genocore.py` and `wbres.py`.
 | 37 SLC16A11 \| PNPLA3 | `V37_slc16a11_counts.py` | `topics/37-slc16a11-pnpla3/` | Local ancestry, and phase across the five-SNP haplotype |
 | 19 CPIC mismatch audit | none yet | `topics/19-cpic-local-ancestry/` | Star alleles (CYP2D6 needs copy number) and local ancestry |
 | 20 mtDNA and microvascular disease | none yet | `topics/20-mtdna-microvascular/` | An mtDNA or heteroplasmy table; heteroplasmy itself needs Hail |
-| 24 NOTCH3 (CADASIL) | none yet | `topics/24-notch3-cadasil/` | Nothing new to load: V23's carrier query plus curated EGFr-domain variants |
+| 24 NOTCH3 (CADASIL) | `V24_notch3_counts.py` | `topics/24-notch3-cadasil/` | Nothing new to load: the same two tables topic 23 reads |
 
 Shared across all of them: `RUN_PM_IN_WORKBENCH.py` (the only cell pasted into a notebook), `P00_probe.py`,
 `P00R_resources.py`, `P00C_capability.py`, `P00G_parked_gate.py`, `P01_extract.py`, `P02_counts.py`, and the masked

@@ -169,6 +169,8 @@ def px_table(keys, run_control=None):
                "procedure source concepts")
     rows = []
     for key in keys:
+        if "concept_code" not in getattr(con, "columns", []):
+            continue        # nothing in this workspace's concept table matched: an empty family, not a crash
         m = con.loc[con["concept_code"].astype(str).str.contains(P.PX[key], regex=True, na=False)]
         rows += [{"set_key": key, "concept_id": int(c), "concept_code": code, "concept_name": name}
                  for c, code, name in zip(m["concept_id"], m["concept_code"], m["concept_name"])]
