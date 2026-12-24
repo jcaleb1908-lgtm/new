@@ -48,6 +48,7 @@ CFG = {
     "run_root": "runs",                           # <cwd>/runs/<UTC stamp>_<hex>/
     "run_dir": None,                              # override (tests)
     "q_override": None,                           # override (tests): fn(sql, params, label) -> DataFrame
+    "state_dir": None,                            # shared state folder; None = the run folder (see state_dir())
     "footnote_extra": "",                         # e.g. one-line spec text
 }
 STATE = {"cell": "", "run": None, "t0": time.time(), "tables": [], "failed": []}
@@ -87,9 +88,17 @@ def _run():
     return STATE["run"]
 
 
+def state_dir():
+    """Where saved state lives. Normally the run folder, but CFG['state_dir'] can point several notebooks at ONE
+    state folder while each keeps its own run folder for its tables. That is what makes it safe to run topic
+    notebooks side by side: they all read the one extraction, and none of them writes into another's output."""
+    p = Path(CFG["state_dir"]) if CFG.get("state_dir") else _run()
+    return p / "state"
+
+
 def _state_path(name, internal=True):
     # Participant-level files carry _INTERNAL in the name: .gitignore and the copy-out rule key on it.
-    return _run() / "state" / (f"{name}_INTERNAL.parquet" if internal else f"{name}.parquet")
+    return state_dir() / (f"{name}_INTERNAL.parquet" if internal else f"{name}.parquet")
 
 
 def save_state(df, name, internal=True):
