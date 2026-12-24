@@ -18,6 +18,7 @@ D.run_target_trial(
     washout_days=365,
     min_followup_days=180,
     exclude_keys=("dm_t1", "dementia", "alzheimer", "stroke"),
+    run_control=globals().get("RUN_CONTROL", {}), label="topic 21, GLP-1 vs SGLT2",
     note="Type 1 diabetes is excluded, because neither class is indicated the same way there.",
 )
 C.end()

@@ -10,10 +10,16 @@ import pandas as pd
 
 import aou_core as C
 import designs as D
+import extract as X
 import pmcore as P
 
 C.begin("V03", "Functional neurological disorder: counting cell")
-DX, VISITS = C.load_state("dx"), C.load_state("visits", required=False)
+# What this topic needs from the CDR, and nothing more. ensure() reuses whatever a previous run in
+# this workspace already saved and queries only the gap, so the same cell works after P01 in the
+# screening workspace (querying nothing) and alone in a workspace of its own.
+NEEDS = X.needs(dx=["fnd", "depression", "anxiety", "migraine", "stroke"])
+STATE = X.ensure(NEEDS, globals().get("RUN_CONTROL", {}), label="topic 3, functional neurological disorder")
+DX, VISITS = STATE["dx"], STATE["visits"]
 OUT = {}
 
 

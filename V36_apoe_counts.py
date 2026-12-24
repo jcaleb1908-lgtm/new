@@ -9,11 +9,15 @@ import numpy as np
 import pandas as pd
 
 import aou_core as C
+import extract as X
 import pmcore as P
 import genocore as G
 
 C.begin("V36", "APOE e4 by local ancestry: counting cell")
 PROJECT = (C.CFG.get("cdr") or ".").split(".")[0]
+# This cell only counts, so all it needs from the CDR is the person table. ensure() reuses it where a previous
+# run already saved it, so in the screening workspace it queries nothing.
+STATE = X.ensure(X.needs(visits=False), globals().get("RUN_CONTROL", {}), label="topic 36, APOE by local ancestry")
 MIN_AGE = 50
 FOUND = {}
 
@@ -71,7 +75,7 @@ def p_cognitive():
     d = P.qn(f"SELECT {sel} FROM `{PROJECT}`.`{ds[0]}`.`{tb}` GROUP BY 1", [], "people with a cognitive assessment",
              max_gib=RUN_CONTROL.get("max_gib", 120))
     d["first_assessment"] = C.to_date(d["first_assessment"])
-    per = C.load_state("persons").set_index("person_id")
+    per = STATE["persons"].set_index("person_id")
     when = d["first_assessment"].fillna(pd.Timestamp(P.CDR_CUTOFF))
     d["age"] = P.age_at(per["birth_datetime"].reindex(d["person_id"]).values, when.values, d.index)
     C.save_state(d, "cognitive_people")

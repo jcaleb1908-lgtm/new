@@ -305,11 +305,19 @@ LIMITS = ("Exposure is the first RECORDED drug record, not a first fill: this CD
 # --------------------------------------------------------------------------------------------- runners
 
 def run_target_trial(cell, title, arm_a, arm_b, outcome_keys, outcome_name, washout_days=365,
-                     min_followup_days=180, exclude_keys=(), note=""):
+                     min_followup_days=180, exclude_keys=(), note="", run_control=None, label=None):
     """The whole new-user active-comparator analysis, so a topic cell is a few lines of its own specifics.
-    Parts: build the cohort, gate on the counts, weight, then fit. Nothing is fitted unless the gate passes."""
-    state = {k: C.load_state(k, required=(k in ("dx", "drug"))) for k in
-             ("persons", "dx", "drug", "visits", "enroll", "pm")}
+    Parts: extract what this topic needs, build the cohort, gate on the counts, weight, then fit. Nothing is
+    fitted unless the gate passes.
+
+    The extraction is derived from the arms and outcomes given here, plus the covariates every design uses, so
+    the cell runs alone in a workspace of its own and fetches nothing it does not need."""
+    import extract as X
+
+    cov_keys = ["htn", "dm", "ckd", "cvd", "obesity", "depression"]
+    spec = X.needs(dx=sorted(set(list(outcome_keys) + list(exclude_keys) + cov_keys) & set(P.DX)),
+                   rx=[arm_a, arm_b])
+    state = X.ensure(spec, run_control, label=label or f"{arm_a} vs {arm_b}")
     out = {}
 
     def p_cohort():

@@ -21,6 +21,7 @@ out = D.run_target_trial(
     washout_days=365,
     min_followup_days=180,
     exclude_keys=("dm_t1", "hf"),
+    run_control=globals().get("RUN_CONTROL", {}), label="topic 26, SGLT2 vs DPP-4",
     note="Heart-failure capture is partial, so this is a floor on the event rate, not a rate.",
 )
 

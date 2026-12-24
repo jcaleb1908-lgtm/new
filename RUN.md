@@ -1,16 +1,32 @@
 # How to run what survived
 
 Nothing here has touched the CDR. Every number below is an estimate from a model or from the kit's data facts, not
-a count. The morning run is what turns that into fact.
+a count. The run is what turns that into fact.
 
-## Before anything
+## The two stages
 
-1. Merge pull request 1.
-2. Open the UTI workspace (CDR v9 `C2025Q4R6`) and pull this repo in the Workbench's Jupyter terminal:
-   `git clone https://github.com/jcaleb1908-lgtm/new.git` (or `git pull` if it is already there).
-3. Paste `RUN_PM_IN_WORKBENCH.py` into one cell. It is the only cell you edit: set `STAGE` and run.
+**Stage 1, screen everything in one workspace.** Run P00, P01 and P02 once in the UTI workspace, then run each
+topic cell there. P01's extraction covers every topic, so each cell finds what it needs already saved and queries
+nothing more. This is where a topic lives or dies.
 
-## The order
+**Stage 2, move each survivor to its own workspace.** Every topic cell is standalone: in a workspace with no prior
+run it fetches what that topic needs and nothing else, so P01 never runs again. Nothing to edit, and no dependency
+on stage 1 — the same cell does both jobs.
+
+What makes that work is `extract.py`. Each cell declares a `NEEDS` dict (which diagnosis families, drug classes,
+procedures and labs, and whether it wants the physical measurements, the surveys or the visit table) and calls
+`ensure()`, which reuses saved state where it covers the request and queries only the gap. Its first table prints
+what was reused, what was fetched, and which CDR tables that fetch scanned.
+
+## Setting up either workspace
+
+1. Clone into `~/repos/new` exactly — the runner looks there and stops if it is not: `git clone
+   https://github.com/jcaleb1908-lgtm/new.git ~/repos/new`
+2. Paste `RUN_PM_IN_WORKBENCH.py` into one cell. Set `BUCKET` to that workspace's own bucket: the default is the
+   UTI workspace's and the cell stops anywhere else until it is changed. `CDR` stays as it is.
+3. Set `STAGE` and run. That is the only cell to edit.
+
+## Stage 1, in order
 
 | Order | Cell | `STAGE` | What it costs | What it tells you |
 | --- | --- | --- | --- | --- |
@@ -28,10 +44,30 @@ the top of the runner. P01 will not find blood pressure or waist circumference w
 Cells 4, 5 and 6 are counting cells, not studies. Each prints the condition under which to abandon its topic and then
 prints ABANDON or CONTINUE itself.
 
-**Every surviving topic now has a cell.** Set `STAGE = "topic"` and `TOPIC = "34"` (or any number in the table below)
+**Every surviving topic has a cell.** Set `STAGE = "topic"` and `TOPIC = "34"` (or any number in the tables below)
 and the runner runs that one. Each cell prints its own feasibility gate first and fits nothing unless the gate
 passes, so running one on a topic the counts have already killed costs a few seconds and prints a STOP. That is the
 intended behaviour, not a failure: a fitted number below the gate is noise with a confidence interval around it.
+
+## Stage 2, what a standalone run costs
+
+`aou_core.q` prints the dry-run scan size before every query, so each cell reports its own bill before it spends
+anything. Restricting a query to one topic's concept IDs filters rows but need not shrink the scan: BigQuery
+charges for the columns a query reads. The saving comes from the tables a topic never touches, and `measurement`
+is the expensive one.
+
+| Needs beyond the person and visit tables | Topics | CDR tables its extraction scans |
+| --- | --- | --- |
+| Diagnoses only | 3, 5, 15, 17, 25 | condition_occurrence, observation, procedure_occurrence |
+| Diagnoses and one procedure set | 1 | the three above, and nothing more |
+| Diagnoses and a drug class | 10, 11, 21, 26 | the three above, plus drug_exposure and concept_ancestor |
+| Procedures and a drug class | 2 | procedure_occurrence, drug_exposure, concept_ancestor |
+| Laboratory values | 9 (three labs), 23 (one lab) | the diagnosis tables, plus measurement |
+| Physical measurements | 27, 29 | the diagnosis tables, plus measurement |
+| Table discovery only | 34, 36, 37 | mostly INFORMATION_SCHEMA, which scans nothing |
+
+A diagnosis fetch is three tables, not one, because a condition code can sit in any of them. Topics 34, 36 and 37
+are the cheapest standalone runs on the list, and topics 9, 23, 27 and 29 the dearest.
 
 ## What survived, and what each one still needs
 
@@ -82,13 +118,20 @@ on an environmental linkage that is not in the kit's data facts at all.
 
 ## How the code is tested
 
-`python tests/run_offline_pm.py` runs every cell against a small synthetic cohort, which is where most of them stop
-at their own gate. `python tests/run_offline_dense.py` runs them against a large, dense synthetic cohort so the
-fitting code actually executes, and it checks that two planted treatment effects come back in the right direction
-and roughly the right size. Both mock BigQuery: neither has ever touched the CDR.
+Three suites, all with BigQuery mocked. None has ever touched the CDR.
 
-Shared code: `pmcore.py` (concept sets, SQL and statistics), `designs.py` (the three design patterns and the
-propensity-score weighting), `genocore.py` (genomic asset discovery and minimum detectable effects).
+- `python tests/run_offline_pm.py` - every cell against a small synthetic cohort, which is where most of them stop
+  at their own gate. That stop is the behaviour being tested.
+- `python tests/run_offline_dense.py` - 120,000 synthetic people with rates high enough that the gates open, so the
+  fitting code actually runs. It checks that two planted treatment effects come back in the right direction and
+  roughly the right size.
+- `python tests/run_offline_standalone.py` - no saved state at all, which is stage 2: each cell resolves its own
+  concepts and fetches its own tables. It records every query each cell issued and fails if a cell touches the
+  measurement table without needing it.
+
+Shared code: `pmcore.py` (concept sets, SQL and statistics), `extract.py` (per-topic extraction), `designs.py`
+(the three design patterns and the propensity-score weighting), `genocore.py` (genomic asset discovery and
+minimum detectable effects).
 
 ## Removed with the cleanup
 
