@@ -13,3 +13,11 @@ by three-digit ZIP and cardiovascular disease ([PMID 39158908](https://pubmed.nc
 
 CODE: `V18_environment_counts.py` at the repo root, run with `STAGE = "topic"` and `TOPIC = "18"`. It counts, prints the condition for
 abandoning the topic, and fits nothing. Tested offline only, on synthetic data.
+
+## First real run, 2026-12-24 (CDR v9 `C2025Q4R6`, UTI workspace)
+
+Ran, and decided: **STOP as a trigger study.** The CHEL linkage is loaded. Its two area tables hold 929
+rows each, one per hex area, for whole years (2022 and 2024), and the location history holds 685,767 rows with 94
+distinct dates. A case-crossover needs a value per day; this has one per release. What is left is long-term area
+exposure: 347,136 linked people with an EHR record, among them 13,270 asthma and 10,406 COPD cases first coded after
+enrolment, which is the weaker question this verdict already described.

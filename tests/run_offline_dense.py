@@ -225,8 +225,10 @@ for arm_a, arm_b, outcomes, planted in (("glp1", "sglt2", ("dementia", "alzheime
     f = f.join(cov)
     f["treated"] = (f["arm"].astype(str) == arm_a).astype(int)
     res, _ = PM.fit_poisson_pr(f, "event", "treated", covs=["sex"], numeric=[])
+    rate, _ = PM.fit_poisson_rate(f, "event", "treated", "time", covs=["sex"], numeric=[])
     checks.append({"contrast": f"{arm_a} vs {arm_b}", "planted_PR": planted, "estimated_PR": res["PR"],
-                   "lo": res["lo"], "hi": res["hi"], "status": res["status"], "events": res["events"]})
+                   "lo": res["lo"], "hi": res["hi"], "status": res["status"], "events": res["events"],
+                   "estimated_IRR": rate["IRR"], "irr_status": rate["status"]})
 chk = pd.DataFrame(checks)
 print("\n--- planted-effect recovery")
 print(chk.to_string(index=False))
@@ -239,5 +241,19 @@ for row in checks:
         f"the planted protective effect did not come back as protective: {row}")
     assert 0.35 < row["estimated_PR"] < 0.75, (
         f"the estimate is far from the planted ratio of about {row['planted_PR']}: {row}")
+    assert row["irr_status"] == "estimated" and row["estimated_IRR"] < 1, (
+        f"the rate ratio did not recover the planted protective effect: {row}")
+
+# Unequal follow-up: the same events, but one arm watched for twice as long. The prevalence ratio has to move and
+# the rate ratio has to stay put, which is why topic 26 reported 0.61 against a hazard ratio of 1.20.
+u = pd.DataFrame({"treated": [0] * 200 + [1] * 200,
+                  "event": ([1] * 40 + [0] * 160) * 2,
+                  "time": [1460.0] * 200 + [730.0] * 200})
+pr_u, _ = PM.fit_poisson_pr(u, "event", "treated")
+irr_u, _ = PM.fit_poisson_rate(u, "event", "treated", "time")
+print(f"\nunequal follow-up, identical risks: PR {pr_u['PR']:.2f}, IRR {irr_u['IRR']:.2f}")
+assert abs(pr_u["PR"] - 1) < 0.01, f"the prevalence ratio should be 1 when the risks are identical: {pr_u}"
+assert irr_u["IRR"] > 1.5, (
+    f"the rate ratio ignored person-time: half the follow-up for the same events is twice the rate: {irr_u}")
 print("\nDENSE OFFLINE TEST PASSED (synthetic data only; nothing ran against the CDR).")
 print("tables:", tbl)

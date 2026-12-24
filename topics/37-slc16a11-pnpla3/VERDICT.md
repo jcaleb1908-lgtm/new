@@ -8,3 +8,11 @@ WHY: Both models kept it, and it is the only candidate with no modality bottlene
 NEXT: Third job, and possibly the safest of the three to actually finish.
 
 CODE: `V37_slc16a11_counts.py` at the repo root, run with `STAGE = "topic"` and `TOPIC = "37"` in RUN_PM_IN_WORKBENCH.py. It is a counting cell: it prints the numbers and the conditions for abandoning this topic, and fits nothing. Tested offline only, against synthetic data.
+
+## First real run, 2026-12-24 (CDR v9 `C2025Q4R6`, UTI workspace)
+
+Ran, and decided: **ABANDON.** No local-ancestry dataset, and global ancestry cannot stand in for the
+primary analysis. The case side is ample: 33,312 people have two liver-disease codes 30 or more days apart, 7,563
+have cirrhosis or its complications, and 14,292 have liver disease and diabetes together. SLC16A11 also needs phase
+for its five-SNP haplotype, which `cb_variant_to_person` does not carry. What is left without local ancestry is two
+replications, one of them already published in All of Us.

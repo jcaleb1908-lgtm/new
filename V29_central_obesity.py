@@ -85,6 +85,16 @@ def p_fit():
            pd.DataFrame([res]).drop(columns=["dropped_constant"], errors="ignore"), counts=["n", "events"],
            note="The comparison group is everyone else measured, which includes people who are obese by BMI. "
                 "Table 5 separates them, because mixing them is what makes this contrast easy to misread.")
+    # Against everyone else measured (table 4) the exposure looks protective, because "everyone else" is mostly
+    # people who are obese by BMI. The contrast the topic is about is against people whose BMI AND waist-to-hip are
+    # both normal, which is this table.
+    nb = g.loc[g["normal_bmi"] == 1]
+    if int(nb["nwco"].sum()) >= 21 and int(nb["event"].sum()) >= 40:
+        res2, _ = P.fit_poisson_pr(nb, "event", "nwco", covs=covs, numeric=["age"] if "age" in nb else [])
+        C.show("4b", "The same outcome within normal BMI only: high waist-to-hip against normal waist-to-hip",
+               pd.DataFrame([res2]).drop(columns=["dropped_constant"], errors="ignore"), counts=["n", "events"],
+               note="This is the primary contrast for this topic. Table 4 keeps the comparison with everyone else "
+                    "measured, which answers a different question and points the other way.")
     rows = []
     for name, mask in (("normal BMI, normal waist-to-hip", (g["normal_bmi"] == 1) & (g["central"] == 0)),
                        ("normal BMI, high waist-to-hip", g["nwco"] == 1),

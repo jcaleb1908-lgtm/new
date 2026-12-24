@@ -200,8 +200,10 @@ def list_folder(resource, uri, depth=2, max_folders=25):
             rows.append(dict(zip(LS_COLS, (resource, safe_name(path[len(base):]),
                                            f"(not readable: {safe_name(str(exc)[:80])})", 0))))
             continue
+        # `gcloud storage ls` prints the folder it is listing as a header line ending in ":", which is not an entry.
         names = pd.Series([e.rstrip("/").split("/")[-1] + ("/" if e.endswith("/") else "")
-                           for e in found if e.rstrip("/") != path], dtype=object)
+                           for e in found if e.rstrip("/") != path and e.rstrip("/") != path + ":"
+                           and not e.endswith(":")], dtype=object)
         for entry, n in names.map(safe_name).value_counts(sort=False).items():
             rows.append(dict(zip(LS_COLS, (resource, safe_name(path[len(base):]) or "/", entry, int(n)))))
         if level < depth:
@@ -234,7 +236,13 @@ def probe(verbose=True):
             try:
                 files += list_folder(r["resource"], r["uri"])
             except Exception as exc:
-                res.loc[i, "status"] = f"NOT LISTED: {str(exc)[:120]}"
+                # The gcloud error names this workspace's service account and other projects' bucket names. Jonathan
+                # sends these tables out of the Workbench, so only the kind of failure is kept.
+                why = str(exc).lower()
+                res.loc[i, "status"] = "NOT LISTED: " + (
+                    "no permission for this bucket from this workspace" if "permission" in why or "403" in why else
+                    "the bucket or path does not exist" if "not found" in why or "404" in why else
+                    "could not be listed")
     out = {"resources": res, "tables": pd.DataFrame(tabs, columns=TAB_COLS),
            "columns": pd.DataFrame(cols, columns=COL_COLS), "folders": pd.DataFrame(files, columns=LS_COLS)}
     out["tables"]["rows"] = pd.to_numeric(out["tables"]["rows"], errors="coerce").astype(float)

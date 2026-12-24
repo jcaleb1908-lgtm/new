@@ -129,14 +129,20 @@ def p_people():
     who = None
     if t is not None:
         vid, pc = t.col(r"^vid$", r"variant_?id"), t.col(r"person_?ids?$")
-        many = t["columns"][pc].endswith("[]")
+        # The person list can be a plain ARRAY (type ends in []), or - when the table was written from Parquet, as
+        # cb_variant_to_person in CDR v9 is - a RECORD holding `list`, each element holding `element`. Reading the
+        # RECORD as if it were a column of people is what made this part fail on 2026-12-24, which left tables 5 and
+        # 6 with nothing in them and the topic undecided.
+        nested = f"{pc}.list.element" in t["columns"]
+        src = (f"p AS person_id FROM {t.fq} t, UNNEST(t.{pc}) AS p" if t["columns"][pc].endswith("[]") else
+               f"p.element AS person_id FROM {t.fq} t, UNNEST(t.{pc}.list) AS p" if nested else
+               f"t.{pc} AS person_id FROM {t.fq} t")
         ids = sorted(set(pd.concat([_arm(v, a) for a in ("TTR V142I", "FH")])["vid"].astype(str)))
         try:
-            who = P.qn(f"SELECT CAST(t.{vid} AS STRING) AS vid, " +
-                       (f"p AS person_id FROM {t.fq} t, UNNEST(t.{pc}) AS p" if many else
-                        f"t.{pc} AS person_id FROM {t.fq} t") + f" WHERE CAST(t.{vid} AS STRING) IN UNNEST(@vids)",
+            who = P.qn(f"SELECT CAST(t.{vid} AS STRING) AS vid, " + src +
+                       f" WHERE CAST(t.{vid} AS STRING) IN UNNEST(@vids)",
                        [C.A("vids", "STRING", ids)], "carriers by person", max_gib=MG)
-        except RuntimeError as exc:
+        except Exception as exc:
             print(f"NOTE: the person-level table was not read: {str(exc)[:160]}. Raise MAX_GIB only after reading that "
                   "size: BigQuery bills about USD 6.25 per TiB.")
         if who is not None and who.empty:

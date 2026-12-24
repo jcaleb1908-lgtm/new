@@ -286,6 +286,24 @@ cv = D.covariates([1, 2], ppl, dxs, index=pd.Series(pd.Timestamp("2020-01-01"), 
 assert cv["hx_dm"].tolist() == [1, 0], "a diagnosis after the index date was counted as history"
 assert "age" in C.design(pd.DataFrame({"age": [1., 2.], "x": [0, 1]}), ["x"], numeric=["age"])[1], "age was dropped"
 
+# A level with a handful of people is pooled, so one gender-identity category cannot make a whole model
+# not estimable (M12 applied to a nuisance dummy, which is what happened on 2026-12-24).
+rare = pd.DataFrame({"sex": ["Female"] * 300 + ["Male"] * 300 + ["Gender Identity: Non Binary"] * 3,
+                     "y": [0, 1] * 301 + [1], "x": [0, 1] * 301 + [0]})
+terms = C.design(rare, ["sex", "x"])[1]
+assert not any("Non Binary" in t for t in terms), f"a 3-person level was given its own dummy: {terms}"
+assert any(C.POOLED_LEVEL in t for t in terms), f"the pooled level is not named in the model: {terms}"
+fit, _ = P.fit_poisson_pr(rare, "y", "x", covs=["sex"])
+assert fit["status"] == "estimated", f"a rare covariate level still broke the fit: {fit}"
+
+# Counts that sit beside each other are coarsened above a thousand; small ones are left for suppress() to hide.
+co = C.coarse(pd.Series([529591, 529580, 18, 1000])).tolist()
+assert co == [529600, 529600, 18, 1000], f"coarse() changed the wrong counts: {co}"
+
+# A flow step that counts a flag is not nested in the step above it, so no exclusion is printed for it.
+fl = C.flow_mask([("cohort", 1000), ("still in", 900), ("has the flag", 950)])
+assert list(fl["excluded"]) == ["", 100, ""], f"a negative exclusion was printed: {fl.to_dict('records')}"
+
 print("\n--- queries each cell issued on its own")
 for cell in CELLS:
     labels = ISSUED.get(cell, [])

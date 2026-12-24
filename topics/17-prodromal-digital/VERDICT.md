@@ -14,3 +14,12 @@ research accelerometers, so the new part would be years of consumer-device data 
 
 CODE: `V17_prodromal_counts.py` at the repo root, run with `STAGE = "topic"` and `TOPIC = "17"`. It counts, prints the condition for
 abandoning the topic, and fits nothing. Tested offline only, on synthetic data.
+
+## First real run, 2026-12-24 (CDR v9 `C2025Q4R6`, UTI workspace)
+
+Ran, and decided. 68,779 people have Fitbit data and 19,922 have HealthKit, with 4,072 in both. Before a
+first Parkinson's code, 92 people have usable wearable data in the one-to-five-year window; before a first dementia
+or Alzheimer's code, 147. Against the kit's floor of five events per parameter, **Parkinson's is thin (a description
+at most) and dementia is worth a protocol**. 23,285 people aged 50 or over have wearable data, an EHR record and
+neither diagnosis, so the comparison group is not the constraint. HealthKit alone carries neither arm; Fitbit does
+the work.

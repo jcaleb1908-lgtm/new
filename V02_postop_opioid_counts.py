@@ -41,9 +41,14 @@ def p_counts():
     f["surgery_date"] = surg.reindex(f.index)
     f["opioid_first"] = first_op.reindex(f.index)
     f["opioid_last"] = last_op.reindex(f.index)
-    naive = f["opioid_first"].isna() | (f["opioid_first"] >= f["surgery_date"] - pd.Timedelta(days=180))
+    # The extraction holds each person's FIRST and LAST opioid record, not every fill, so "none in the 180 days
+    # before" cannot be evaluated: someone whose first record is years old may or may not have one in that window.
+    # Until 2026-12-24 the filter kept people whose first record fell AFTER (operation - 180 days), which is the
+    # opposite of naive, under a label that said the opposite. What the dates can carry is: no opioid record at all
+    # before the operation.
+    naive = f["opioid_first"].isna() | (f["opioid_first"] >= f["surgery_date"])
     f = f.loc[naive]
-    flow.append(("no opioid record in the 180 days before the operation", len(f)))
+    flow.append(("no opioid record at all before the operation", len(f)))
     f["any_opioid_after"] = (f["opioid_first"].notna() & (f["opioid_first"] >= f["surgery_date"])).astype(int)
     flow.append(("an opioid record on or after the operation", int(f["any_opioid_after"].sum())))
     possible = f["opioid_last"].notna() & ((f["opioid_last"] - f["surgery_date"]).dt.days.ge(90))
