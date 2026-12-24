@@ -26,7 +26,8 @@ from pathlib import Path
 REPO = Path(globals().get("REPO", Path.home() / "repos" / "new"))   # where this repo is cloned in the workspace
 CDR = globals().get("CDR", "wb-silky-artichoke-2408.C2025Q4R6")     # v9 Controlled Tier
 BUCKET = globals().get("BUCKET", "ruti_runs")   # workspace bucket resource; the run writes to new_runs/ inside it
-STAGE = globals().get("STAGE", "probe")         # "resources" = what is loaded in the workspace, free | "probe" = P00
+STAGE = globals().get("STAGE", "probe")         # "capability" = what is loaded AND which topics it can run, free
+                                                # | "resources" = what is loaded in the workspace, free | "probe" = P00
                                                 # and resources | "extract" = P01, P02 | "counts" = all of them
                                                 # | "topic" = one topic's own cell
 TOPIC = globals().get("TOPIC", "")              # with STAGE "topic": a topic number such as "34", or a cell name
@@ -43,18 +44,17 @@ MAX_GIB = globals().get("MAX_GIB", 120)         # per-query scan guard; raise on
 REFRESH = globals().get("REFRESH", False)       # True = P01 fetches again what an earlier run already saved
 
 # One cell per surviving topic. Each reads P01's saved state, prints its own feasibility gate first, and fits
-# nothing unless that gate passes. The three go-or-no-go cells are V34, V36 and V37.
+# nothing unless that gate passes. The go-or-no-go counting cells are V15, V17, V23 and V34.
 TOPIC_CELLS = {
     "01": "V01_cholecystectomy",        "02": "V02_postop_opioid_counts",
     "03": "V03_fnd_counts",             "05": "V05_ms_cardiometabolic",
     "09": "V09_fib4_gap",               "10": "V10_zoster_phn",
     "11": "V11_derm_neuropathy",        "15": "V15_sickle_trait_counts",
-    "17": "V17_prodromal_counts",       "18": "V18_environment_counts",
+    "17": "V17_prodromal_counts",
     "21": "V21_glp1_vs_sglt2",
     "23": "V23_penetrance_counts",      "25": "V25_ibd_delay",
     "26": "V26_sglt2_vs_dpp4",          "27": "V27_discrimination",
     "29": "V29_central_obesity",        "34": "V34_biospecimen",
-    "36": "V36_apoe_counts",            "37": "V37_slc16a11_counts",
 }
 if STAGE == "topic":
     _cell = TOPIC_CELLS.get(TOPIC, TOPIC)
@@ -64,6 +64,7 @@ if STAGE == "topic":
     CELLS = [_cell]
 else:
     CELLS = {"resources": ["P00R_resources"],
+             "capability": ["P00R_resources", "P00C_capability"],
              "probe": ["P00_probe", "P00R_resources"],
              "counts": ["P00_probe", "P00R_resources", "P01_extract", "P02_counts"],
              "extract": ["P01_extract", "P02_counts"]}[STAGE]
