@@ -60,5 +60,9 @@ is one topic's analysis. `pmcore.py` holds their shared definitions, SQL and mod
 
 - `JOURNALS.md`: journals that publish All of Us research, with open-access status, fees and scope.
 - `AI-PROMPTS.md`: what to ask ChatGPT, Gemini and Perplexity for each topic.
-- `README.md`, `F00_feasibility.py`, `T1`-`T5` and the other root files: the Fitbit x neurology work (commit `e241cfd`).
-- `aou_core.py`, `fitneuro.py`, `landmark.py`, `tests/`: shared helpers from that work, reused by new topics.
+- `aou_core.py`: the 8-AllOfUs kit's shared helpers. Everything here imports it.
+- `tests/run_offline_pm.py`: runs every analysis cell against synthetic data, with BigQuery mocked.
+
+## Start here
+
+`RUN.md` says what survived the feasibility read, the order to run it in, and what each cell decides.
