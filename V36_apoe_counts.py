@@ -42,24 +42,44 @@ C.part("1 what this CDR holds", p_assets)
 def p_cognitive():
     """How many people have a cognitive assessment at all, and how many are 50 or over at their first one.
     The battery is the scarce side of this study, so it is counted before anything genomic is considered."""
-    tb = G.person_table("cognitive", r"outcome|score|assessment|result")
-    if tb is None:
+    # CDR v9 ships four tasks (flanker, emotion recognition, gradual-onset CPT, delay discounting), one set of
+    # tables each. Reading only the first found 82,791 people in a workspace that has more: the denominator for
+    # "sat any cognitive assessment" is the union across the tasks, so every outcomes table is read.
+    tabs = [t for t in G.person_tables("cognitive", r"outcome|score|assessment|result")
+            if t.col(r"^score$", r"outcome", r"accuracy", r"reaction|rt") or "outcome" in t["table"].lower()]
+    tabs = tabs or G.person_tables("cognitive", r"outcome|score|assessment|result")[:1]
+    if not tabs:
         C.show("3", "Cognitive battery", pd.DataFrame([{"status": "no cognitive table with a person column found"}]),
                counts=[])
         C.save_state(pd.DataFrame(columns=["person_id", "first_assessment", "age"]), "cognitive_people")
         return
-    W.show_columns("3", tb)
-    dte = tb.col(r"^date$", r"date(time)?$", r"_date|date_|_ts$|time_?stamp")
-    sel = f"{tb.person} AS person_id, " + (f"MIN({tb.day(dte)})" if dte else
-                                           "CAST(NULL AS DATE)") + " AS first_assessment"
-    d = P.qn(f"SELECT {sel} FROM {tb.fq} GROUP BY 1", [], "people with a cognitive assessment",
-             max_gib=RUN_CONTROL.get("max_gib", 120))
+    W.show_tables("3", "Cognitive tables read for the denominator", tabs)
+    got = []
+    for tb in tabs:
+        dte = tb.col(r"^date$", r"date(time)?$", r"_date|date_|_ts$|time_?stamp")
+        sel = f"{tb.person} AS person_id, " + (f"MIN({tb.day(dte)})" if dte else
+                                               "CAST(NULL AS DATE)") + " AS first_assessment"
+        try:
+            g = P.qn(f"SELECT {sel} FROM {tb.fq} GROUP BY 1", [], f"people in {tb['table']}",
+                     max_gib=RUN_CONTROL.get("max_gib", 120))
+        except Exception as exc:
+            print(f"NOTE: {tb['table']} was not read ({str(exc)[:120]}); it is left out of the denominator.")
+            continue
+        got.append(g.assign(task=tb["table"]))
+    if not got:
+        C.save_state(pd.DataFrame(columns=["person_id", "first_assessment", "age"]), "cognitive_people")
+        return
+    tasks = pd.concat(got, ignore_index=True)
+    C.show("3b", "People per task, before they are pooled",
+           tasks.groupby("task")["person_id"].nunique().rename("persons").reset_index(), counts=["persons"],
+           note="One person can sit several tasks, so these do not add up to the pooled figure below.")
+    d = (tasks.groupby("person_id", as_index=False).agg(first_assessment=("first_assessment", "min")))
     d["first_assessment"] = C.to_date(d["first_assessment"])
     per = STATE["persons"].set_index("person_id")
     when = d["first_assessment"].fillna(pd.Timestamp(P.CDR_CUTOFF))
     d["age"] = P.age_at(per["birth_datetime"].reindex(d["person_id"]).values, when.values, d.index)
     C.save_state(d, "cognitive_people")
-    C.show("4", "People with a cognitive assessment", pd.DataFrame([{
+    C.show("4", "People with any cognitive assessment", pd.DataFrame([{
         "with_an_assessment": int(d["person_id"].nunique()),
         f"aged_{MIN_AGE}_or_over_at_the_first_one": int((d["age"] >= MIN_AGE).sum()),
         "age_p25_p50_p75": C.pctl(d["age"].dropna())}]),

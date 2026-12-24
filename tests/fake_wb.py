@@ -28,6 +28,10 @@ def workspace(biospecimen="flags", chel="annual", person_variants=True):
         "ds_activity_summary": (500_000, [("person_id", INT), ("date", DATE)]),
         "sleep_daily_summary": (400_000, [("person_id", INT), ("sleep_date", DATE)]),
         "flanker": (97_000, [("person_id", INT), ("date", DATE), ("score", INT)]),
+        "ds_flanker_outcomes": (82_791, [("person_id", INT), ("score", "FLOAT64"), ("accuracy", "FLOAT64")]),
+        "ds_emorecog_outcomes": (108_320, [("person_id", INT), ("score", "FLOAT64")]),
+        "ds_gradcpt_outcomes": (88_836, [("person_id", INT), ("score", "FLOAT64")]),
+        "ds_delaydiscounting_outcomes": (88_461, [("person_id", INT), ("score", "FLOAT64")]),
         "ds_flanker_metadata": (12, [("name", STR)])}
     if person_variants:
         cdr["cb_variant_to_person"] = (5_000, [("vid", STR), ("person_ids", INT + "[]")])
@@ -55,10 +59,27 @@ def workspace(biospecimen="flags", chel="annual", person_variants=True):
             f"{OTHER}.offcycle_nlp": {"note_nlp": (100_000, [("person_id", INT), ("note_nlp_concept_id", INT)])},
             f"{OTHER}.aou_local_ancestry": {"flare_participant_manifest": (18_000, [("person_id", INT)])},
             f"{OTHER}.genomics_tables": {"annotations": (1_000_000, VAT), "unrelated": (5, [("x", STR)])}},
+        # A release's own layout: what matters sits four levels down, under wgs/short_read, and a listing that
+        # stops at wgs finds only cram files. The ancestry folder below is what topic 36 goes looking for.
         "ls": {
-            "gs://fake-data-bucket/v0/wgs": ["gs://fake-data-bucket/v0/wgs/cram/", "gs://fake-data-bucket/v0/wgs/README"],
+            "gs://fake-data-bucket/v0/wgs": ["gs://fake-data-bucket/v0/wgs/cram/", "gs://fake-data-bucket/v0/wgs/short_read/",
+                                             "gs://fake-data-bucket/v0/wgs/README"],
             "gs://fake-data-bucket/v0/wgs/cram": [f"gs://fake-data-bucket/v0/wgs/cram/wgs_{i}.cram"
-                                                  for i in range(1234567, 1234600)]}}
+                                                  for i in range(1234567, 1234600)],
+            # short_read holds no files of its own, as in CDR v9: the auxiliary data is two folders further down.
+            "gs://fake-data-bucket/v0/wgs/short_read": ["gs://fake-data-bucket/v0/wgs/short_read/snpindel/",
+                                                        "gs://fake-data-bucket/v0/wgs/short_read/structural_variants/"],
+            "gs://fake-data-bucket/v0/wgs/short_read/snpindel": [
+                "gs://fake-data-bucket/v0/wgs/short_read/snpindel/aux/",
+                "gs://fake-data-bucket/v0/wgs/short_read/snpindel/vcf/"],
+            "gs://fake-data-bucket/v0/wgs/short_read/snpindel/aux": [
+                "gs://fake-data-bucket/v0/wgs/short_read/snpindel/aux/ancestry/",
+                "gs://fake-data-bucket/v0/wgs/short_read/snpindel/aux/qc/"],
+            "gs://fake-data-bucket/v0/wgs/short_read/snpindel/aux/ancestry": [
+                "gs://fake-data-bucket/v0/wgs/short_read/snpindel/aux/ancestry/ancestry_preds.tsv",
+                "gs://fake-data-bucket/v0/wgs/short_read/snpindel/aux/ancestry/flare_local_ancestry_chr1.vcf.gz"],
+            "gs://fake-data-bucket/v0/wgs/short_read/snpindel/vcf": [
+                f"gs://fake-data-bucket/v0/wgs/short_read/snpindel/vcf/chr{i}.vcf.gz" for i in range(1, 23)]}}
 
 
 def answer(label, params, pid, t0, rng):
@@ -114,7 +135,8 @@ def answer(label, params, pid, t0, rng):
         return pd.DataFrame({"person_id": pid[pick(0.8)]})
     if label == "local ancestry participants":
         return pd.DataFrame({"person_id": pid[pick(0.6)]})
-    if label == "people with a cognitive assessment":
-        s = pick(0.2)
+    if label == "people with a cognitive assessment" or label.startswith("people in "):
+        # Each task is sat by an overlapping subset, so the pooled denominator must be bigger than any one of them.
+        s = pick(0.2 if label.endswith("flanker_outcomes") or label.endswith("assessment") else 0.12)
         return pd.DataFrame({"person_id": pid[s], "first_assessment": t0[s] + pd.Timedelta(days=400)})
     return None
