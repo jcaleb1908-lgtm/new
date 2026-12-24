@@ -25,6 +25,12 @@ TAB_COLS = ["resource", "project", "dataset", "table", "rows", "n_columns", "sta
 COL_COLS = ["resource", "project", "dataset", "table", "column", "type"]
 LS_COLS = ["resource", "folder", "entry", "entries"]
 LS_CAP = 3000                 # stop reading a listing here: a folder of per-person files has hundreds of thousands
+# Two levels find nothing in a genomics release, because its layout puts the data four deep:
+# <bucket>/v9/wgs/short_read/<what you are looking for>. These are the folder names worth following past the second
+# level, and only these: they are the release's own scaffolding, each holding a handful of subfolders, never the
+# per-participant files. Topic 36 read INDEX in its own workspace on 2026-12-24 on a listing that stopped at /wgs.
+DEEPER_RX = r"^(v[0-9][a-z0-9_]*|pooled|wgs|srwgs|short_?reads?|long_?reads?|exomes?|microarrays?|arrays?|"
+DEEPER_RX += r"multiomics|aux|ancestry|ancestries|vcfs?|plink|hail(\.mt)?)$"
 PERSON_RX = r"^(participant_id|.*_person_id)$"
 
 
@@ -185,8 +191,9 @@ def ls(uri):
             p.kill()
 
 
-def list_folder(resource, uri, depth=2, max_folders=25):
-    """The first two levels under a bucket path, names made safe and repeated patterns counted once."""
+def list_folder(resource, uri, depth=2, deep_depth=4, max_folders=25):
+    """The first `depth` levels under a bucket path, and below those only the folders DEEPER_RX names, to
+    `deep_depth`. Names are made safe and repeated patterns counted once."""
     rows, todo = [], [(uri.rstrip("/"), 1)]
     base = uri.rstrip("/")
     while todo:
@@ -208,6 +215,11 @@ def list_folder(resource, uri, depth=2, max_folders=25):
             rows.append(dict(zip(LS_COLS, (resource, safe_name(path[len(base):]) or "/", entry, int(n)))))
         if level < depth:
             todo += [(f"{path}/{n.rstrip('/')}", level + 1) for n in names if n.endswith("/")][:max_folders]
+        elif level < deep_depth:
+            # Past the shallow levels, follow only the release's own scaffolding: what is inside wgs/short_read is
+            # the point of looking at all, and what is inside a per-participant folder is never worth a listing.
+            todo += [(f"{path}/{n.rstrip('/')}", level + 1) for n in names
+                     if n.endswith("/") and re.match(DEEPER_RX, n.rstrip("/"), re.I)][:max_folders]
     return rows
 
 
