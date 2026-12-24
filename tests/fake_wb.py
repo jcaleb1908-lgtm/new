@@ -66,13 +66,20 @@ def workspace(biospecimen="flags", chel="annual", person_variants=True):
                                              "gs://fake-data-bucket/v0/wgs/README"],
             "gs://fake-data-bucket/v0/wgs/cram": [f"gs://fake-data-bucket/v0/wgs/cram/wgs_{i}.cram"
                                                   for i in range(1234567, 1234600)],
-            "gs://fake-data-bucket/v0/wgs/short_read": ["gs://fake-data-bucket/v0/wgs/short_read/ancestry/",
-                                                        "gs://fake-data-bucket/v0/wgs/short_read/vcf/"],
-            "gs://fake-data-bucket/v0/wgs/short_read/ancestry": [
-                "gs://fake-data-bucket/v0/wgs/short_read/ancestry/ancestry_preds.tsv",
-                "gs://fake-data-bucket/v0/wgs/short_read/ancestry/flare_local_ancestry_chr1.vcf.gz"],
-            "gs://fake-data-bucket/v0/wgs/short_read/vcf": [
-                f"gs://fake-data-bucket/v0/wgs/short_read/vcf/chr{i}.vcf.gz" for i in range(1, 23)]}}
+            # short_read holds no files of its own, as in CDR v9: the auxiliary data is two folders further down.
+            "gs://fake-data-bucket/v0/wgs/short_read": ["gs://fake-data-bucket/v0/wgs/short_read/snpindel/",
+                                                        "gs://fake-data-bucket/v0/wgs/short_read/structural_variants/"],
+            "gs://fake-data-bucket/v0/wgs/short_read/snpindel": [
+                "gs://fake-data-bucket/v0/wgs/short_read/snpindel/aux/",
+                "gs://fake-data-bucket/v0/wgs/short_read/snpindel/vcf/"],
+            "gs://fake-data-bucket/v0/wgs/short_read/snpindel/aux": [
+                "gs://fake-data-bucket/v0/wgs/short_read/snpindel/aux/ancestry/",
+                "gs://fake-data-bucket/v0/wgs/short_read/snpindel/aux/qc/"],
+            "gs://fake-data-bucket/v0/wgs/short_read/snpindel/aux/ancestry": [
+                "gs://fake-data-bucket/v0/wgs/short_read/snpindel/aux/ancestry/ancestry_preds.tsv",
+                "gs://fake-data-bucket/v0/wgs/short_read/snpindel/aux/ancestry/flare_local_ancestry_chr1.vcf.gz"],
+            "gs://fake-data-bucket/v0/wgs/short_read/snpindel/vcf": [
+                f"gs://fake-data-bucket/v0/wgs/short_read/snpindel/vcf/chr{i}.vcf.gz" for i in range(1, 23)]}}
 
 
 def answer(label, params, pid, t0, rng):
