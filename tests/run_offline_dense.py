@@ -20,7 +20,10 @@ import pandas as pd
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, ROOT)
+sys.path.insert(0, HERE)
 import aou_core as C  # noqa: E402
+import bqcheck  # noqa: E402
+import fake_wb  # noqa: E402
 import pmcore as P  # noqa: E402
 
 rng = np.random.default_rng(11)
@@ -85,7 +88,8 @@ for key, frac, offset in (("htn", .40, -500), ("dm", .25, -450), ("ckd", .10, -3
                           ("liver_dx", .05, -100), ("cirrhosis", .012, -60), ("parkinson", .012, -300),
                           ("alzheimer", .02, -200), ("sle", .03, -600), ("pancreatic_ca", .008, 300),
                           ("pregnancy", .03, -3000), ("dm_t1", .012, -800), ("esrd", .008, -100),
-                          ("biliary_complication", .025, -250)):
+                          ("asthma", .10, 300), ("copd", .06, 300), ("amyloidosis", .003, 200),
+                          ("carpal_tunnel", .04, -300), ("fh", .004, -200), ("biliary_complication", .025, -250)):
     dx_rows.append(dx_block(key, frac, offset))
 # Incident diabetes and cardiovascular disease AFTER the measurement day, which is what a landmark design needs:
 # the blocks above are prevalent history dated before it, and a cohort with only those has nothing to follow.
@@ -160,56 +164,30 @@ def _fake_bq(sql, params, label):
                              {"table_name": f"{t}_ext", "column_name": f"{t}_id"},
                              {"table_name": t, "column_name": f"{t}_id"}])
 
-    """Nothing reaches BigQuery. The genomic and biospecimen cells discover their tables, so answer those."""
-    if label in ("datasets", "project datasets"):
-        return pd.DataFrame({"schema_name": ["C2025Q4R6", "C_V9_R3_aou_biospecimen", "C_V9_R3_aou_local_ancestry",
-                                             "C_V9_R3_aou_cognitive", "C_V9_R3_aou_srwgs",
-                                             "C_V9_R3_aou_variant_annotation", "C_V9_R3_aou_fitbit"]})
-    if label.startswith("tables in"):
-        d = label.split()[-1]
-        if "local_ancestry" in d:
-            return pd.DataFrame({"table_name": ["flare_participant_manifest", "flare_calls_chr19"],
-                                 "row_count": [329756, 0]})
-        if "cognitive" in d:
-            return pd.DataFrame({"table_name": ["cognitive_assessment_scores"], "row_count": [97000]})
-        return pd.DataFrame({"table_name": ["variants"], "row_count": [1]})
-    if "columns of" in label and "cognitive_assessment_scores" in label:
-        return pd.DataFrame({"column_name": ["person_id", "assessment_date", "processing_speed_score"]})
-    if label in ("local ancestry manifest columns", "manifest columns"):
-        return pd.DataFrame({"column_name": ["person_id", "n_haplotypes"]})
-    if label == "local ancestry participants":
-        return pd.DataFrame({"person_id": pid[rng.random(N) < 0.6]})
-    if label == "people with a cognitive assessment":
-        s = rng.random(N) < 0.2
-        return pd.DataFrame({"person_id": pid[s], "first_assessment": t0[s] + pd.Timedelta(days=400)})
-    if label.startswith("columns of"):
-        if "biospecimen" not in label:
-            return pd.DataFrame(columns=["table_name", "column_name", "data_type"])
-        return pd.DataFrame([{"table_name": "participant_sample_availability", "column_name": c,
-                              "data_type": "STRING"} for c in
-                             ("person_id", "pst_plasma_availability", "serum_availability",
-                              "dna_availability", "sample_collection_date")])
-    if label in ("biospecimen metadata", "biospecimen availability"):
-        s = rng.random(N) < 0.45
-        kinds = rng.choice(["pst_plasma_availability", "serum_availability", "dna_availability"], s.sum(),
-                           p=[.4, .3, .3])
-        return pd.DataFrame({"person_id": pid[s], "sample_type": kinds, "flag": "Yes",
-                             "collection_date": t0[s] + pd.to_timedelta(rng.integers(-1800, 200, s.sum()), "D")})
-    return pd.DataFrame()
+    # Everything the cells find through the workspace's resource list (tests/fake_wb.py).
+    d = fake_wb.answer(label, params, pid, t0, rng)
+    if d is not None:
+        return d
+    raise AssertionError(f"no synthetic answer for the query '{label}'")
 
 
-C.CFG["q_override"] = _fake_bq
+C.CFG["q_override"] = bqcheck.checked(_fake_bq)
+C.CFG["wb_override"] = fake_wb.workspace("flags")
 for name, df, internal in (("persons", persons, True), ("pm", pm, True), ("dx", dx, True), ("px", px, True),
                            ("drug", drug, True), ("labs", labs, True), ("visits", visits, True),
                            ("enroll", enroll, True), ("death", death, True), ("survey", survey, True),
                            ("survey_roles", survey_roles, False)):
     C.save_state(df, name, internal=internal)
+# P01 records which families it asked for, so that a family with nobody in it is not fetched again.
+for name, keys in (("dx", P.DX), ("px", P.PX), ("drug", P.RX)):
+    C.save_state(pd.DataFrame({"set_key": list(keys)}), f"{name}_keys", internal=False)
 
 RUN_CONTROL = {"new_run": False, "pm_src_rx": "x", "ehr_src_rx": "x", "max_gib": 1}
 CELLS = ("P02_counts",
          "V01_cholecystectomy", "V02_postop_opioid_counts", "V03_fnd_counts", "V05_ms_cardiometabolic",
          "V09_fib4_gap", "V10_zoster_phn", "V11_derm_neuropathy", "V15_sickle_trait_counts",
-         "V17_prodromal_counts", "V21_glp1_vs_sglt2", "V23_penetrance_counts", "V25_ibd_delay",
+         "P00R_resources", "V17_prodromal_counts", "V18_environment_counts", "V21_glp1_vs_sglt2",
+         "V23_penetrance_counts", "V25_ibd_delay",
          "V26_sglt2_vs_dpp4", "V27_discrimination", "V29_central_obesity",
          "V34_biospecimen", "V36_apoe_counts", "V37_slc16a11_counts")
 fails, reached = [], {}
@@ -230,6 +208,7 @@ print(f"failed parts: {fails or 'none'}")
 print(pd.Series(reached, name="tables printed").to_string())
 assert not fails, f"parts failed: {fails}"
 assert all(v > 0 for v in reached.values()), f"a cell printed nothing: {reached}"
+bqcheck.assert_masked(os.path.join(TMP, "tables"))
 
 # The planted effects have to come back, or the models are wired up the wrong way round and every estimate in the
 # Workbench would be backwards without anything looking broken. Two arms were built with a halved outcome rate.
@@ -246,8 +225,10 @@ for arm_a, arm_b, outcomes, planted in (("glp1", "sglt2", ("dementia", "alzheime
     f = f.join(cov)
     f["treated"] = (f["arm"].astype(str) == arm_a).astype(int)
     res, _ = PM.fit_poisson_pr(f, "event", "treated", covs=["sex"], numeric=[])
+    rate, _ = PM.fit_poisson_rate(f, "event", "treated", "time", covs=["sex"], numeric=[])
     checks.append({"contrast": f"{arm_a} vs {arm_b}", "planted_PR": planted, "estimated_PR": res["PR"],
-                   "lo": res["lo"], "hi": res["hi"], "status": res["status"], "events": res["events"]})
+                   "lo": res["lo"], "hi": res["hi"], "status": res["status"], "events": res["events"],
+                   "estimated_IRR": rate["IRR"], "irr_status": rate["status"]})
 chk = pd.DataFrame(checks)
 print("\n--- planted-effect recovery")
 print(chk.to_string(index=False))
@@ -260,5 +241,19 @@ for row in checks:
         f"the planted protective effect did not come back as protective: {row}")
     assert 0.35 < row["estimated_PR"] < 0.75, (
         f"the estimate is far from the planted ratio of about {row['planted_PR']}: {row}")
+    assert row["irr_status"] == "estimated" and row["estimated_IRR"] < 1, (
+        f"the rate ratio did not recover the planted protective effect: {row}")
+
+# Unequal follow-up: the same events, but one arm watched for twice as long. The prevalence ratio has to move and
+# the rate ratio has to stay put, which is why topic 26 reported 0.61 against a hazard ratio of 1.20.
+u = pd.DataFrame({"treated": [0] * 200 + [1] * 200,
+                  "event": ([1] * 40 + [0] * 160) * 2,
+                  "time": [1460.0] * 200 + [730.0] * 200})
+pr_u, _ = PM.fit_poisson_pr(u, "event", "treated")
+irr_u, _ = PM.fit_poisson_rate(u, "event", "treated", "time")
+print(f"\nunequal follow-up, identical risks: PR {pr_u['PR']:.2f}, IRR {irr_u['IRR']:.2f}")
+assert abs(pr_u["PR"] - 1) < 0.01, f"the prevalence ratio should be 1 when the risks are identical: {pr_u}"
+assert irr_u["IRR"] > 1.5, (
+    f"the rate ratio ignored person-time: half the follow-up for the same events is twice the rate: {irr_u}")
 print("\nDENSE OFFLINE TEST PASSED (synthetic data only; nothing ran against the CDR).")
 print("tables:", tbl)

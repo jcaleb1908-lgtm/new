@@ -17,7 +17,6 @@ import extract as X
 import pmcore as P
 
 C.begin("V15", "Sickle cell trait: counting cell")
-PROJECT = (C.CFG.get("cdr") or ".").split(".")[0]
 # What this topic needs from the CDR, and nothing more. ensure() reuses whatever a previous run in
 # this workspace already saved and queries only the gap, so the same cell works after P01 in the
 # screening workspace (querying nothing) and alone in a workspace of its own.
@@ -28,10 +27,10 @@ OUT = {}
 
 
 def p_assets():
-    t = G.find_assets(PROJECT)
-    C.show("1", "Datasets in this project and the assets they look like", t, counts=[])
-    OUT["has_wgs"] = bool(t["matches"].str.contains("wgs_srwgs", na=False).any())
-    OUT["has_cog"] = bool(t["matches"].str.contains("cognitive", na=False).any())
+    t = G.find_assets()
+    C.show("1", "What this workspace holds for each asset", t, counts=[])
+    OUT["has_wgs"] = G.has(t, "wgs_srwgs")
+    OUT["has_cog"] = G.has(t, "cognitive")
     C.show("2", "The loci this study rests on", pd.DataFrame([
         dict(locus=k, **{kk: vv for kk, vv in v.items()})
         for k, v in G.LOCI.items() if k in ("HBB", "APOL1")]), counts=[],
@@ -42,11 +41,14 @@ C.part("1 assets and loci", p_assets)
 def p_outcomes():
     stroke = D._first(DX, "stroke")
     ckd = D._first(DX, "ckd")
-    rows = [{"measure": "people with a cerebrovascular code", "value": int(len(stroke))},
-            {"measure": "people with a chronic kidney disease code", "value": int(len(ckd))},
-            {"measure": "short-read WGS or a variant table present in this project",
-             "value": 1 if OUT.get("has_wgs") else 0},
-            {"measure": "a cognitive assessment dataset present", "value": 1 if OUT.get("has_cog") else 0}]
+    # "present" is a yes or a no, not a count of people. Written as 1 it was suppressed as if it were one person,
+    # so the two rows that say whether the genomic data is here both read "<=20" on 2026-12-24.
+    rows = [{"measure": "people with a cerebrovascular code", "value": int(len(stroke)), "present": ""},
+            {"measure": "people with a chronic kidney disease code", "value": int(len(ckd)), "present": ""},
+            {"measure": "short-read WGS or a variant table in this project", "value": np.nan,
+             "present": "yes" if OUT.get("has_wgs") else "no"},
+            {"measure": "a cognitive assessment dataset", "value": np.nan,
+             "present": "yes" if OUT.get("has_cog") else "no"}]
     C.show("3", "The outcome side, counted without touching genomics", pd.DataFrame(rows), counts=["value"])
     OUT["stroke"] = int(len(stroke))
 C.part("2 outcome counts", p_outcomes)

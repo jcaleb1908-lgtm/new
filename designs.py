@@ -75,7 +75,13 @@ def covariates(ids, persons, dx, pm=None, index=None):
                 else sex.astype(str).replace({"nan": "Not reported", "None": "Not reported"}))
     for key in ("htn", "dm", "ckd", "cvd", "obesity", "depression"):
         f = _first(dx, key)
-        d[f"hx_{key}"] = d.index.map(f.notna().to_dict()).fillna(False).astype(int) if len(f) else 0
+        if index is None or not len(f):
+            d[f"hx_{key}"] = d.index.map(f.notna().to_dict()).fillna(False).astype(int) if len(f) else 0
+        else:
+            # History means before the index date. A code that came later can be a consequence of the exposure, and
+            # adjusting for it biases the estimate (this counted every code at any time until 2026-12-24).
+            at = pd.to_datetime(pd.Series(index).reindex(d.index))
+            d[f"hx_{key}"] = (f.reindex(d.index) <= at).fillna(False).astype(int)
     if pm is not None and len(pm) and "bmi" in getattr(pm, "columns", []):
         b = pm.set_index("person_id")["bmi"] if "person_id" in pm.columns else pm["bmi"]
         d["bmi"] = pd.to_numeric(b.reindex(d.index), errors="coerce")
@@ -117,9 +123,12 @@ def ps_weights(d, treat, covs, numeric=(), trim=(0.01, 0.99)):
         wa = np.average(v.loc[ok & (y == 1)], weights=w.loc[ok & (y == 1)]) if (ok & (y == 1)).any() else np.nan
         wb = np.average(v.loc[ok & (y == 0)], weights=w.loc[ok & (y == 0)]) if (ok & (y == 0)).any() else np.nan
         smd_w = (wa - wb) / sd if sd and sd > 0 else np.nan
-        rows.append({"covariate": c, "smd_before": smd, "smd_after": smd_w})
+        rows.append({"covariate": c, "smd_before": smd, "smd_after": smd_w,
+                     # A covariate the cohort excluded (no diabetes before the index date, say) is the same in both
+                     # arms, so its difference is not a number. It read as "not balanced" until 2026-12-24.
+                     "note": "" if v.nunique() > 1 else "same in both arms, nothing to balance"})
     bal = pd.DataFrame(rows)
-    bal["balanced"] = bal["smd_after"].abs().lt(0.1)
+    bal["balanced"] = bal["smd_after"].abs().lt(0.1) | bal["note"].ne("")
     return w, bal, "weighted"
 
 
@@ -330,6 +339,9 @@ def run_target_trial(cell, title, arm_a, arm_b, outcome_keys, outcome_name, wash
             cov = covariates(f.index, state["persons"], state["dx"], state.get("pm"), index=f["index_date"])
             out["f"] = f.join(cov)
             out["f"]["treated"] = (out["f"]["arm"].astype(str) == arm_a).astype(int)
+            # Calendar time: the newer class is started later, so its arm is younger in the data and followed for
+            # less of it. Without the index year in the model, that difference is read as the drug's effect.
+            out["f"]["index_year"] = pd.to_datetime(out["f"]["index_date"], errors="coerce").dt.year
             C.show("2", "Who is in each arm", out["f"].groupby("arm").agg(
                 people=("event", "size"), events=("event", "sum"),
                 median_followup_days=("followup_days", "median")).reset_index(),
@@ -353,20 +365,30 @@ def run_target_trial(cell, title, arm_a, arm_b, outcome_keys, outcome_name, wash
             return
         f = out["f"]
         covs = [c for c in ("sex", "hx_htn", "hx_dm", "hx_ckd", "hx_cvd", "hx_obesity") if c in f]
-        w, bal, st = ps_weights(f, "treated", covs=covs + (["age"] if "age" in f else []),
-                                numeric=["age"] if "age" in f else [])
+        num = [c for c in ("age", "index_year") if c in f]
+        w, bal, st = ps_weights(f, "treated", covs=covs + num, numeric=num)
         if len(bal):
             C.show("4", "Covariate balance before and after weighting", bal, counts=[],
                    note="A standardised mean difference under 0.1 after weighting is the usual bar. "
                         f"Weighting status: {st}.")
-        res, sheet = P.fit_poisson_pr(f, "event", "treated", covs=covs,
-                                      numeric=["age"] if "age" in f else [])
+        res, sheet = P.fit_poisson_pr(f, "event", "treated", covs=covs, numeric=num)
+        med = f.groupby("arm")["followup_days"].median()
+        uneven = bool(len(med) == 2 and max(med) > 1.5 * max(min(med), 1))
         C.show("5", f"Risk of {outcome_name} in the {arm_a} arm, against {arm_b}",
                pd.DataFrame([res]).drop(columns=["dropped_constant"], errors="ignore"),
                counts=["n", "events"],
                note="Prevalence ratio from a log-link Poisson model with robust variance (M20). Read `status` "
-                    "first: a diverged term anywhere makes the whole fit not estimable. " + LIMITS +
-                    (" " + note if note else ""))
+                    "first: a diverged term anywhere makes the whole fit not estimable. It counts people, not "
+                    "person-time, so where the arms are followed for different lengths of time it is the WRONG "
+                    "measure: read table 5b instead." +
+                    (" The arms' median follow-up differs by more than half again here, so that is this topic." 
+                     if uneven else "") + " " + LIMITS + (" " + note if note else ""))
+        rate, _ = P.fit_poisson_rate(f, "event", "treated", "time", covs=covs, numeric=num)
+        C.show("5b", f"The same contrast per person-year of follow-up ({outcome_name})",
+               pd.DataFrame([rate]).drop(columns=["dropped_constant"], errors="ignore"), counts=["n", "events"],
+               note="Incidence-rate ratio: the same model with log person-time as an offset, so unequal follow-up "
+                    "between the arms is accounted for. This and table 6 are the two to report; table 5 is kept "
+                    "because the kit's prevalence-ratio rule (M20) is what a reader of the protocol expects to see.")
         try:
             hr = C.fit_cox(f, "time", "event", "treated", covs=covs, numeric=["age"] if "age" in f else [])
             C.show("6", "The same contrast as a hazard ratio, for time to the first event",
@@ -382,25 +404,14 @@ def run_target_trial(cell, title, arm_a, arm_b, outcome_keys, outcome_name, wash
 
 
 def race_ethnicity_series(ids, persons, survey=None, roles=None):
-    """Race and Hispanic origin as ONE label per person, aligned to `ids`, built the way the kit builds it: from the
-    survey crosswalk where the survey answered, and from the OMOP columns otherwise. Returns a Series of strings.
+    """Race and Hispanic origin as ONE label per person, aligned to `ids`. Hispanic or Latino of any race comes first;
+    everyone else keeps their race. `survey` and `roles` are accepted for the callers and not used: see
+    pmcore.race_ethnicity for why the survey answer is the wrong source.
 
-    Several cells need exactly this, and getting the crosswalk's shape wrong is an easy mistake: `P.crosswalk`
-    wants role -> list of question codes (from the `survey_roles` state that P00 writes), not the regexes, and it
-    returns a pair."""
-    cw = {}
-    if survey is not None and len(survey) and roles is not None and len(roles):
-        role_codes = {r: roles.loc[roles["role"].eq(r), "question_code"].astype(str).tolist()
-                      for r in roles["role"].unique()}
-        try:
-            cw, _ = P.crosswalk(survey, role_codes)
-        except Exception:
-            cw = {}
-    d = P.race_ethnicity(persons if "person_id" in persons.columns else persons.reset_index(), cw)
-    d = d.set_index("person_id")
-    lab = d["race"].astype(str)
-    hisp = d["hispanic"].astype(str).str.contains("hispanic|latino", case=False, na=False)
-    lab = lab.where(~hisp, "Hispanic or Latino")
+    The comparison is exact. An earlier version searched for "hispanic|latino", which also matches "Not Hispanic or
+    Latino" and would have labelled nearly the whole cohort Hispanic."""
+    d = P.race_ethnicity(persons if "person_id" in persons.columns else persons.reset_index()).set_index("person_id")
+    lab = d["race"].where(d["hispanic"].ne("Hispanic or Latino"), "Hispanic or Latino")
     return lab.reindex(pd.Index(ids)).fillna("Not reported").astype(str)
 
 

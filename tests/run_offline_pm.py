@@ -13,7 +13,10 @@ import pandas as pd
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, ROOT)
+sys.path.insert(0, HERE)
 import aou_core as C  # noqa: E402
+import bqcheck  # noqa: E402
+import fake_wb  # noqa: E402
 import pmcore as P  # noqa: E402
 
 rng = np.random.default_rng(7)
@@ -54,7 +57,8 @@ for key, frac, offset in [("dm", .12, -400), ("psoriasis", .03, -900), ("hs", .0
                           ("stroke", .03, 400), ("pregnancy", .02, -3000),
                           ("dementia", .03, 500), ("ckd", .06, -400), ("obesity", .20, -500),
                           ("depression", .14, -600), ("anxiety", .12, -600), ("cirrhosis", .01, -50),
-                          ("biliary_complication", .012, -250), ("dm_t1", .01, -800),
+                          ("asthma", .10, 300), ("copd", .05, 300), ("amyloidosis", .002, 200),
+                          ("carpal_tunnel", .04, -300), ("biliary_complication", .012, -250), ("dm_t1", .01, -800),
                           ("nonbiologic_derm" if False else "esrd", .006, -100)]:
     s = rng.random(N) < frac
     dx_rows.append(pd.DataFrame({"person_id": pid[s], "set_key": key,
@@ -73,7 +77,7 @@ for key, frac, offset in [("antihypertensive", .28, -300), ("antidiabetic", .11,
                                    "last_date": pm_date[s] + pd.Timedelta(days=offset + 500), "n_records": 4}))
 drug = pd.concat(drug_rows, ignore_index=True)
 lab_rows = []
-for lab, lo, hi in [("hba1c", 5.0, 11.0), ("ast", 15, 90), ("alt", 12, 95), ("platelet", 120, 350)]:
+for lab, lo, hi in [("hba1c", 5.0, 11.0), ("ast", 15, 90), ("alt", 12, 95), ("platelet", 120, 350), ("ldl", 50, 210)]:
     s = rng.random(N) < 0.45
     lab_rows.append(pd.DataFrame({"person_id": pid[s], "lab": lab, "d": pm_date[s] + pd.Timedelta(days=30),
                                  "v": rng.uniform(lo, hi, s.sum())}))
@@ -111,48 +115,15 @@ def _fake_bq(sql, params, label):
                              {"table_name": f"{t}_ext", "column_name": f"{t}_id"},
                              {"table_name": t, "column_name": f"{t}_id"}])
 
-    """Nothing may reach BigQuery in a test. V34 discovers its table from INFORMATION_SCHEMA, so the test answers
-    those two queries with a synthetic schema and synthetic specimens."""
-    if label in ("datasets", "project datasets"):
-        return pd.DataFrame({"schema_name": ["C2025Q4R6", "C_V9_R3_aou_biospecimen",
-                                             "C_V9_R3_aou_local_ancestry", "C_V9_R3_aou_cognitive",
-                                             "C_V9_R3_aou_srwgs"]})
-    if label.startswith("tables in"):
-        d = label.split()[-1]
-        if "local_ancestry" in d:
-            return pd.DataFrame({"table_name": ["flare_participant_manifest", "flare_calls_chr19"],
-                                 "row_count": [329756, 0]})
-        if "cognitive" in d:
-            return pd.DataFrame({"table_name": ["cognitive_assessment_scores"], "row_count": [97000]})
-        return pd.DataFrame({"table_name": ["variants"], "row_count": [1]})
-    if "columns of" in label and "cognitive_assessment_scores" in label:
-        return pd.DataFrame({"column_name": ["person_id", "assessment_date", "processing_speed_score"]})
-    if label in ("local ancestry manifest columns", "manifest columns"):
-        return pd.DataFrame({"column_name": ["person_id", "n_haplotypes"]})
-    if label == "local ancestry participants":
-        return pd.DataFrame({"person_id": pid[rng.random(N) < 0.6]})
-    if label == "people with a cognitive assessment":
-        s = rng.random(N) < 0.15
-        return pd.DataFrame({"person_id": pid[s],
-                             "first_assessment": pm_date[s] + pd.Timedelta(days=400)})
-    if label.startswith("columns of"):
-        if "biospecimen" not in label:
-            return pd.DataFrame(columns=["table_name", "column_name", "data_type"])
-        # the v8 dictionary's shape: one row per participant with availability flags, no sample_type column
-        return pd.DataFrame([{"table_name": "participant_sample_availability", "column_name": c,
-                              "data_type": "STRING"} for c in
-                             ("person_id", "pst_plasma_availability", "serum_availability",
-                              "dna_availability", "sample_collection_date")])
-    if label in ("biospecimen metadata", "biospecimen availability"):
-        s = rng.random(N) < 0.35
-        kinds = rng.choice(["pst_plasma_availability", "serum_availability", "dna_availability"], s.sum(),
-                           p=[.4, .3, .3])
-        return pd.DataFrame({"person_id": pid[s], "sample_type": kinds, "flag": "Yes",
-                             "collection_date": pm_date[s] + pd.to_timedelta(rng.integers(-1800, 200, s.sum()), "D")})
-    return pd.DataFrame()
+    # Everything the cells find through the workspace's resource list (tests/fake_wb.py).
+    d = fake_wb.answer(label, params, pid, pm_date, rng)
+    if d is not None:
+        return d
+    raise AssertionError(f"no synthetic answer for the query '{label}'")
 
 
-C.CFG["q_override"] = _fake_bq
+C.CFG["q_override"] = bqcheck.checked(_fake_bq)
+C.CFG["wb_override"] = fake_wb.workspace("flags")
 
 for name, df, internal in [("persons", persons, True), ("pm", pm, True), ("dx", dx, True), ("px", pd.concat([
         pd.DataFrame({"person_id": pid[rng.random(N) < .02], "set_key": "cholecystectomy",
@@ -164,14 +135,18 @@ for name, df, internal in [("persons", persons, True), ("pm", pm, True), ("dx", 
         ("drug", drug, True), ("labs", labs, True), ("visits", visits, True), ("enroll", enroll, True),
         ("death", death, True), ("survey", survey, True), ("survey_roles", survey_roles, False)]:
     C.save_state(df, name, internal=internal)
+# P01 records which families it asked for, so that a family with nobody in it is not fetched again.
+for name, keys in (("dx", P.DX), ("px", P.PX), ("drug", P.RX)):
+    C.save_state(pd.DataFrame({"set_key": list(keys)}), f"{name}_keys", internal=False)
 
-C.CFG["q_override"] = _fake_bq
+C.CFG["q_override"] = bqcheck.checked(_fake_bq)
 RUN_CONTROL = {"new_run": False, "pm_src_rx": "x", "ehr_src_rx": "x", "max_gib": 1}
 fails = []
 CELLS = ("P02_counts",
          "V01_cholecystectomy", "V02_postop_opioid_counts", "V03_fnd_counts", "V05_ms_cardiometabolic",
          "V09_fib4_gap", "V10_zoster_phn", "V11_derm_neuropathy", "V15_sickle_trait_counts",
-         "V17_prodromal_counts", "V21_glp1_vs_sglt2", "V23_penetrance_counts", "V25_ibd_delay",
+         "P00R_resources", "V17_prodromal_counts", "V18_environment_counts", "V21_glp1_vs_sglt2",
+         "V23_penetrance_counts", "V25_ibd_delay",
          "V26_sglt2_vs_dpp4", "V27_discrimination", "V29_central_obesity",
          "V34_biospecimen", "V36_apoe_counts", "V37_slc16a11_counts")
 for cell in CELLS:
@@ -187,14 +162,14 @@ for cell in CELLS:
 # Checks
 tbl = os.path.join(TMP, "tables", "ALL_TABLES.txt")
 text = open(tbl).read() if os.path.exists(tbl) else ""
-leaks = [n for n in range(1, 21) if f"\t{n}\t" in text or f" {n} " in text.replace("|", " ")]
-feas = C.load_state("feasibility", internal=False)
+feas = C.load_state("feasibility")
 print("\n--- results")
 print(f"failed parts: {fails or 'none'}")
 print(f"candidate topics counted: {len(feas)} | feasible: {int((feas['verdict'] == 'feasible').sum())}")
 print(feas[["topic", "population", "exposed", "events", "verdict"]].to_string(index=False))
 assert not fails, f"parts failed: {fails}"
 assert len(feas) >= 10, "the counts cell did not cover the candidate topics"
-assert "<=20" in text or True, "suppression marker"
+assert "<=20" in text, "nothing was suppressed in a cohort built to need it"
+bqcheck.assert_masked(os.path.join(TMP, "tables"))
 print("\nOFFLINE TEST PASSED (synthetic data only; nothing ran against the CDR).")
 print("tables:", tbl)

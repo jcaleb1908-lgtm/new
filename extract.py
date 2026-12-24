@@ -22,6 +22,8 @@ import pmcore as P
 # Every table ensure() can fill, and the state name it saves under.
 TABLES = ("persons", "death", "enroll", "pm", "dx", "px", "drug", "labs", "survey", "visits")
 
+EMPTY = pd.DataFrame(columns=["person_id", "set_key", "first_date", "last_date", "n_records"])
+
 # Which CDR tables each fetch actually scans, read off the SQL in pmcore rather than remembered. This is the cost
 # picture: `dx` is three tables, not one, because a diagnosis code can sit in any of them, and `measurement` is the
 # expensive table, which only the lab and physical-measurement fetches touch.
@@ -48,6 +50,11 @@ def _have(name, keys=()):
     d = C.load_state(name, required=False)
     if d is None or not len(d):
         return None
+    if keys and name != "labs":
+        # Saved as covering these keys even when a key had nobody in it, or an empty family is fetched for ever.
+        done = C.load_state(f"{name}_keys", internal=False, required=False)
+        if done is not None and set(keys).issubset(set(done["set_key"].astype(str))):
+            return d
     if keys:
         col = "set_key" if "set_key" in d.columns else ("lab" if "lab" in d.columns else None)
         if col is None:
@@ -59,6 +66,23 @@ def _have(name, keys=()):
 
 def _mg(run_control):
     return (run_control or {}).get("max_gib", 120)
+
+
+def _save_keyed(d, name, keys):
+    """Save a keyed table together with the list of keys it was asked for, so "nobody has this code" and "this code
+    was never fetched" stay different answers."""
+    C.save_state(d, name)
+    C.save_state(pd.DataFrame({"set_key": sorted(set(keys))}), f"{name}_keys", internal=False)
+    return d
+
+
+def _covered(name):
+    """Keys a saved table already covers. A gap is fetched together with these, because a fetch replaces the table:
+    asking for one topic's keys alone would delete every other topic's rows from the shared state."""
+    if C.load_state(name, required=False) is None:
+        return []
+    k = C.load_state(f"{name}_keys", internal=False, required=False)
+    return [] if k is None else k["set_key"].astype(str).tolist()
 
 
 # ------------------------------------------------------------------------------- one table at a time
@@ -109,6 +133,7 @@ def pm_table(run_control=None):
     d["pm_date"] = C.to_date(d["pm_date"])
     w = P.pm_wide(d, res)
     C.save_state(w, "pm")
+    C.save_state(pd.DataFrame({"pm_src_rx": [src]}), "pm_source", internal=False)
     return w
 
 
@@ -116,8 +141,7 @@ def dx_table(keys, run_control=None):
     """Diagnosis families, restricted to the keys this topic asked for."""
     keys = [k for k in keys if k in P.DX]
     if not keys:
-        C.save_state(pd.DataFrame(columns=["person_id", "set_key", "first_date", "last_date", "n_records"]), "dx")
-        return C.load_state("dx")
+        return _save_keyed(EMPTY.copy(), "dx", keys)
     con = P.qn(P.CONCEPT_BY_CODE_SQL,
                [C.A("vocabs", "STRING", ["ICD10CM", "ICD9CM"]),
                 C.S("rx", "STRING", P.all_code_regex(keys))], "diagnosis source concepts")
@@ -125,25 +149,20 @@ def dx_table(keys, run_control=None):
     resolved = resolved.loc[resolved["set_key"].isin(keys)]
     if resolved.empty:
         print(f"NOTE: no diagnosis concept resolved for {keys}; this topic will report as not feasible.")
-        C.save_state(pd.DataFrame(columns=["person_id", "set_key", "first_date", "last_date", "n_records"]), "dx")
-        return C.load_state("dx")
+        return _save_keyed(EMPTY.copy(), "dx", keys)
     C.save_state(resolved, "dx_concepts", internal=False)
-    d = P.qn(P.DX_SQL, [C.A("ids", "INT64", resolved["concept_id"].astype(int).unique().tolist()),
-                        C.A("keys", "STRUCT<concept_id INT64, set_key STRING>",
-                            P.struct_keys(resolved).to_dict("records"))],
+    d = P.qn(P.DX_SQL, [C.A("ids", "INT64", resolved["concept_id"].astype(int).unique().tolist())]
+             + P.key_params(resolved),
              "diagnosis dates", max_gib=_mg(run_control))
     for c in ("first_date", "last_date"):
         d[c] = C.to_date(d[c])
-    C.save_state(d, "dx")
-    return d
+    return _save_keyed(d, "dx", keys)
 
 
 def px_table(keys, run_control=None):
     keys = [k for k in keys if k in P.PX]
-    empty = pd.DataFrame(columns=["person_id", "set_key", "first_date", "last_date", "n_records"])
     if not keys:
-        C.save_state(empty, "px")
-        return empty
+        return _save_keyed(EMPTY.copy(), "px", keys)
     rx = "(" + "|".join(P.PX[k] for k in keys) + ")"
     con = P.qn(P.CONCEPT_BY_CODE_SQL,
                [C.A("vocabs", "STRING", ["CPT4", "ICD10PCS", "ICD9Proc", "HCPCS"]), C.S("rx", "STRING", rx)],
@@ -151,63 +170,47 @@ def px_table(keys, run_control=None):
     rows = []
     for key in keys:
         m = con.loc[con["concept_code"].astype(str).str.contains(P.PX[key], regex=True, na=False)]
-        rows += [{"set_key": key, "concept_id": int(c)} for c in m["concept_id"]]
+        rows += [{"set_key": key, "concept_id": int(c), "concept_code": code, "concept_name": name}
+                 for c, code, name in zip(m["concept_id"], m["concept_code"], m["concept_name"])]
     k = pd.DataFrame(rows)
     if k.empty:
         print(f"NOTE: no procedure concept resolved for {keys}.")
-        C.save_state(empty, "px")
-        return empty
-    d = P.qn(P.DX_SQL.replace("condition_source_concept_id", "procedure_source_concept_id")
-             .replace("condition_start_date", "procedure_date")
-             .replace("`{CDR}.condition_occurrence`", "`{CDR}.procedure_occurrence`"),
-             [C.A("ids", "INT64", k["concept_id"].astype(int).unique().tolist()),
-              C.A("keys", "STRUCT<concept_id INT64, set_key STRING>", k.to_dict("records"))],
+        return _save_keyed(EMPTY.copy(), "px", keys)
+    C.save_state(k, "px_concepts", internal=False)
+    d = P.qn(P.PX_SQL, [C.A("ids", "INT64", k["concept_id"].astype(int).unique().tolist())] + P.key_params(k),
              "procedure dates", max_gib=_mg(run_control))
     for c in ("first_date", "last_date"):
         d[c] = C.to_date(d[c])
-    C.save_state(d, "px")
-    return d
+    return _save_keyed(d, "px", keys)
 
 
 def drug_table(keys, run_control=None):
     """Drug classes as ingredient trees: ingredients by name, then every descendant (M5), for these classes only."""
     keys = [k for k in keys if k in P.RX]
-    empty = pd.DataFrame(columns=["person_id", "set_key", "first_date", "last_date", "n_records"])
     if not keys:
-        C.save_state(empty, "drug")
-        return empty
-    names = sorted({n.lower() for k in keys for n in P.RX[k]})
-    ing = P.qn(P.INGREDIENT_SQL, [C.A("names", "STRING", names)], "RxNorm ingredients by name")
-    if ing.empty:
-        print(f"NOTE: no RxNorm ingredient resolved for {keys}.")
-        C.save_state(empty, "drug")
-        return empty
-    desc = P.qn(P.DRUG_DESC_SQL, [C.A("ids", "INT64", ing["concept_id"].astype(int).tolist())],
-                "drug descendants", max_gib=_mg(run_control))
-    lname = ing.assign(l=ing["concept_name"].astype(str).str.lower()).set_index("concept_id")["l"]
-    desc["ingredient"] = desc["root_id"].map(lname)
-    rows = []
-    for key in keys:
-        mem = {m.lower() for m in P.RX[key]}
-        sub = desc.loc[desc["ingredient"].isin(mem), ["concept_id"]].drop_duplicates()
-        rows += [{"set_key": key, "concept_id": int(c)} for c in sub["concept_id"]]
-    k = pd.DataFrame(rows).drop_duplicates()
+        return _save_keyed(EMPTY.copy(), "drug", keys)
+    ing = P.qn(P.INGREDIENT_SQL, P.ingredient_params(keys), "RxNorm ingredients by name")
+    k, missing = P.assign_rx_keys(ing, keys)
+    C.save_state(pd.DataFrame({"ingredient": missing}, dtype=object), "drug_missing", internal=False)
     if k.empty:
-        C.save_state(empty, "drug")
-        return empty
+        print(f"NOTE: no RxNorm ingredient resolved for {keys}.")
+        return _save_keyed(EMPTY.copy(), "drug", keys)
     C.save_state(k, "drug_concepts", internal=False)
-    d = P.qn(P.DRUG_SQL, [C.A("keys", "STRUCT<concept_id INT64, set_key STRING>", k.to_dict("records"))],
+    d = P.qn(P.DRUG_SQL, P.key_params(k),
              "drug exposure dates", max_gib=_mg(run_control))
     for c in ("first_date", "last_date"):
         d[c] = C.to_date(d[c])
-    C.save_state(d, "drug")
-    return d
+    return _save_keyed(d, "drug", keys)
 
 
 def labs_table(keys, run_control=None):
     keys = [k for k in keys if k in P.LABS]
-    res = []
-    for key in keys:
+    # Each laboratory test is its own scan of `measurement`, the expensive table, so fetch only the missing ones and
+    # keep the rest.
+    old = C.load_state("labs", required=False)
+    res = [] if old is None or not len(old) else [old]
+    have = set() if not res else set(old["lab"].astype(str))
+    for key in [k for k in keys if k not in have]:
         spec = P.LABS[key]
         con = P.qn(P.CONCEPT_BY_CODE_SQL,
                    [C.A("vocabs", "STRING", ["LOINC"]),
@@ -229,8 +232,18 @@ def labs_table(keys, run_control=None):
     return out
 
 
+def refresh_roles():
+    """The survey roles, re-derived from P00's saved inventory when there is one (see pmcore.survey_roles)."""
+    inv = C.load_state("survey_inventory", internal=False, required=False)
+    if inv is not None and len(inv) and "question" in inv.columns:
+        roles = P.survey_roles(inv)
+        C.save_state(roles, "survey_roles", internal=False)
+        return roles
+    return C.load_state("survey_roles", internal=False, required=False)
+
+
 def survey_table(run_control=None):
-    roles = C.load_state("survey_roles", internal=False, required=False)
+    roles = refresh_roles()
     empty = pd.DataFrame(columns=["person_id", "question_code", "answer_code", "answer", "first_date"])
     if roles is None or roles.empty:
         print("NOTE: no survey roles recorded. Run STAGE 'probe' first: P00 writes them. Survey-based parts of "
@@ -284,6 +297,8 @@ def ensure(spec, run_control=None, label="this topic"):
         if _have(name, keys) is not None:
             mark(name, "reused")
         else:
+            if name != "labs":
+                keys = sorted(set(keys) | set(_covered(name)))
             {"dx": dx_table, "px": px_table, "drug": drug_table, "labs": labs_table}[name](keys, run_control)
             mark(name, "fetched")
     if spec["pm"]:

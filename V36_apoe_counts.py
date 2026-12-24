@@ -12,9 +12,9 @@ import aou_core as C
 import extract as X
 import pmcore as P
 import genocore as G
+import wbres as W
 
 C.begin("V36", "APOE e4 by local ancestry: counting cell")
-PROJECT = (C.CFG.get("cdr") or ".").split(".")[0]
 # This cell only counts, so all it needs from the CDR is the person table. ensure() reuses it where a previous
 # run already saved it, so in the screening workspace it queries nothing.
 STATE = X.ensure(X.needs(visits=False), globals().get("RUN_CONTROL", {}), label="topic 36, APOE by local ancestry")
@@ -23,21 +23,15 @@ FOUND = {}
 
 
 def p_assets():
-    """What exists. Free: INFORMATION_SCHEMA scans no data."""
-    if not PROJECT:
-        raise SystemExit("STOPPED: CFG['cdr'] is not set, so the project cannot be searched.")
-    t = G.find_assets(PROJECT)
-    C.show("1", "Datasets in this project and the assets they look like", t, counts=[],
+    """What exists, from the workspace's resource list. Free."""
+    t = G.find_assets()
+    C.show("1", "What this workspace holds for each asset", t, counts=[],
            note="Precomputed local ancestry was added to CDR v9 Controlled Tier in November 2026 (FLARE, one ancestry "
                 f"label per haplotype, reference groups {', '.join(G.LA_REFERENCE_GROUPS)}, autosomes only), and the "
                 "documentation puts its coverage at 329,756 of the 535,662 participants with short-read WGS. The "
                 "format it ships in is not confirmed in the public documentation, so this table is how we find out.")
     for asset in ("local_ancestry", "cognitive", "wgs_srwgs", "arrays"):
-        ds = t.loc[t["matches"].str.contains(asset, na=False), "dataset"].tolist()
-        FOUND[asset] = ds
-        if ds:
-            tabs = G.list_tables(PROJECT, ds[0])
-            C.show(f"2_{asset}", f"Tables in {ds[0]} ({asset})", tabs.head(50), counts=[])
+        FOUND[asset] = t.loc[t["asset"].eq(asset), "where"].tolist()
     missing = [a for a in ("local_ancestry", "cognitive") if not FOUND.get(a)]
     if missing:
         print("NOTE: no dataset name matched:", ", ".join(missing),
@@ -48,31 +42,17 @@ C.part("1 what this CDR holds", p_assets)
 def p_cognitive():
     """How many people have a cognitive assessment at all, and how many are 50 or over at their first one.
     The battery is the scarce side of this study, so it is counted before anything genomic is considered."""
-    ds = FOUND.get("cognitive") or []
-    if not ds:
-        C.show("3", "Cognitive battery", pd.DataFrame([{"status": "no cognitive dataset found by name"}]), counts=[])
-        C.save_state(pd.DataFrame(columns=["person_id", "first_assessment"]), "cognitive_people")
+    tb = G.person_table("cognitive", r"outcome|score|assessment|result")
+    if tb is None:
+        C.show("3", "Cognitive battery", pd.DataFrame([{"status": "no cognitive table with a person column found"}]),
+               counts=[])
+        C.save_state(pd.DataFrame(columns=["person_id", "first_assessment", "age"]), "cognitive_people")
         return
-    tabs = G.list_tables(PROJECT, ds[0])
-    name = tabs["table_name"].astype(str)
-    pick = name[name.str.contains(r"cognit|mind|toolbox|score|assessment", case=False, regex=True)].tolist() or \
-        name.tolist()
-    if not pick:
-        C.show("3", "Cognitive battery", pd.DataFrame([{"status": f"{ds[0]} holds no tables"}]), counts=[])
-        return
-    tb = pick[0]
-    cols = C.q(f"SELECT column_name FROM `{PROJECT}`.`{ds[0]}`.INFORMATION_SCHEMA.COLUMNS "
-               f"WHERE table_name = '{tb}'", [], f"columns of {tb}")
-    lc = cols["column_name"].astype(str).str.lower().tolist()
-    pid = next((c for c in lc if c == "person_id" or c.endswith("person_id") or c == "research_id"), None)
-    dte = next((c for c in lc if "date" in c or "datetime" in c), None)
-    C.show("3", f"Columns of {ds[0]}.{tb}", pd.DataFrame({"column_name": lc}), counts=[])
-    if not pid:
-        print("NOTE: no person_id column; the cognitive table cannot be joined and topic 36 cannot run.")
-        return
-    sel = f"{pid} AS person_id" + (f", MIN(CAST({dte} AS DATE)) AS first_assessment" if dte else
-                                   ", CAST(NULL AS DATE) AS first_assessment")
-    d = P.qn(f"SELECT {sel} FROM `{PROJECT}`.`{ds[0]}`.`{tb}` GROUP BY 1", [], "people with a cognitive assessment",
+    W.show_columns("3", tb)
+    dte = tb.col(r"^date$", r"date(time)?$", r"_date|date_|_ts$|time_?stamp")
+    sel = f"{tb.person} AS person_id, " + (f"MIN({tb.day(dte)})" if dte else
+                                           "CAST(NULL AS DATE)") + " AS first_assessment"
+    d = P.qn(f"SELECT {sel} FROM {tb.fq} GROUP BY 1", [], "people with a cognitive assessment",
              max_gib=RUN_CONTROL.get("max_gib", 120))
     d["first_assessment"] = C.to_date(d["first_assessment"])
     per = STATE["persons"].set_index("person_id")
@@ -92,22 +72,13 @@ def p_intersection():
     documented coverage is a subset of short-read WGS, so this is counted, never assumed."""
     cog = C.load_state("cognitive_people", required=False)
     n_cog = 0 if cog is None or cog.empty else int((cog["age"] >= MIN_AGE).sum())
-    ds = FOUND.get("local_ancestry") or []
     n_la = np.nan
-    if ds:
-        tabs = G.list_tables(PROJECT, ds[0])
-        name = tabs["table_name"].astype(str)
-        pick = name[name.str.contains(r"particip|sample|manifest|person", case=False, regex=True)].tolist()
-        if pick:
-            cols = C.q(f"SELECT column_name FROM `{PROJECT}`.`{ds[0]}`.INFORMATION_SCHEMA.COLUMNS "
-                       f"WHERE table_name = '{pick[0]}'", [], "local ancestry manifest columns")
-            lc = cols["column_name"].astype(str).str.lower().tolist()
-            pid = next((c for c in lc if c == "person_id" or c.endswith("person_id") or c == "research_id"), None)
-            if pid and cog is not None and not cog.empty:
-                man = P.qn(f"SELECT DISTINCT {pid} AS person_id FROM `{PROJECT}`.`{ds[0]}`.`{pick[0]}`", [],
-                           "local ancestry participants", max_gib=RUN_CONTROL.get("max_gib", 120))
-                n_la = int(pd.Index(man["person_id"]).intersection(
-                    pd.Index(cog.loc[cog["age"] >= MIN_AGE, "person_id"])).nunique())
+    tb = G.person_table("local_ancestry", r"particip|sample|manifest|person")
+    if tb and cog is not None and not cog.empty:
+        man = P.qn(f"SELECT DISTINCT {tb.person} AS person_id FROM {tb.fq}", [],
+                   "local ancestry participants", max_gib=RUN_CONTROL.get("max_gib", 120))
+        n_la = int(pd.Index(man["person_id"]).intersection(
+            pd.Index(cog.loc[cog["age"] >= MIN_AGE, "person_id"])).nunique())
     share = (G.LA_PARTICIPANTS_DOC / 535662)
     C.show("5", "The denominator this study actually has", pd.DataFrame([{
         f"cognitive_battery_aged_{MIN_AGE}_plus": n_cog,
@@ -156,9 +127,9 @@ def p_abandon():
     carriers = n_eff * 0.20
     mde = G.mde_continuous(max(int(carriers * 0.35), 1), max(int(carriers * 0.65), 1)) if carriers >= 2 else np.nan
     t = G.abandon([
-        {"condition": "no local-ancestry dataset in this CDR", "value": float(len(FOUND.get("local_ancestry") or [])),
+        {"condition": "no local-ancestry data in this workspace", "value": float(len(FOUND.get("local_ancestry") or [])),
          "abandon_if": lambda v: v == 0},
-        {"condition": "no cognitive battery in this CDR", "value": float(len(FOUND.get("cognitive") or [])),
+        {"condition": "no cognitive battery in this workspace", "value": float(len(FOUND.get("cognitive") or [])),
          "abandon_if": lambda v: v == 0},
         {"condition": f"fewer than 2,000 people aged {MIN_AGE}+ in the intersection", "value": float(n_eff),
          "abandon_if": lambda v: v < 2000},

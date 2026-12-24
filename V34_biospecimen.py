@@ -5,14 +5,17 @@
 #
 # Every number this cell produces is a masked count or a percentage of one, so nothing here needs a model to be useful,
 # and the one model it does fit (the chance of having a usable specimen, by race and Hispanic origin) is a prevalence
-# ratio, not an odds ratio. The cell discovers the biospecimen table and its columns at run time: no table name is
-# assumed, because a name a model supplied is exactly the kind of detail that is invented.
+# ratio, not an odds ratio. The cell finds the biospecimen table and its columns at run time, among everything loaded in
+# the workspace (wbres), because the official release is a dataset of its own and not a table of the CDR.
+import re
+
 import numpy as np
 import pandas as pd
 
 import aou_core as C
 import extract as X
 import pmcore as P
+import wbres as W
 
 C.begin("V34", "biospecimen representation cascade")
 # What this topic needs from the CDR, and nothing more. ensure() reuses whatever a previous run in
@@ -32,96 +35,71 @@ PRE_DX_WINDOW = (365, 365 * 5)                           # aim 2: specimens 1 to
 
 
 def p_discover():
-    """Find the biospecimen table and its shape, without assuming a name. The All of Us biospecimen table is its own
-    dataset in the same project as the CDR (the v9 one is listed on the official Data Dictionaries page as
-    C_V9_R3_aou_biospecimen), and two names are in circulation for the table inside it, so this lists the datasets,
-    then the tables, then the columns, and decides from the columns. One cheap listing settles what no page confirmed:
-    INFORMATION_SCHEMA scans no data."""
+    """Find the biospecimen table among everything loaded in this workspace, and read what each column means from its
+    name. The standalone biospecimen release comes before the OMOP `specimen` table of the CDR."""
     global BIO
-    project = (C.CFG.get("cdr") or ".").split(".")[0]
-    if not project:
-        raise SystemExit("STOPPED: CFG['cdr'] is not set, so the project holding the biospecimen dataset is unknown.")
-    ds = P.qn(f"SELECT schema_name FROM `{project}`.INFORMATION_SCHEMA.SCHEMATA", [], "datasets")
-    names = ds["schema_name"].astype(str) if "schema_name" in ds.columns else pd.Series(dtype=str)
-    bio_ds = sorted(names[names.str.contains(r"biospec|specimen|sample", case=False, regex=True)])
-    C.show("1", "Datasets in this project that could hold biospecimen metadata",
-           pd.DataFrame({"dataset": bio_ds or ["(none found)"]}), counts=[],
-           note=f"Searched {len(names)} datasets in {project}. No dataset or table name was assumed.")
-    cur = (C.CFG.get("cdr") or "").split(".")[-1]
-    search = bio_ds + ([cur] if cur else [])
-    found = []
-    for d in search:
-        cols = P.qn(f"SELECT table_name, column_name, data_type FROM `{project}`.`{d}`.INFORMATION_SCHEMA.COLUMNS",
-                    [], f"columns of {d}")
-        if cols.empty:
-            continue
-        cols["dataset"] = d
-        found.append(cols)
-    if not found:
-        C.save_state(pd.DataFrame(columns=["person_id", "sample_type", "collection_date"]), "biospecimen")
-        raise SystemExit("STOPPED (reported, not an error): no readable biospecimen dataset in this project, so "
-                         "topic 34 is not feasible here. This is the answer the morning run was for.")
-    cols = pd.concat(found, ignore_index=True)
-    cols["lcol"] = cols["column_name"].astype(str).str.lower()
-    cand = cols.loc[cols["dataset"].isin(bio_ds) |
-                    cols["table_name"].astype(str).str.contains(r"biospec|specimen|sample", case=False, regex=True)]
-    C.show("2", "Tables found and how wide they are",
-           cand.groupby(["dataset", "table_name"]).size().rename("columns").reset_index(), counts=[])
+    found = [t for t in W.find(r"biospec|specimen|sample_avail|sample_inventory") if t.person]
+    W.show_tables("1", "Loaded tables that could hold biospecimen metadata", found,
+                  note="From the workspace's resource list, not from the CDR alone. If this is empty, run STAGE "
+                       "\"resources\" again: a dataset added to the workspace since the last listing is not in it.")
     picked = None
-    for (d, tb), g in cand.groupby(["dataset", "table_name"]):
-        c = g["lcol"].tolist()
-        pid = next((x for x in c if x == "person_id" or x.endswith("person_id") or x == "research_id"), None)
-        if not pid:
-            continue
-        avail = [x for x in c if "avail" in x and ("plasma" in x or "serum" in x or "sample" in x or "dna" in x)]
-        typ = next((x for x in c if "sample_type" in x or "specimen_type" in x), None)
-        # A collection date is named "collection_date" in the All of Us inventory tables and "specimen_date" in
-        # the OMOP `specimen` table, which is where the probe found this CDR keeps it. Take either, in that
-        # order, because the pre-diagnostic window aim is only possible with one of them.
-        dte = (next((x for x in c if "collect" in x and ("date" in x or "time" in x)), None)
-               or next((x for x in c if x in ("specimen_date", "specimen_datetime")), None)
-               or next((x for x in c if x.endswith("_date") and "specimen" in x), None))
-        C.show(f"3_{tb}", f"Columns of {d}.{tb}", g[["column_name", "data_type"]], counts=[])
-        if picked is None and (avail or typ):
-            picked = (d, tb, pid, typ, dte, avail)
+    for t in found:
+        typ = next((c for c in t["columns"] if re.search(r"(sample|specimen|material|matrix|biospecimen)_?(type|kind|name|"
+                    r"category|description)|^type$", c, re.I) and not c.lower().endswith("concept_id")), None)
+        avail = [c for c in t["columns"] if re.search(r"avail", c, re.I) and re.search(r"plasma|serum|dna|sample", c, re.I)]
+        omop = not typ and not avail and t.col(r"^specimen_concept_id$")
+        if typ or avail or omop:
+            picked = (t, typ, avail, omop)
+            break
     if picked is None:
-        raise SystemExit("STOPPED (reported): a biospecimen table was found but no column says what the sample is, "
-                         "so 'usable plasma or serum' cannot be defined. Read tables 2 and 3 and set it by hand.")
-    d, tb, pid, typ, dte, avail = picked
-    print(f"using `{project}.{d}.{tb}`: person {pid}, type {typ or '(none)'}, date {dte or '(none)'}, "
+        raise SystemExit("STOPPED (reported, not an error): no loaded table says who has which kind of specimen, so "
+                         "topic 34 cannot run here. Read table 1 and the P00R tables.")
+    t, typ, avail, omop = picked
+    W.show_columns("2", t)
+    dte = t.col(r"collect.*(date|time)", r"^(specimen|sample)_date(time)?$", r"(specimen|sample).*date", r"_date$")
+    when = t.day(f"b.{dte}") if dte else "CAST(NULL AS DATE)"
+    print(f"using {t.label}: person {t.person}, type {typ or omop or '(none)'}, date {dte or '(none)'}, "
           f"availability columns {avail or '(none)'}")
-    if typ:
-        # One row per specimen: a row is itself the evidence that the specimen is available.
-        sel = [f"{pid} AS person_id", f"LOWER(CAST({typ} AS STRING)) AS sample_type",
-               (f"CAST({dte} AS DATE) AS collection_date" if dte else "CAST(NULL AS DATE) AS collection_date")]
-        bio = P.qn(f"SELECT {', '.join(sel)} FROM `{project}.{d}.{tb}`", [], "biospecimen metadata",
-                   max_gib=RUN_CONTROL.get("max_gib", 120))
+    mg = RUN_CONTROL.get("max_gib", 120)
+    if typ or omop:
+        # One row per specimen: a row is itself the evidence that the specimen exists. Collapsed to one row per
+        # person, kind and day, because aliquots of one draw are not separate information.
+        kind = f"LOWER(CAST(b.{typ} AS STRING))" if typ else "LOWER(k.concept_name)"
+        join = "" if typ else f" LEFT JOIN `{{CDR}}.concept` k ON k.concept_id = b.{omop}"
+        bio = P.qn(f"SELECT b.{t.person} AS person_id, {kind} AS sample_type, {when} AS collection_date, "
+                   f"COUNT(*) AS n_rows FROM {t.fq} b{join} GROUP BY 1, 2, 3", [], "biospecimen metadata", max_gib=mg)
         bio["state"] = "available"
     else:
-        # One row per participant with availability flags: unpivot to one row per available sample kind.
-        parts = []
-        for col in avail:
-            parts.append(f"SELECT {pid} AS person_id, '{col}' AS sample_type, "
-                         + (f"CAST({dte} AS DATE)" if dte else "CAST(NULL AS DATE)")
-                         + f" AS collection_date, CAST({col} AS STRING) AS flag FROM `{project}.{d}.{tb}`")
-        bio = P.qn(" UNION ALL ".join(parts), [], "biospecimen availability",
-                   max_gib=RUN_CONTROL.get("max_gib", 120))
-        if "flag" in bio.columns:
-            f = bio["flag"].astype(str).str.lower().str.strip()
-            num = pd.to_numeric(f, errors="coerce")
-            bio["state"] = np.where(f.isin({"yes", "y", "true", "1"}) | num.fillna(0).gt(0), "available",
-                                    np.where(f.isin({"no", "n", "false", "0"}) | num.eq(0), "explicit_negative",
-                                             "indeterminate"))
-            bio = bio.drop(columns="flag")
+        # One row per participant with availability flags: unpivot to one row per sample kind.
+        bio = P.qn(" UNION ALL ".join(
+            f"SELECT b.{t.person} AS person_id, '{c}' AS sample_type, {when} AS collection_date, "
+            f"CAST(b.{c} AS STRING) AS flag FROM {t.fq} b" for c in avail), [], "biospecimen availability", max_gib=mg)
+        f = bio["flag"].astype(str).str.lower().str.strip()
+        num = pd.to_numeric(f, errors="coerce")
+        bio["state"] = np.where(f.isin({"yes", "y", "true"}) | num.gt(0), "available",
+                                np.where(f.isin({"no", "n", "false"}) | num.eq(0), "explicit_negative",
+                                         "indeterminate"))
+        bio = bio.drop(columns="flag")
     bio["collection_date"] = C.to_date(bio["collection_date"])
     C.save_state(bio, "biospecimen")
     BIO = bio
-    C.show("4", "Specimens by kind", bio.groupby("sample_type").agg(
-        persons=("person_id", "nunique"), rows=("person_id", "size")).reset_index()
-        .sort_values("persons", ascending=False).head(40), counts=["persons", "rows"],
+    # Every participant in the inventory has a row for every kind, with a yes/no flag. Counting rows counts the
+    # inventory, not the specimens: until 2026-12-24 this printed the same 431,365 for all five kinds.
+    t4 = (bio.groupby("sample_type").agg(persons_with_a_record=("person_id", "nunique"),
+                                         rows=("person_id", "size"))
+          .join(bio.loc[bio["state"].eq("available")].groupby("sample_type")["person_id"].nunique()
+                .rename("persons_documented_available")).fillna(0).astype(int).reset_index()
+          .sort_values("persons_documented_available", ascending=False).head(40))
+    C.show("4", "Specimens by kind", t4,
+        counts=["persons_with_a_record", "rows", "persons_documented_available"],
+        partitions=[("persons_with_a_record", "persons_documented_available")],
         note="'Usable' below means a kind whose name contains plasma or serum. Availability is not consent and is "
              "not a released specimen: whether metadata access and specimen access differ is not stated in the "
              "documentation that could be read.")
+    if not bio["sample_type"].astype(str).str.contains(USABLE_RX, regex=True, na=False).any():
+        raise SystemExit("STOPPED (reported): no specimen kind in table 4 is called plasma or serum, so 'usable' has no "
+                         "definition yet. Every count below would be zero for that reason alone. Read the kinds in "
+                         "table 4 and set USABLE_RX.")
 C.part("1 find the biospecimen table", p_discover)
 
 
@@ -146,6 +124,9 @@ def _demographics():
 
 
 DEMO = _demographics()
+
+
+MIN_GROUP = 50
 
 
 def _sets(key, phenotype="primary"):
@@ -177,18 +158,6 @@ def _sets(key, phenotype="primary"):
 
 def p_cascade():
     """Aim 1: composition at each step, and the representation ratio of the usable-specimen subset."""
-    rows = []
-    for key, label in DISEASES.items():
-        A, B, Cs, _ = _sets(key)
-        if len(A) == 0:
-            rows.append({"disease": label, "step": "EHR cohort", "n": 0})
-            continue
-        for step, ids in (("1 EHR cohort", A), ("2 with any specimen", B), ("3 with plasma or serum", Cs)):
-            rows.append({"disease": label, "step": step, "n": int(len(ids))})
-    C.show("5", "How many people survive each step, by disease", pd.DataFrame(rows), counts=["n"],
-           group_cols=["disease"],
-           note="Step 1 is an EHR-coded diagnosis, step 2 any stored specimen, step 3 a plasma or serum specimen. "
-                "A step that loses 1 to 20 people is merged into the next shown step.")
     comp = []
     for key, label in DISEASES.items():
         A, B, Cs, _ = _sets(key)
@@ -212,7 +181,7 @@ def p_cascade():
     if comp:
         t = pd.concat(comp, ignore_index=True)
         C.show("6", "Does representation deteriorate from the cohort to its usable-specimen subset?", t,
-               counts=["n_cohort", "n_usable_specimen"],
+               counts=["n_cohort", "n_usable_specimen"], partitions=[("n_cohort", "n_usable_specimen")],
                pct={"pct_cohort": "n_cohort", "pct_usable": "n_usable_specimen"},
                deps={"representation_ratio": ["n_cohort", "n_usable_specimen"]},
                group_cols=["disease", "variable"],
@@ -231,19 +200,30 @@ def p_states():
         A, B, Cs, _ = _sets(key)
         if len(A) == 0:
             continue
-        st = BIO.loc[BIO["person_id"].isin(A)]
-        state = st.get("state", pd.Series("available", index=st.index))
-        usable = st["sample_type"].astype(str).str.contains(USABLE_RX, regex=True, na=False)
-        rows.append({"disease": label, "cohort": int(len(A)),
-                     "documented_available": int(len(Cs)),
-                     "explicit_negative": int(st.loc[state.eq("explicit_negative") & usable, "person_id"].nunique()),
-                     "indeterminate": int(st.loc[state.eq("indeterminate") & usable, "person_id"].nunique()),
-                     "no_inventory_record": int(len(A) - len(B))})
-    C.show("7", "The four states, so that a missing record is not read as a missing specimen", pd.DataFrame(rows),
-           counts=["cohort", "documented_available", "explicit_negative", "indeterminate", "no_inventory_record"],
-           note="The inventory has upstream inclusion requirements of its own (genomic data, physical measurements, "
-                "EHR data, completed core surveys), so someone with no inventory record may still have specimens. "
-                "The endpoint is documented eligibility, never confirmed absence.")
+        # Each person is in exactly one state, the best one their specimens reach.
+        st = BIO.loc[BIO["person_id"].isin(B.difference(Cs)) &
+                     BIO["sample_type"].astype(str).str.contains(USABLE_RX, regex=True, na=False)]
+        neg = pd.Index(st.loc[st["state"].eq("explicit_negative"), "person_id"].unique())
+        ind = pd.Index(st.loc[st["state"].eq("indeterminate"), "person_id"].unique()).difference(neg)
+        r = {"disease": label, "cohort": len(A), "documented_available": len(Cs),
+             "record_but_no_plasma_or_serum": len(B) - len(Cs), "explicit_negative": len(neg),
+             "indeterminate": len(ind), "other_kinds_only": len(B) - len(Cs) - len(neg) - len(ind),
+             "no_inventory_record": len(A) - len(B)}
+        # Table 6 gives the number with a usable specimen, so when one of the other two is 1 to 20 both are hidden:
+        # hiding the usable count instead would leave the small one to be worked out from table 6.
+        pair = ("record_but_no_plasma_or_serum", "no_inventory_record")
+        if any(1 <= r[k] <= C.hide_max() for k in pair):
+            for k in pair + ("explicit_negative", "indeterminate", "other_kinds_only"):
+                r[k] = np.nan
+        rows.append(r)
+    C.show("7", "The cascade, and what is missing at each step", pd.DataFrame(rows),
+           counts=["cohort", "documented_available", "record_but_no_plasma_or_serum", "explicit_negative",
+                   "indeterminate", "other_kinds_only", "no_inventory_record"],
+           partitions=[("record_but_no_plasma_or_serum", "explicit_negative", "indeterminate", "other_kinds_only")],
+           note="Cohort = documented available + record but no plasma or serum + no inventory record. An empty cell is "
+                "hidden because one of them is 1 to 20. The inventory has upstream inclusion requirements of its own "
+                "(genomic data, physical measurements, EHR data, completed core surveys), so someone with no "
+                "inventory record may still have specimens: this is documented eligibility, never confirmed absence.")
 
 
 C.part("3 the four states", p_states)
@@ -264,13 +244,16 @@ def p_verdict():
         pc = 100 * c.reindex(a.index).fillna(0) / max(c.sum(), 1)
         tv = P.total_variation(a, c.reindex(a.index).fillna(0))
         tvs.append(tv)
-        ratio = (pc / pa.replace(0, np.nan)).dropna()
+        # Judge on groups big enough to show: a group of a few people gives an extreme ratio by chance, and the ratio
+        # of a hidden count would give that count away.
+        ok = a.ge(MIN_GROUP) & ~c.reindex(a.index).fillna(0).between(1, C.hide_max())
+        ratio, shift = (pc / pa.replace(0, np.nan))[ok].dropna(), (pc - pa).abs()[ok]
         tab = pd.DataFrame({"eligible": c.reindex(a.index).fillna(0).astype(int),
                             "not_eligible": (a - c.reindex(a.index).fillna(0)).astype(int)})
         cs = P.chi_square(tab.values)
         rows.append({"disease": label, "stage_A": int(len(A)), "stage_C": int(len(Cs)),
                      "stage_C_as_pct_of_A": round(100 * len(Cs) / len(A), 1),
-                     "largest_pp_shift": round(float((pc - pa).abs().max()), 1),
+                     "largest_pp_shift": round(float(shift.max()), 1) if len(shift) else np.nan,
                      "lowest_representation_ratio": round(float(ratio.min()), 2) if len(ratio) else np.nan,
                      "total_variation": round(tv, 3), "chi2_p": cs["p"], "chi2_status": cs["status"]})
     if not rows:
@@ -280,17 +263,20 @@ def p_verdict():
     t["chi2_p_holm"] = P.adjust_p(t["chi2_p"].tolist(), "holm")
     worth = ((t["largest_pp_shift"] >= 5) | (t["lowest_representation_ratio"] < 0.80)).any()
     flat = bool((t["stage_C_as_pct_of_A"] >= 95).all())
-    verdict = ("worth writing: representation moves by at least 5 percentage points or a group falls below 0.80"
-               if worth and not flat else
-               "operations check only: nearly everyone in the cohort is eligible and the composition barely moves")
+    verdict = ("operations check only: nearly everyone in the cohort has a usable specimen" if flat else
+               "worth writing: representation moves by at least 5 percentage points or a group falls below 0.80"
+               if worth else
+               "a null result: many people have no usable specimen, but those who do look like the cohort they came "
+               "from. Tables 7 and 10 (who is missing, and specimens before diagnosis) are what is left to report")
     C.show("8", "Go or no-go for topic 34, from the counts", t,
-           counts=["stage_A", "stage_C"],
+           counts=["stage_A", "stage_C"], partitions=[("stage_A", "stage_C")],
            deps={"stage_C_as_pct_of_A": ["stage_A", "stage_C"], "largest_pp_shift": ["stage_C"],
                  "lowest_representation_ratio": ["stage_C"], "total_variation": ["stage_C"],
                  "chi2_p": ["stage_C"], "chi2_p_holm": ["stage_C"]},
            note=f"Mean total variation distance across diseases: {np.mean(tvs):.3f}. VERDICT: {verdict}. The "
                 "threshold (5 percentage points, or a ratio below 0.80) is the spec's proposal, not a validated rule. "
-                "p-values are Holm-adjusted across the diseases, which makes no independence assumption because one "
+                "Only race groups with at least {MIN_GROUP} people "
+                "in the cohort are judged. p-values are Holm-adjusted across the diseases, which makes no independence assumption because one "
                 "person can be in two cohorts.")
     print("VERDICT:", verdict)
 
@@ -327,7 +313,7 @@ C.part("5 who has a usable specimen", p_model)
 def p_prediagnostic():
     """Aim 2: specimens collected 1 to 5 years before the first diagnosis, the window a biomarker study would use."""
     if BIO is None or BIO.empty or BIO["collection_date"].isna().all():
-        C.show("10", "Pre-diagnostic specimen window", pd.DataFrame([{"status": "no collection date in this CDR"}]),
+        C.show("10", "Pre-diagnostic specimen window", pd.DataFrame([{"status": "this inventory has no collection date"}]),
                counts=[])
         return
     rows, comp = [], []
@@ -336,6 +322,7 @@ def p_prediagnostic():
         if len(A) == 0:
             continue
         b = BIO.loc[BIO["person_id"].isin(A) &
+                    BIO["state"].eq("available") &
                     BIO["sample_type"].astype(str).str.contains(USABLE_RX, regex=True, na=False)].copy()
         if b.empty:
             continue
@@ -354,6 +341,8 @@ def p_prediagnostic():
     C.show("10", "Specimens collected before the first diagnosis", pd.DataFrame(rows),
            counts=["people_with_usable_specimen", "people_with_specimen_before_diagnosis",
                    "people_in_the_1_to_5_year_window"],
+           partitions=[("people_with_usable_specimen", "people_with_specimen_before_diagnosis"),
+                       ("people_with_specimen_before_diagnosis", "people_in_the_1_to_5_year_window")],
            note=f"The window is {PRE_DX_WINDOW[0] // 365} to {PRE_DX_WINDOW[1] // 365} years before the first coded "
                 "diagnosis. Percentiles are shown instead of the range, because a minimum or a maximum is one person.")
     if comp:
@@ -374,11 +363,21 @@ def p_phenotype_sensitivity():
             rows.append({"phenotype": ph, "disease": label, "stage_A": int(len(A)), "stage_C": int(len(Cs))})
     if rows:
         t = pd.DataFrame(rows)
+        # The three rules nest, so two rows of one disease subtract to a group of people. The primary rule is the one
+        # every other table uses, so it is the other two that are hidden when that group is 1 to 20.
+        for col in ("stage_A", "stage_C"):
+            t[col] = t[col].astype(float)
+            for _, g in t.groupby("disease"):
+                v = g.set_index("phenotype")[col]
+                for ph in ("liberal", "restrictive"):
+                    if ph in v and "primary" in v and 1 <= abs(v[ph] - v["primary"]) <= C.hide_max():
+                        t.loc[g.index[g["phenotype"].eq(ph)], col] = np.nan
         C.show("12", "Does the phenotype rule change the answer?", t, counts=["stage_A", "stage_C"],
-               group_cols=["phenotype"],
+               partitions=[("stage_A", "stage_C")], group_cols=["phenotype"],
                note="liberal = one code; primary = two codes at least 30 days apart; restrictive = three records. "
                     "No definition requires disease-specific drugs, imaging or specialist visits, because each of "
-                    "those would exclude the underserved participants the study is about.")
+                    "those would exclude the underserved participants the study is about. An empty cell differs "
+                    "from the primary rule by 1 to 20 people.")
 
 
 C.part("7 phenotype sensitivity", p_phenotype_sensitivity)
