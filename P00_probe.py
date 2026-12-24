@@ -68,7 +68,8 @@ def p_pm_source():
     """Which src_id values carry those measurements: the programme's own measurements must be separable from EHR
     vitals, or 'measured at enrolment' is not what the variable means."""
     res = C.load_state("pm_concepts", internal=False)
-    d = P.qn(P.MEASUREMENT_SRC_SQL, [C.A("ids", "INT64", res["concept_id"].astype(int).unique().tolist())],
+    d = P.qn(P.with_src(P.MEASUREMENT_SRC_SQL, "measurement", "m"),
+             [C.A("ids", "INT64", res["concept_id"].astype(int).unique().tolist())],
              "measurement src_id patterns", max_gib=RUN_CONTROL.get("max_gib", 60))
     C.show("4", "Where these measurements come from (src_id pattern, digits replaced by #)", d, counts=["persons"],
            note="Set PM_SRC_RX in the runner to the pattern that is the programme's own physical measurements.")
