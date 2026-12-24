@@ -25,12 +25,15 @@ TAB_COLS = ["resource", "project", "dataset", "table", "rows", "n_columns", "sta
 COL_COLS = ["resource", "project", "dataset", "table", "column", "type"]
 LS_COLS = ["resource", "folder", "entry", "entries"]
 LS_CAP = 3000                 # stop reading a listing here: a folder of per-person files has hundreds of thousands
-# Two levels find nothing in a genomics release, because its layout puts the data four deep:
-# <bucket>/v9/wgs/short_read/<what you are looking for>. These are the folder names worth following past the second
-# level, and only these: they are the release's own scaffolding, each holding a handful of subfolders, never the
-# per-participant files. Topic 36 read INDEX in its own workspace on 2026-12-24 on a listing that stopped at /wgs.
-DEEPER_RX = r"^(v[0-9][a-z0-9_]*|pooled|wgs|srwgs|short_?reads?|long_?reads?|exomes?|microarrays?|arrays?|"
-DEEPER_RX += r"multiomics|aux|ancestry|ancestries|vcfs?|plink|hail(\.mt)?)$"
+# A genomics release keeps nothing at the top. In CDR v9 the auxiliary files - the ancestry calls, the QC flags,
+# the manifests - sit six levels down: <bucket>/v9/wgs/short_read/snpindel/aux/ancestry/. Topic 36 read INDEX twice
+# in its own workspace, on 2026-12-24, on listings that stopped at /wgs and then at /wgs/short_read, whose only
+# entries are two folders. These are the folder names worth following, and only these: the release's own
+# scaffolding, each holding a handful of subfolders, never the per-participant files.
+DEEPER_RX = r"^(v[0-9][a-z0-9_]*|pooled|wgs|srwgs|short_?reads?|long_?reads?|exomes?|snp_?indels?|"
+DEEPER_RX += r"structural_?variants?|microarrays?|arrays?|multiomics|aux|auxiliary|qc|ancestry|ancestries|"
+DEEPER_RX += r"vcfs?|plink|hail(\.mt)?)$"
+DEEP_DEPTH = 6                # ancestry sits at six: v9 / wgs / short_read / snpindel / aux / ancestry
 PERSON_RX = r"^(participant_id|.*_person_id)$"
 
 
@@ -191,7 +194,7 @@ def ls(uri):
             p.kill()
 
 
-def list_folder(resource, uri, depth=2, deep_depth=4, max_folders=25):
+def list_folder(resource, uri, depth=2, deep_depth=DEEP_DEPTH, max_folders=25):
     """The first `depth` levels under a bucket path, and below those only the folders DEEPER_RX names, to
     `deep_depth`. Names are made safe and repeated patterns counted once."""
     rows, todo = [], [(uri.rstrip("/"), 1)]
