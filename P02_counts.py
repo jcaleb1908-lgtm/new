@@ -45,9 +45,16 @@ def incident_after(outcome_key, index_s, min_gap_days=0):
 
 ROWS = []
 
+# Ruled out on 2026-12-24, before any CDR run: cannot be done, not worth doing, or already published. Their folders
+# were removed from the repo; TOPICS.md keeps one line each saying why. The numbers below are still computed, because
+# they come free in the same pandas pass, but they are not printed.
+RULED_OUT = {4, 6, 7, 8, 12, 13, 14, 28, 30, 31, 32, 33, 35}
+
 
 def row(num, name, population, exposed, events, note, params=10):
     """One candidate topic. The verdict uses the real numbers, with the kit's gate."""
+    if num in RULED_OUT:
+        return
     v = "feasible"
     if population < 100:
         v = "not_feasible:population<100"
