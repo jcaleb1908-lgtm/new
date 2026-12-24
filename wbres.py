@@ -32,7 +32,12 @@ LS_CAP = 3000                 # stop reading a listing here: a folder of per-per
 # scaffolding, each holding a handful of subfolders, never the per-participant files.
 DEEPER_RX = r"^(v[0-9][a-z0-9_]*|pooled|wgs|srwgs|short_?reads?|long_?reads?|exomes?|snp_?indels?|"
 DEEPER_RX += r"structural_?variants?|microarrays?|arrays?|multiomics|aux|auxiliary|qc|ancestry|ancestries|"
-DEEPER_RX += r"vcfs?|plink|hail(\.mt)?)$"
+DEEPER_RX += r"vcfs?|plink|hail(\.mt)?"
+# What CDR v9 keeps under snpindel/aux/, read off that bucket on 2026-12-24. Each holds a handful of files, and
+# three of them are what parked topics were waiting for: local_ancestry_inference (36), pgx (19), mitochondria (20).
+# vds is deliberately absent: a Hail VariantDataset is tens of thousands of shard files and its name is enough.
+DEEPER_RX += r"|acaf_?threshold|admixture_?estimates|clinvar|cmrg|hla_?variants|local_?ancestry_?inference|"
+DEEPER_RX += r"mitochondria|pca|pgx|phasing|relatedness|vat)$"
 DEEP_DEPTH = 6                # ancestry sits at six: v9 / wgs / short_read / snpindel / aux / ancestry
 PERSON_RX = r"^(participant_id|.*_person_id)$"
 
