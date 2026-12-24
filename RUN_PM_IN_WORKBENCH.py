@@ -26,6 +26,11 @@ from pathlib import Path
 REPO = Path(globals().get("REPO", Path.home() / "repos" / "new"))   # where this repo is cloned in the workspace
 CDR = globals().get("CDR", "wb-silky-artichoke-2408.C2025Q4R6")     # v9 Controlled Tier
 BUCKET = globals().get("BUCKET", "ruti_runs")   # workspace bucket resource; the run writes to new_runs/ inside it
+# Where to write when this workspace has NO bucket of its own. `wb resource list` can show only REFERENCED buckets
+# (the shared data buckets, which are read-only); a workspace opened for one topic often has no CONTROLLED bucket
+# at all. Set BUCKET = "" and OUT_DIR to a folder on the app disk to run anyway. The app disk is not permanent:
+# copy the tables out, and add a bucket resource before a run is worth keeping.
+OUT_DIR = globals().get("OUT_DIR", "")
 STAGE = globals().get("STAGE", "probe")         # "parked" = can THIS workspace run one parked topic? free, and
                                                 # it runs the topic's own cell when the answer is yes
                                                 # | "capability" = what is loaded AND which topics it can run, free
@@ -85,11 +90,35 @@ RUN_CONTROL = {"new_run": CELLS[0] == "P00_probe", "pm_src_rx": PM_SRC_RX, "ehr_
 CODE_HASH = hashlib.sha256(b"".join(f.read_bytes() for f in sorted(REPO.glob("*.py")))).hexdigest()[:12]
 C.CFG.update(project="PM-TOPICS", version=P.VERSION, hide_max=20, footnote_extra=f"code {CODE_HASH}")
 C.CFG["cdr"] = CDR or (C.resolve_resource("cdr") or "")
+if not C.CFG["cdr"]:
+    # The CDR resource is not always called "cdr": in a workspace opened for one topic it is usually named after
+    # the release itself, such as C2025Q4R6. Ask the workspace's own resource list rather than stop.
+    try:
+        import wbres as _W  # noqa: E402
+        _r = _W.list_resources()
+        _cdr = _r.loc[_r["dataset"].astype(str).str.match(r"^C\d{4}Q\dR\d+$") & _r["project"].astype(bool)]
+        if len(_cdr):
+            C.CFG["cdr"] = f"{_cdr.iloc[0]['project']}.{_cdr.iloc[0]['dataset']}"
+            print("CDR resolved from this workspace's resource list:", C.CFG["cdr"])
+    except Exception as _exc:
+        print(f"NOTE: the resource list was not readable ({type(_exc).__name__}), so the CDR is unset. Set CDR by "
+              f"hand from `wb resource resolve --id=<the BQ_DATASET id>`.")
+root = None
 if BUCKET:
     mnt = C.bucket_mount(BUCKET)
     if mnt is None:
         raise SystemExit(f"STOPPED: bucket {BUCKET} is not mounted (run `wb resource mount`).")
     root = mnt / "new_runs"
+elif OUT_DIR:
+    root = Path(OUT_DIR).expanduser() / "new_runs"
+    print(f"NOTE: no bucket was given, so this run writes to {root} on the APP DISK. Those files go when the app is "
+          "deleted: copy out the ALL_TABLES.txt path printed at the end, and add a Cloud Storage bucket resource to "
+          "this workspace before a run is worth keeping.")
+else:
+    raise SystemExit("STOPPED: set BUCKET to a bucket resource of this workspace - `wb resource list`, a GCS_BUCKET "
+                     "row whose stewardship is CONTROLLED, because a REFERENCED bucket is read-only - or, if there "
+                     "is none, set BUCKET = \"\" and OUT_DIR to a folder on the app disk.")
+if root is not None:
     C.CFG["run_root"] = str(root)
     # One state folder for the whole screening run, one output folder per notebook. The extraction writes its
     # state into "shared"; every topic notebook reads that and writes its own tables somewhere else, so two
