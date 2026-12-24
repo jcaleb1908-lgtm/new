@@ -4,3 +4,7 @@ runs/
 *.pkl
 __pycache__/
 .ipynb_checkpoints/
+*person_id*
+new_runs/
+internal_unmasked/
+.venv/
