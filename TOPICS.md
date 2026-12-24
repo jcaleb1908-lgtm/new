@@ -16,12 +16,13 @@ GEO (deprivation / environment), BIO (biospecimen metadata), OMX (proteomics, RN
 
 ## What was already in this repo
 
-Commit `e241cfd` (2026-12-24 03:39 UTC, author "Claude") holds a complete, offline-tested Fitbit × neurology pipeline
+Commit `e241cfd` (2026-12-24 03:39 UTC, author "Claude") held a complete, offline-tested Fitbit × neurology pipeline
 at the repo root: `F00_feasibility.py`, `F01_fitbit_exposures.py`, `F02_covariates_outcomes.py`, `T1_migraine.py`
-… `T5_stroke.py`, with `fitneuro.py`, `landmark.py`, `aou_core.py` and `tests/run_offline.py`. Its five topics
-(migraine, Parkinson's, dementia, diabetic neuropathy, post-stroke recovery) are **not** from Jonathan's two files, and
-which session wrote it is not known to this one. It is left exactly as it is. Its root `README.md` documents that work;
-repo-wide rules are in `REPO-GUIDE.md`. Topics 17 and 31 below overlap it and are marked.
+… `T5_stroke.py`, with `fitneuro.py`, `landmark.py` and `tests/run_offline.py`. Its five topics (migraine,
+Parkinson's, dementia, diabetic neuropathy, post-stroke recovery) were **not** from Jonathan's two files, and which
+session wrote it is not known to this one. **Removed on 2026-12-24 at Jonathan's request**, after he was told it had
+never been through this round's filter and its own feasibility cell had never run. Git history keeps it. `aou_core.py`
+stayed, because everything in this repo imports it. Topics 17 and 31 leaned on it; 31 is out, and 17's row says so.
 
 ## The list
 
@@ -43,7 +44,7 @@ repo-wide rules are in `REPO-GUIDE.md`. Topics 17 and 31 below overlap it and ar
 | 14 | Anti-seizure medication equity in brain tumours and metastases | B16 | EHR | Yes. Cohort is small but the exposure (first ASM class) is common within it |
 | 15 | Sickle cell trait (HBB rs334), with APOL1, cerebrovascular events and cognition | B17 + A1 | GEN, EHR, COG | Genotype-first needs srWGS or the variant table plus Hail. Strong science, wrong week |
 | 16 | Proteomic aging clock and dementia or vascular risk | G8A + A2 | OMX, EHR | Only about 10,000 proteomics samples (the file's figure, unverified). Fine for a clock, thin for dementia outcomes in one ancestry group |
-| 17 | Digital phenotyping of prodromal Parkinson's and Alzheimer's | A3 | FB, COG, GEN | **Already built**: the repo's `T2_parkinson.py` and `T3_dementia.py` do the Fitbit half. Run `F00_feasibility.py` before adding the genetic or cognitive layer |
+| 17 | Digital phenotyping of prodromal Parkinson's and Alzheimer's | A3 | FB, COG, GEN | The Fitbit cells that used to cover half of this were removed with the Fitbit study on 2026-12-24, at Jonathan's request. Nothing is built for it now |
 | 18 | Extreme heat and PM2.5 as triggers of asthma, COPD and stroke ED visits | G6A + A4 | GEO, EHR | The CHEL environmental linkage is not in the kit's data facts: confirm it exists in this CDR first. If it does not, the 3-digit-ZIP deprivation index is the fallback and the heat question dies |
 | 19 | Local-ancestry-aware CPIC drug–gene mismatch audit | G9B + A5 | GEN, EHR | Needs srWGS star alleles plus local ancestry: the most compute-heavy topic on the list |
 | 20 | Mitochondrial DNA variants and diabetic nephropathy or neuropathy | G9E + A6 | GEN, EHR | mtDNA calls are new in v9; needs Hail. Not this week |
@@ -91,7 +92,7 @@ Running several topics off one data pull is how to make the credit go far.
 5. **Genotype-first penetrance:** 15, 23, 24, 36 share one variant-table and Hail workflow.
 6. **Local ancestry pharmacogenomics:** 6, 7, 19 share star-allele extraction.
 7. **Multi-omics:** 16, 35 share the sample and covariate pull.
-8. **Fitbit:** 17, 31 and the repo's five existing topics share `F01_fitbit_exposures.py`.
+8. **Fitbit:** 17 has no code left; the shared exposure cell went with the Fitbit study.
 9. **Liver and metabolic labs:** 9 shares AST, ALT, platelets and HbA1c with 8.
 
 ## What the credit can finish
@@ -105,8 +106,8 @@ enrolment physical measurements, hypertension and diabetes codes, antihypertensi
 SDOH survey items), need no genomics, no wearables and no table whose existence is unconfirmed, and each produces a
 clean descriptive result that stands on its own.
 
-**Also runnable tomorrow at no extra cost:** the existing `F00_feasibility.py`, which prints masked counts for the five
-Fitbit topics already in this repo and settles topics 17 and 31.
+**Fitbit:** there is no Fitbit code in this repo any more. Topic 17 needs its wear-and-diagnosis counts written
+from scratch before anything else.
 
 **Literature and feasibility notes only, no code yet:** everything else. Four of them wait on a question that one cheap
 query answers first — do *Exploring the Mind* (4, 5, 32, 36), the Feb 2026 mental-health survey (28), CHEL (18) and
@@ -137,6 +138,35 @@ Stage A, B and C counts before any analysis is worth writing.
 Per-topic verdicts are in `topics/<topic>/VERDICT.md`. Each is under ten lines: the verdict, the binding constraint, an
 N estimate marked as an estimate, and whether it is worth publishing.
 
+## Ruled out and removed from the repo (2026-12-24, 08:40 local)
+
+Jonathan asked for every idea that did not pass the feasibility read to come out of the repo. These folders are
+deleted on this branch; git history still holds them, so any one can come back. No count has run against the CDR yet,
+so this filter is the literature plus the kit's data facts, not the data.
+
+| Topic | Why it went |
+| --- | --- |
+| 4 Thalamic stroke, central pain, DBS | Anatomical location is not codeable; roughly 10-50 usable cases |
+| 6 Clopidogrel by CYP2C19 and local ancestry | Events too sparse after stratification; existing All of Us work raises the bar |
+| 7 Statin discontinuation, SLCO1B1 / ABCG2 | Done in FinnGen and the Estonian Biobank, which have real dispensing data |
+| 8 GLP-1 gaps and metabolic rebound | Published, and days supply is mostly missing in this CDR |
+| 12 Chemotherapy-induced neuropathy pharmacogenomics | Not feasible and not worth it on both models' read |
+| 13 Neurological immune-related adverse events | Misclassification, which counts cannot fix |
+| 14 Antiseizure medicines in brain tumour | Same |
+| 16 Proteomic aging clock | About 10,000 proteomics samples on the file's own unverified figure: too thin for dementia outcomes |
+| 22 Long-read methylation, early-onset cancer | About 14,500 long-read samples minus cancers under 50 leaves very few |
+| 28 Social isolation and depression | Doable, but neither model thought it worth publishing |
+| 30 Undiagnosed hypertension | Published in All of Us v7, *Hypertension* 2024, same definition. This was my first pick and it was wrong |
+| 31 Fitbit sleep and atrial fibrillation | Published |
+| 32 Vascular risk and processing speed | Two All of Us papers already, plus a preprint |
+| 33 Deprivation vs income and readmission | 3-digit ZIP is too coarse, and open EHR misses out-of-network readmissions |
+| 35 RNA-seq in resistant hypertension | About 9,000 samples give perhaps 50-200 cases |
+| The Fitbit and neurology study (F00-F02, T1-T5) | Not a topic from this list. It was on `main` before this round, never went through this filter, and Jonathan asked on 2026-12-24 for it to come out too. Untested: its own feasibility cell never ran |
+
+`V30_silent_htn.py` went with topic 30, and `aou_core.py` stayed, because everything here imports it. With the
+Fitbit cells gone there is no finished analysis cell left in the repo, so the first one gets written once a topic
+survives its counts.
+
 ## Run order for the morning
 
 1. `P00_probe.py` - which modalities and concepts this CDR holds. Costs nothing (INFORMATION_SCHEMA scans no data).
@@ -150,4 +180,3 @@ Cells 4, 5 and 6 are counting cells, not studies. Each one prints the condition 
 
 Then, and only then, the analysis cell of whichever topic survives both the counts and the novelty check.
 
-`V30_silent_htn.py` stays in the repo as the worked example of how an analysis cell looks once a topic survives. Its own topic is published, so do not run it for a result.
