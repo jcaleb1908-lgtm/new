@@ -61,10 +61,19 @@ which lists every dataset, table and bucket folder the workspace can see, then `
 that list against what each topic needs and prints runnable, blocked-on-a-named-asset, or data-is-here-but-the-
 exposure-needs-more-than-BigQuery. Neither queries the CDR, so neither costs anything.
 
+**Opening the workspace a parked topic was waiting for starts with one cell that also decides:** `STAGE = "parked"`
+with that topic's number runs `P00R_resources.py` and then `P00G_parked_gate.py`, which prints GO and runs the
+topic's own cell in the same pass, INDEX and prints what this workspace holds instead, DROPPED and writes a dated
+block into that topic's `VERDICT.md`, or INCONCLUSIVE when the probe listed nothing at all. It queries nothing and
+deletes nothing. `topicmap.py` holds what each topic needs and which cell it is, and the runner, `P00C` and `P00G`
+all read it, so they cannot disagree about a topic.
+
 ## Other files
 
 - `JOURNALS.md`: journals that publish All of Us research, with open-access status, fees and scope.
 - `AI-PROMPTS.md`: what to ask ChatGPT, Gemini and Perplexity for each topic.
+- `topicmap.py`: one table of which cell each topic is, what each needs loaded, which are parked, and the
+  looser words that catch an asset loaded under a name nobody guessed.
 - `aou_core.py`: the 8-AllOfUs kit's shared helpers. Everything here imports it.
 - `tests/run_offline_pm.py`: runs every analysis cell against synthetic data, with BigQuery mocked.
 

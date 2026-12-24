@@ -27,6 +27,8 @@ ASSETS = {
     "environment": r"(chel|clad|hexagon|environmental)",
     "notes_nlp": r"(note_?nlp|offcycle_?nlp|(?<![a-z])nlp(?![a-z]))",
     "long_read": r"(long_?-?reads?|lrwgs|imputation)",
+    "mtdna": r"(mt_?dna|mitochondri|heteroplasm|chr_?m(?![a-z]))",
+    "star_alleles": r"(star_?allele|pharmacogen|\bpgx\b|diplotype|cyp2[cd][0-9])",
 }
 # The loci each study rests on, written once here so the extraction and the manuscript cannot disagree.
 LOCI = {

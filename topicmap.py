@@ -1,0 +1,96 @@
+"""topicmap.py - which cell belongs to which topic, and what each topic needs beyond the CDR's clinical tables.
+
+One source of truth for three readers: the runner (which cell to execute), `P00C_capability.py` (what a workspace
+can run) and `P00G_parked_gate.py` (whether a parked topic's own workspace has what it was waiting for). These
+used to be three lists in three files, which is how a topic ends up runnable in one table and blocked in another.
+
+Nothing here is a verdict. A topic's `topics/<n>/VERDICT.md` says whether it is worth doing; this file says only
+what has to be loaded before the question can be asked at all.
+"""
+
+# The cell that IS each topic. The key is what goes in TOPIC.
+TOPIC_CELLS = {
+    "01": "V01_cholecystectomy",        "02": "V02_postop_opioid_counts",
+    "03": "V03_fnd_counts",             "05": "V05_ms_cardiometabolic",
+    "09": "V09_fib4_gap",               "10": "V10_zoster_phn",
+    "11": "V11_derm_neuropathy",        "15": "V15_sickle_trait_counts",
+    "17": "V17_prodromal_counts",       "21": "V21_glp1_vs_sglt2",
+    "23": "V23_penetrance_counts",      "25": "V25_ibd_delay",
+    "26": "V26_sglt2_vs_dpp4",          "27": "V27_discrimination",
+    "29": "V29_central_obesity",        "34": "V34_biospecimen",
+    "36": "V36_apoe_counts",            "37": "V37_slc16a11_counts",
+}
+
+# Topic -> (assets it needs, one line on what it asks). An empty tuple means the OMOP clinical tables and nothing
+# else: those topics run in any workspace that has the CDR. Asset names are the keys of genocore.ASSETS, which is
+# also what finds them in a workspace's resource list.
+NEEDS = {
+    "01": ((), "cholecystectomy pathways"),
+    "02": ((), "post-operative opioids (counting cell)"),
+    "03": ((), "functional neurological disorder (counting cell)"),
+    "05": ((), "multiple sclerosis and cardiometabolic burden"),
+    "09": ((), "FIB-4 care gap"),
+    "10": ((), "zoster antiviral timing and PHN"),
+    "11": ((), "derm biologics and neuropathy"),
+    "21": ((), "GLP-1 vs SGLT2 target trial"),
+    "25": ((), "IBD diagnostic delay"),
+    "26": ((), "SGLT2 vs DPP-4 target trial"),
+    "27": ((), "discrimination and measured control"),
+    "29": ((), "normal-weight central obesity"),
+    "17": (("fitbit",), "wearables before a first diagnosis"),
+    "34": (("biospecimen",), "biospecimen representation"),
+    "23": (("variant_annotation", "wgs_srwgs"), "TTR, LDLR and APOB penetrance"),
+    "24": (("variant_annotation", "wgs_srwgs"), "NOTCH3 penetrance (no cell yet: variant curation first)"),
+    "15": (("wgs_srwgs", "variant_annotation"), "sickle cell trait (needs zygosity at rs334, not carrier status)"),
+    "19": (("wgs_srwgs", "local_ancestry", "star_alleles"), "CPIC mismatch by local ancestry (no cell yet)"),
+    "20": (("wgs_srwgs", "mtdna"), "mitochondrial DNA and microvascular disease (no cell yet)"),
+    "36": (("local_ancestry", "wgs_srwgs", "cognitive"), "APOE e4 effect modification by local ancestry"),
+    "37": (("local_ancestry", "wgs_srwgs"), "SLC16A11 and liver disease, conditional on PNPLA3"),
+}
+
+# What no amount of loading fixes: a topic can have every asset listed above and still not be answerable in
+# BigQuery from this repo.
+BEYOND_BIGQUERY = {
+    "15": "zygosity per person at rs334: the annotation table counts carriers, it does not say who is homozygous",
+    "19": "star alleles, CYP2D6 copy number included: Hail on Dataproc",
+    "20": "heteroplasmy fraction from the sequence data: Hail on Dataproc",
+    "24": "cysteine-altering EGFr-domain curation of every NOTCH3 variant",
+    "36": "APOE's two SNPs phased with each other and with the ancestry call: the annotation table gives neither",
+    "37": "phase across five SNPs, which cb_variant_to_person does not carry",
+}
+
+# The topics waiting on a workspace other than RUTI, and the folder each one's record lives in.
+PARKED = ("15", "19", "20", "24", "36", "37")
+FOLDERS = {
+    "01": "01-cholecystectomy-pathways",      "02": "02-persistent-postop-opioid",
+    "03": "03-fnd-diagnostic-odyssey",        "05": "05-ms-cardiometabolic",
+    "09": "09-fib4-fibrosis",                 "10": "10-zoster-phn",
+    "11": "11-psoriasis-neuropathy",          "15": "15-sickle-cell-trait",
+    "17": "17-prodromal-digital",             "19": "19-cpic-local-ancestry",
+    "20": "20-mtdna-microvascular",           "21": "21-glp1-vs-sglt2-target-trial",
+    "23": "23-ttr-fh-penetrance",             "24": "24-notch3-cadasil",
+    "25": "25-ibd-diagnostic-delay",          "26": "26-sglt2-vs-dpp4-target-trial",
+    "27": "27-discrimination-control",        "29": "29-normal-weight-central-obesity",
+    "34": "34-biospecimen-equity",            "36": "36-apoe-local-ancestry",
+    "37": "37-slc16a11-pnpla3",
+}
+
+# Loose words to search dataset, table and folder names with when an asset is NOT found by its own pattern. These
+# are deliberately wider than genocore.ASSETS: the point is to catch an asset loaded under a name nobody guessed,
+# which is exactly how four topics were written off on 2026-12-24 in a workspace that held their data. A hit here
+# is not the asset - it is a reason for a person to look before anything is dropped.
+KEYWORDS = {
+    "local_ancestry": ("flare", "ancestry", "haplotype", "admix", "lai_"),
+    "wgs_srwgs": ("wgs", "variant", "genom", "vds", "hail", "vcf", "cram", "sequenc", "allele"),
+    "variant_annotation": ("vat", "annotat", "clinvar", "consequence", "transcript"),
+    "star_alleles": ("star", "pharmacogen", "pgx", "cyp", "allele", "drug_gene", "diplotype"),
+    "mtdna": ("mtdna", "mito", "heteroplasm", "chrm", "chr_m"),
+    "cognitive": ("cognit", "flanker", "toolbox", "mind", "reaction", "memory", "dccs"),
+    "fitbit": ("fitbit", "healthkit", "wearable", "activity", "sleep", "heart_rate", "step", "device"),
+    "biospecimen": ("biospec", "specimen", "sample", "aliquot", "plasma", "serum", "inventory"),
+    "arrays": ("array", "genotyp", "plink", "idat", "microarray"),
+    "ancestry_global": ("ancestry", "pca", "principal_component", "eigen"),
+    "environment": ("chel", "clad", "hex", "environment", "pollut", "heat"),
+    "notes_nlp": ("note", "nlp", "concept_text"),
+    "long_read": ("long_read", "longread", "lrwgs", "pacbio", "nanopore", "imputation"),
+}
