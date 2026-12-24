@@ -699,17 +699,24 @@ def in_windows(rec, W, date_col="date"):
 # =============================================================================
 # MODELS
 # =============================================================================
-POOLED_LEVEL = "other or not reported (pooled, under 50 people)"
+POOLED_LEVEL = "other or not reported (pooled, too few to fit)"
 MIN_CELL = 50
+MIN_EVENTS = 10                 # a level needs this many events AND this many non-events to get a dummy of its own
 
 
-def design(d, covs, cat_ref=None, numeric=(), min_cell=MIN_CELL):
+def design(d, covs, cat_ref=None, numeric=(), min_cell=MIN_CELL, outcome=None, min_events=MIN_EVENTS):
     """Design matrix: numeric covariates as is, others one-hot with the reference level dropped
     (cat_ref[col], else the most frequent level). Returns (X, term names).
 
     A column named in `numeric` is a covariate even when `covs` leaves it out. Every topic cell called this with
     covs=["sex", ...], numeric=["age"], and age was then in no model at all while the tables said "adjusted"
-    (found 2026-12-24, before any of them had run on real data)."""
+    (found 2026-12-24, before any of them had run on real data).
+
+    `outcome` is the column the model is about (the event, or the treatment for a propensity score). Given it, a
+    level is pooled unless it holds at least `min_events` events AND at least that many non-events, because what
+    separates a dummy is the smaller of those two cells, not how many people the level holds. On 2026-12-24 size
+    alone was not enough: `sex[Gender Identity: Non Binary]` cleared 50 people in topic 21, held almost no events,
+    diverged, and made all three of that topic's fits not estimable under M12."""
     cat_ref = cat_ref or {}
     covs = [c for c in numeric if c not in covs and c in d.columns] + list(covs)
     cols = []
@@ -723,12 +730,31 @@ def design(d, covs, cat_ref=None, numeric=(), min_cell=MIN_CELL):
             # gender-identity levels with almost nobody in them. Rare levels are pooled into one named level, so the
             # exposure stays estimable and the pooling is visible in the coefficient sheet.
             vc = v.value_counts()
-            small = [lev for lev in vc.index if vc[lev] < min_cell]
+            yv = None if outcome is None else pd.to_numeric(pd.Series(outcome).reindex(d.index), errors="coerce")
+
+            def _thin(levels, s):
+                """Levels of the series `s` whose smaller outcome cell is under the threshold. That cell, not the
+                level's size, is what makes a dummy diverge. `s` is passed in because it changes under pooling, and
+                a default argument would bind the series as it was before."""
+                if yv is None:
+                    return []
+                ev, nn = yv.groupby(s).sum(), yv.notna().groupby(s).sum()
+                return [lev for lev in levels
+                        if min(float(ev.get(lev, 0)), float(nn.get(lev, 0)) - float(ev.get(lev, 0))) < min_events]
+
+            small = sorted(set(lev for lev in vc.index if vc[lev] < min_cell) | set(_thin(list(vc.index), v)))
             if small and len(vc) > len(small):
                 v = v.where(~v.isin(small), POOLED_LEVEL)
             ref = cat_ref.get(c, v.value_counts().index[0])
             if ref not in set(v):
                 ref = v.value_counts().index[0]
+            # Pooling one thin level with nothing else only renames it, and it separates just the same. When the
+            # pooled level is STILL too thin, those people join the reference level instead and get no dummy at
+            # all: they are then counted in the baseline and the model cannot tell them from it, which is a stated
+            # approximation and better than a fit that reports nothing.
+            if POOLED_LEVEL in set(v) and ref != POOLED_LEVEL and (
+                    int((v == POOLED_LEVEL).sum()) < min_cell or _thin([POOLED_LEVEL], v)):
+                v = v.where(v != POOLED_LEVEL, ref)
             for lev in sorted(set(v) - {ref}):
                 cols.append((v == lev).astype(float).rename(f"{c}[{lev}]"))
     X = pd.concat(cols, axis=1) if cols else pd.DataFrame(index=d.index)
@@ -747,7 +773,7 @@ def _coef_sheet(names, params, bse, pvalues, ratio):
     return sheet
 
 
-def _result(sheet, x, ratio, n, events, caught):
+def _result(sheet, x, ratio, n, events, caught, notes=()):
     """Exposure row (keys unchanged) + the full coefficient sheet + status. status is
     'not_estimable:divergent_coefficient' when ANY term diverged, even if the exposure row looks normal."""
     term = [t for t in sheet["term"] if t == x or t.startswith(f"{x}[")][0]
@@ -757,7 +783,8 @@ def _result(sheet, x, ratio, n, events, caught):
             "p": float(row["p"]), "n": int(n), "events": int(events), "beta": float(row["beta"]),
             "se": float(row["se"]),
             "status": "not_estimable:divergent_coefficient" if bad else "estimated",
-            "divergent_terms": bad, "warnings": sorted({str(w.message) for w in caught}),
+            "divergent_terms": bad,
+            "warnings": sorted({str(w.message) for w in caught} | {str(nt) for nt in notes}),
             "coefs": sheet}
 
 
@@ -767,22 +794,30 @@ def fit_cox(d, t, y, x, covs=(), entry=None, cat_ref=None, numeric=(), robust=Tr
     before reporting: one diverged nuisance term makes the whole fit not estimable (M12).
     entry: delayed-entry column (left truncation, e.g. time from time zero to enrollment)."""
     import statsmodels.api as sm
-    X, names = design(d, [x] + list(covs), cat_ref, numeric)
+    X, names = design(d, [x] + list(covs), cat_ref, numeric, outcome=d[y])
     ok = X.notna().all(axis=1) & d[t].notna() & d[y].notna()
     m = sm.PHReg(d.loc[ok, t].astype(float), X.loc[ok], status=d.loc[ok, y].astype(int),
                  entry=None if entry is None else d.loc[ok, entry].astype(float), ties=ties)
+    extra = []
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         r = m.fit(groups=np.arange(int(ok.sum())) if robust else None)   # groups -> robust (sandwich) SE
+        if robust and not np.isfinite(np.asarray(r.bse, dtype=float)).all():
+            # One group per person makes the sandwich estimator return NaN standard errors on some data. That is
+            # the covariance estimator failing, not a coefficient diverging - the betas are finite and sensible -
+            # and treating it as divergence condemns a whole fit under M12 for the wrong reason.
+            r = m.fit()
+            extra.append("robust standard errors were not computable, so model-based standard errors are used; "
+                         "they assume independent observations")
     sheet = _coef_sheet(names, r.params, r.bse, r.pvalues, "HR")
-    return _result(sheet, x, "HR", ok.sum(), d.loc[ok, y].sum(), caught)
+    return _result(sheet, x, "HR", ok.sum(), d.loc[ok, y].sum(), caught, notes=extra)
 
 
 def fit_logit(d, y, x, covs=(), cat_ref=None, numeric=()):
     """Logistic model. Returns the exposure term (OR, lo, hi, p, n, events, beta, se), the full
     coefficient sheet without the intercept ("coefs"), "status" and "divergent_terms" (M12)."""
     import statsmodels.api as sm
-    X, names = design(d, [x] + list(covs), cat_ref, numeric)
+    X, names = design(d, [x] + list(covs), cat_ref, numeric, outcome=d[y])
     ok = X.notna().all(axis=1) & d[y].notna()
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")

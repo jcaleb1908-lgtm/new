@@ -275,7 +275,7 @@ def p_verdict():
                  "chi2_p": ["stage_C"], "chi2_p_holm": ["stage_C"]},
            note=f"Mean total variation distance across diseases: {np.mean(tvs):.3f}. VERDICT: {verdict}. The "
                 "threshold (5 percentage points, or a ratio below 0.80) is the spec's proposal, not a validated rule. "
-                "Only race groups with at least {MIN_GROUP} people "
+                f"Only race groups with at least {MIN_GROUP} people "
                 "in the cohort are judged. p-values are Holm-adjusted across the diseases, which makes no independence assumption because one "
                 "person can be in two cohorts.")
     print("VERDICT:", verdict)

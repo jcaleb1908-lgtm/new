@@ -17,3 +17,17 @@ at 1.00, and the reason is in table 3: not one person was excluded for lacking a
 a comparison against a missing value is False and every unmeasured person was counted as controlled. Fixed: an
 unmeasured person now leaves the analysis. **The topic is undecided until it is re-run**, and it is the first thing
 to re-run.
+
+## Second run, 2026-12-24 (fixed code, CDR v9 `C2025Q4R6`, UTI workspace)
+
+The fix changed the table and left the answer standing. Missing measurements no longer count as controlled:
+table 3 now excludes 3,691 people for having neither a blood pressure nor an HbA1c (it excluded nobody before),
+and 36,642 of 91,625 are uncontrolled - 40%, where the artefact had put it near zero.
+
+**PR 1.008 (0.991-1.025), p = 0.356**, on 91,625 people with hypertension or diabetes and a usable measure,
+31,007 of whom reported discrimination in care. 311,401 answered the item, 114,240 reported it at least sometimes.
+
+So: a real, well-powered null. Reported healthcare discrimination does not track uncontrolled blood pressure or
+HbA1c in this CDR. Worth writing as a null, with the measurement caveat stated plainly - the survey is answered
+once, after enrolment, and can post-date the measurement it sits beside. Close prior work exists
+(*J Gen Intern Med* 2025, 10.1007/s11606-025-09627-y), so the framing has to be the null itself.

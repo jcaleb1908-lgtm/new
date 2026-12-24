@@ -44,11 +44,19 @@ def p_sensitivity():
            note="Restricted to people with at least the median number of recorded visits. If the estimate moves "
                 "a lot here, incomplete capture is driving the main result.")
     if ok:
-        covs = [c for c in ("sex", "hx_htn", "hx_dm", "hx_ckd", "hx_cvd") if c in g]
-        res, _ = P.fit_poisson_pr(g, "event", "treated", covs=covs, numeric=["age"] if "age" in g else [])
-        C.show("9", "Well-observed estimate", pd.DataFrame([res]).drop(columns=["dropped_constant"],
-                                                                      errors="ignore"),
-               counts=["n", "events"])
+        # The SAME adjustment set as tables 5 and 5b, the index year included. Without it this table read 0.587
+        # against the primary 0.973 on 2026-12-24, and its own note invited that gap to be read as incomplete
+        # capture when nearly all of it was the missing calendar-year term: the arms start years apart.
+        covs = [c for c in ("sex", "hx_htn", "hx_dm", "hx_ckd", "hx_cvd", "hx_obesity") if c in g]
+        num = [c for c in ("age", "index_year") if c in g]
+        res, _ = P.fit_poisson_pr(g, "event", "treated", covs=covs, numeric=num)
+        rate, _ = P.fit_poisson_rate(g, "event", "treated", "time", covs=covs, numeric=num)
+        C.show("9", "Well-observed estimate", pd.DataFrame([res, rate]).drop(columns=["dropped_constant"],
+                                                                            errors="ignore"),
+               counts=["n", "events"],
+               note="Both rows are the same model as the primary analysis, on the denser-record subset: the "
+                    "prevalence ratio (PR) for comparison with table 5, and the incidence-rate ratio (IRR) for "
+                    "comparison with table 5b, which is the one to read.")
 C.part("4 sensitivity: well-observed people", p_sensitivity)
 C.end()
 ##### END V26 #####

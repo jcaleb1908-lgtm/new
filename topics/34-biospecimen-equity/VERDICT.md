@@ -28,3 +28,18 @@ looks like. What is left to report is the cascade (table 7) and the pre-diagnost
 and 555 people per cohort have a specimen stored before their first diagnosis, a third to two-thirds of them in the
 one-to-five-year window). Table 4 used to print the same number for every specimen kind, because it counted
 inventory rows rather than availability; fixed.
+
+## Second run, 2026-12-24 (fixed code, CDR v9 `C2025Q4R6`, UTI workspace)
+
+Second run confirms the null and fixes the table that was wrong. Table 4 counted inventory rows and showed
+431,365 for every specimen kind; it now counts people with each kind documented available: blood DNA 399,030,
+EDTA plasma 387,923, serum 375,596, PST plasma 371,443, saliva DNA 37,621.
+
+The verdict is unchanged: 76.9% to 81.6% of each disease cohort has a usable specimen, the largest shift in any
+group's share is 1.1 percentage points, the lowest representation ratio is 0.91, and the mean total variation
+distance is 0.011. Parkinson's and Alzheimer's reach Holm-adjusted p of 0.022 and 0.036, both with chi-square
+assumption warnings and shifts of half a point and one point: detectable, not substantive.
+
+What is left to report is the cascade (table 7) and the pre-diagnostic specimens (table 10): 133 people for
+multiple sclerosis, 370 for Parkinson's, 254 for lupus, 344 for Alzheimer's and 158 for pancreatic cancer, in the
+one-to-five-year window before the first coded diagnosis.

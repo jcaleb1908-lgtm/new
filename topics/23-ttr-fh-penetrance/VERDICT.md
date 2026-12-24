@@ -20,3 +20,7 @@ abandoning the topic, and fits nothing. Tested offline only, on synthetic data.
 
 The annotation side worked; the carrier-by-person query initially failed because the nested person-list schema needed correction. Numerical results are retained in the Workbench.
 
+## Second run, 2026-12-24 (fixed code, CDR v9 `C2025Q4R6`, UTI workspace)
+
+The corrected query ran successfully and the feasibility floors passed. Cohort results are retained in the Workbench.
+

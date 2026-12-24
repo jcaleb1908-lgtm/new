@@ -95,8 +95,9 @@ def ps_weights(d, treat, covs, numeric=(), trim=(0.01, 0.99)):
     uses this says so."""
     import statsmodels.api as sm
 
-    X, _ = C.design(d, list(covs), numeric=list(numeric))
     y = pd.to_numeric(d[treat], errors="coerce")
+    # The propensity model's outcome IS the treatment, so that is what decides which levels are too thin to fit.
+    X, _ = C.design(d, list(covs), numeric=list(numeric), outcome=y)
     ok = X.notna().all(axis=1) & y.notna()
     if int(ok.sum()) < 50 or y.loc[ok].nunique() < 2:
         return pd.Series(1.0, index=d.index), pd.DataFrame(), "not_weighted:too_few_or_one_arm"
@@ -390,13 +391,21 @@ def run_target_trial(cell, title, arm_a, arm_b, outcome_keys, outcome_name, wash
                     "between the arms is accounted for. This and table 6 are the two to report; table 5 is kept "
                     "because the kit's prevalence-ratio rule (M20) is what a reader of the protocol expects to see.")
         try:
-            hr = C.fit_cox(f, "time", "event", "treated", covs=covs, numeric=["age"] if "age" in f else [])
+            # The same adjustment set as tables 5 and 5b. With `numeric=["age"]` the index year was in no Cox model
+            # at all, and in topic 26 on 2026-12-24 that alone put table 6 (HR 1.20) against table 5b (IRR 1.00).
+            hr = C.fit_cox(f, "time", "event", "treated", covs=covs, numeric=num)
             C.show("6", "The same contrast as a hazard ratio, for time to the first event",
                    pd.DataFrame([{k: v for k, v in hr.items() if k != "coefs"}]), counts=["n", "events"],
                    note="Follow-up ends at the last recorded visit, so loss to follow-up and leaving the "
-                        "contributing health system cannot be told apart.")
+                        "contributing health system cannot be told apart. Adjusted for the same covariates as "
+                        "tables 5 and 5b, the index year included.")
         except Exception as exc:
-            print(f"{cell}: Cox not fitted ({type(exc).__name__}).")
+            # A silent print is how topic 11 lost its table 6 on 2026-12-24: the tables file showed 5b then 7, and
+            # nothing said why. A failure that a reader can see is a result; one they cannot is a gap.
+            C.show("6", "The same contrast as a hazard ratio, for time to the first event",
+                   pd.DataFrame([{"status": f"not_fitted:{type(exc).__name__}", "detail": str(exc)[:160]}]),
+                   counts=[], note="The proportional-hazards fit did not converge or could not be built. Tables 5b "
+                                   "and 7 still stand: read the incidence-rate ratio and the cumulative incidence.")
         C.show("7", "Cumulative incidence at one and three years", km_summary(f, by="arm"),
                counts=["at_risk_or_event", "events_by_day"])
     C.part("3 fit", p_fit)

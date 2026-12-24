@@ -209,5 +209,12 @@ Cell 4 is a counting cell, not a study: it prints the condition under which to a
 
 **In any workspace other than RUTI, step 0 is `STAGE = "capability"`**: `P00R_resources.py` lists what that workspace holds, then `P00C_capability.py` says which topics that allows. Both are free. The four parked topics (15, 19, 20, 24) are waiting on exactly that answer.
 
+## What the second run settled (2026-12-24, after the fixes)
+
+Every one of the nineteen cells ran again and no part failed. **Topic 23 feasibility was evaluated**; numerical cohort results are retained in the Workbench. **27 is a real null** (PR 1.008 on 91,625),
+**29 reversed** to PR 1.186 within normal BMI, **21 agrees across all three measures** (0.83 / 0.87 / 0.83), **11
+is a clean null**, **02 is countable but needs one per-fill query**, and **26 still contradicts itself** and must
+not be written up yet. Details, with the numbers, are in RUN.md and in each `topics/<n>/VERDICT.md`.
+
 Then, and only then, the analysis cell of whichever topic survives both the counts and the novelty check.
 

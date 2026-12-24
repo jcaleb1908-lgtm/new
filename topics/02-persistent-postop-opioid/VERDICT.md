@@ -18,3 +18,14 @@ dates can carry, "no opioid record at all before the operation", and the procedu
 tibia osteotomies or cholangiography without a cholecystectomy. **Re-run before quoting any count here.** The
 abandon condition (fewer than 200 eligible) was not met on the faulty definition and probably will not be on the
 corrected one, but persistence still needs the per-fill query this cell names.
+
+## Second run, 2026-12-24 (fixed code, CDR v9 `C2025Q4R6`, UTI workspace)
+
+The inverted naive filter is fixed and the numbers are now the ones the design meant: 38,853 people with a
+recorded elective operation (the corrected code set: cholecystectomy, hip, knee and shoulder arthroplasty,
+inguinal hernia repair, carpal tunnel release), 11,738 of them with **no opioid record at all** before it, 8,385
+with a record on or after it, and 6,355 whose last opioid record is at least 90 days later. The abandon condition
+(200) passes by a wide margin. **Still not answerable as written**: persistence is fills inside day 90-180 and the
+extraction holds only a first and a last date, so the next step is one small per-person fill query - the only new
+query any surviving topic needs. Days supply stays missing, so a long single prescription cannot be told from
+repeated short ones, whatever is spent.
