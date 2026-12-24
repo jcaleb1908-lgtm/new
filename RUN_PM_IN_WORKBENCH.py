@@ -1,8 +1,8 @@
 """RUN_PM_IN_WORKBENCH.py - paste into one notebook cell in a JupyterLab app of the workspace.
 
 What it runs, in order: P00 (which modalities and concepts this CDR holds), P01 (one extraction for every candidate
-topic) and P02 (the feasibility counts that rank the topics on real numbers). The analysis cells under topics/ are not
-run here; which of them is worth running is decided from P02's table.
+topic) and P02 (the feasibility counts that rank the topics on real numbers). STAGE "topic" then runs one topic's
+own cell, named in TOPIC below: P02's table is what decides which topic is worth that run.
 
 Before the run: `git pull` in the repo folder, and raise the app's idle autostop above the expected run time
 (Edit app, or `wb app update gcp --id=<app> --new-idle-timeout-seconds=21600`). Copy out only the masked
@@ -15,16 +15,37 @@ from pathlib import Path
 REPO = Path.home() / "repos" / "new"            # where this repo is cloned in the workspace
 CDR = "wb-silky-artichoke-2408.C2025Q4R6"       # v9 Controlled Tier; confirm with `wb resolve --id=<cdr id>`
 BUCKET = "ruti_runs"                            # workspace bucket; this run writes to new_runs/ inside it
-STAGE = "probe"                                 # "probe" = P00 only | "counts" = P00, P01, P02 | "extract" = P01, P02
+STAGE = "probe"      # "probe" = P00 only | "counts" = P00, P01, P02 | "extract" = P01, P02 | "topic" = one topic
+TOPIC = ""           # with STAGE "topic": the cell to run, e.g. "V34_biospecimen". See TOPIC_CELLS below.
 
 # Set this from P00 table 4 before STAGE "counts": the src_id pattern of the programme's own physical measurements.
 PM_SRC_RX = ""
 EHR_SRC_RX = r"^EHR site"                       # src_id values counted as EHR (checked in P00)
 MAX_GIB = 120                                   # per-query scan guard; raise on purpose, never by habit
 
-CELLS = {"probe": ["P00_probe"],
-         "counts": ["P00_probe", "P01_extract", "P02_counts"],
-         "extract": ["P01_extract", "P02_counts"]}[STAGE]
+# One cell per surviving topic. Each reads P01's saved state, prints its own feasibility gate first, and fits
+# nothing unless that gate passes. The three go-or-no-go cells are V34, V36 and V37.
+TOPIC_CELLS = {
+    "01": "V01_cholecystectomy",        "02": "V02_postop_opioid_counts",
+    "03": "V03_fnd_counts",             "05": "V05_ms_cardiometabolic",
+    "09": "V09_fib4_gap",               "10": "V10_zoster_phn",
+    "11": "V11_derm_neuropathy",        "15": "V15_sickle_trait_counts",
+    "17": "V17_prodromal_counts",       "21": "V21_glp1_vs_sglt2",
+    "23": "V23_penetrance_counts",      "25": "V25_ibd_delay",
+    "26": "V26_sglt2_vs_dpp4",          "27": "V27_discrimination",
+    "29": "V29_central_obesity",        "34": "V34_biospecimen",
+    "36": "V36_apoe_counts",            "37": "V37_slc16a11_counts",
+}
+if STAGE == "topic":
+    _cell = TOPIC_CELLS.get(TOPIC, TOPIC)
+    if not _cell:
+        raise SystemExit("Set TOPIC to a topic number such as \"34\", or to a cell name such as "
+                         "\"V34_biospecimen\". The numbers are the keys of TOPIC_CELLS above.")
+    CELLS = [_cell]
+else:
+    CELLS = {"probe": ["P00_probe"],
+             "counts": ["P00_probe", "P01_extract", "P02_counts"],
+             "extract": ["P01_extract", "P02_counts"]}[STAGE]
 RUN_CONTROL = {"new_run": CELLS[0] == "P00_probe", "pm_src_rx": PM_SRC_RX, "ehr_src_rx": EHR_SRC_RX,
                "max_gib": MAX_GIB}
 

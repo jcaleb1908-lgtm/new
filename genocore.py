@@ -21,6 +21,7 @@ ASSETS = {
     "arrays": r"(array|genotyp|plink|idat)",
     "cognitive": r"(cognit|mind|toolbox|nih_?tb|reaction|flanker|dccs|picture_?seq|processing_?speed)",
     "ancestry_global": r"(ancestry_?pred|global_?ancestry|pca|principal_?component)",
+    "fitbit": r"(fitbit|activity_?summary|heart_?rate|sleep_?daily|steps_?intraday|wearable)",
 }
 # The loci each study rests on, written once here so the extraction and the manuscript cannot disagree.
 LOCI = {
@@ -29,6 +30,19 @@ LOCI = {
     "SLC16A11":  dict(chrom="chr17", build="GRCh38", note="the five-SNP risk haplotype; haplotype reconstruction "
                                                           "needs phase, not just dosage"),
     "PNPLA3":    dict(chrom="chr22", build="GRCh38", note="rs738409 I148M"),
+    "HBB":       dict(chrom="chr11", build="GRCh38", note="rs334 defines sickle cell trait in heterozygotes; "
+                                                          "homozygotes have sickle cell disease and are a "
+                                                          "different cohort, so zygosity has to be read, not "
+                                                          "carrier status"),
+    "APOL1":     dict(chrom="chr22", build="GRCh38", note="G1 (rs73885319, rs60910145) and G2 (rs71785313); the "
+                                                          "risk model is two risk alleles, so G1 and G2 must be "
+                                                          "phased against each other"),
+    "TTR":       dict(chrom="chr18", build="GRCh38", note="V122I (rs76992529) is the common variant; other "
+                                                          "pathogenic TTR variants need the annotation table"),
+    "LDLR":      dict(chrom="chr19", build="GRCh38", note="familial hypercholesterolaemia: hundreds of variants, "
+                                                          "so this needs ClinVar-style annotation and not a "
+                                                          "position list"),
+    "APOB":      dict(chrom="chr2", build="GRCh38", note="R3527Q is the common familial-defective variant"),
 }
 LA_PARTICIPANTS_DOC = 329756        # documented coverage of the precomputed local ancestry, of 535,662 with srWGS
 LA_REFERENCE_GROUPS = ("AFR", "AMR", "EAS", "EUR", "SAS")
