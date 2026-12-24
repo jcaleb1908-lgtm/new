@@ -137,6 +137,33 @@ Stage A, B and C counts before any analysis is worth writing.
 Per-topic verdicts are in `topics/<topic>/VERDICT.md`. Each is under ten lines: the verdict, the binding constraint, an
 N estimate marked as an estimate, and whether it is worth publishing.
 
+## Ruled out and removed from the repo (2026-12-24, 08:40 local)
+
+Jonathan asked for every idea that did not pass the feasibility read to come out of the repo. These folders are
+deleted on this branch; git history still holds them, so any one can come back. No count has run against the CDR yet,
+so this filter is the literature plus the kit's data facts, not the data.
+
+| Topic | Why it went |
+| --- | --- |
+| 4 Thalamic stroke, central pain, DBS | Anatomical location is not codeable; roughly 10-50 usable cases |
+| 6 Clopidogrel by CYP2C19 and local ancestry | Events too sparse after stratification; existing All of Us work raises the bar |
+| 7 Statin discontinuation, SLCO1B1 / ABCG2 | Done in FinnGen and the Estonian Biobank, which have real dispensing data |
+| 8 GLP-1 gaps and metabolic rebound | Published, and days supply is mostly missing in this CDR |
+| 12 Chemotherapy-induced neuropathy pharmacogenomics | Not feasible and not worth it on both models' read |
+| 13 Neurological immune-related adverse events | Misclassification, which counts cannot fix |
+| 14 Antiseizure medicines in brain tumour | Same |
+| 16 Proteomic aging clock | About 10,000 proteomics samples on the file's own unverified figure: too thin for dementia outcomes |
+| 22 Long-read methylation, early-onset cancer | About 14,500 long-read samples minus cancers under 50 leaves very few |
+| 28 Social isolation and depression | Doable, but neither model thought it worth publishing |
+| 30 Undiagnosed hypertension | Published in All of Us v7, *Hypertension* 2024, same definition. This was my first pick and it was wrong |
+| 31 Fitbit sleep and atrial fibrillation | Published |
+| 32 Vascular risk and processing speed | Two All of Us papers already, plus a preprint |
+| 33 Deprivation vs income and readmission | 3-digit ZIP is too coarse, and open EHR misses out-of-network readmissions |
+| 35 RNA-seq in resistant hypertension | About 9,000 samples give perhaps 50-200 cases |
+
+`V30_silent_htn.py` went with topic 30. It was the only finished analysis cell in the repo, so when a topic survives
+the counts there is a fresh one to write.
+
 ## Run order for the morning
 
 1. `P00_probe.py` - which modalities and concepts this CDR holds. Costs nothing (INFORMATION_SCHEMA scans no data).
@@ -150,4 +177,3 @@ Cells 4, 5 and 6 are counting cells, not studies. Each one prints the condition 
 
 Then, and only then, the analysis cell of whichever topic survives both the counts and the novelty check.
 
-`V30_silent_htn.py` stays in the repo as the worked example of how an analysis cell looks once a topic survives. Its own topic is published, so do not run it for a result.
