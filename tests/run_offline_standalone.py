@@ -377,6 +377,10 @@ WORKSPACES = {
     "INDEX": ("37", CDR_ONLY + [("own", "scratch", "admixture_runs_2026")]),
     # topic 37 again, in a workspace that holds nothing of the kind
     "DROPPED": ("37", CDR_ONLY),
+    # Everything topic 37 needs is here, but local ancestry ships as per-chromosome VCFs: present, and not
+    # readable by a cell that queries BigQuery. Saying GO would run it and print an empty denominator.
+    "FILES_ONLY": ("37", CDR_ONLY + [("cdr", "C2025Q4R6", "cb_variant_to_person")],
+                   [("own", "/wgs/short_read/ancestry", "flare_local_ancestry_chr1.vcf.gz")]),
     # nothing listed at all: not an absence, a failure to look
     "INCONCLUSIVE": ("37", []),
 }
@@ -385,11 +389,13 @@ for _t in TM.FOLDERS.values():
     os.makedirs(os.path.join(gate_root, "topics", _t), exist_ok=True)
 C.CFG["record_root"] = gate_root
 real_load, seen = W.load, {}
-for want, (topic, listing) in WORKSPACES.items():
+for want, spec in WORKSPACES.items():
+    topic, listing = spec[0], spec[1]
+    folders = spec[2] if len(spec) > 2 else ()
     CURRENT["cell"] = f"P00G {want}"
     C.STATE["failed"], C.STATE["run"] = [], None
     C.CFG.update(run_dir=tempfile.mkdtemp(prefix=f"gate_{want}_", dir=TMP))
-    W.load = fake_workspace(listing)
+    W.load = fake_workspace(listing, folders)
     print(f"\n=========== P00G topic {topic}, a workspace that should read {want} ===========")
     exec(compile(open(os.path.join(ROOT, "P00G_parked_gate.py")).read(), "P00G_parked_gate", "exec"),
          {"RUN_CONTROL": RUN_CONTROL, "TOPIC": topic, "CODE_HASH": "test", "__name__": "__main__"})
@@ -402,7 +408,7 @@ W.load = real_load
 assert not any(v["failed"] for v in seen.values()), f"the gate failed a part: {seen}"
 assert seen["GO"]["next"] == "V36_apoe_counts", (
     f"every asset topic 36 needs was in that workspace, so the gate should have run its cell: {seen['GO']}")
-assert not any(seen[k]["next"] for k in ("INDEX", "DROPPED", "INCONCLUSIVE")), (
+assert not any(seen[k]["next"] for k in ("INDEX", "DROPPED", "INCONCLUSIVE", "FILES_ONLY")), (
     f"the gate ran a topic whose data is not in the workspace: {seen}")
 assert seen["DROPPED"]["written"], "a topic with none of its data and nothing close should have been written off"
 assert not seen["INDEX"]["written"], (
@@ -410,7 +416,9 @@ assert not seen["INDEX"]["written"], (
 assert not seen["INCONCLUSIVE"]["written"], (
     "the listing was empty: that is a probe that did not run, and dropping on it is the 2026-12-24 mistake again")
 assert not seen["GO"]["written"]
-print("\nthe parked gate: GO ran the topic's cell, INDEX and INCONCLUSIVE wrote nothing, DROPPED wrote the verdict")
+assert not seen["FILES_ONLY"]["written"], "an asset that is here as files is not an absence and is not a drop"
+print("\nthe parked gate: GO ran the topic's cell; INDEX, INCONCLUSIVE and files-only wrote nothing; DROPPED wrote "
+      "the verdict")
 
 print("\n--- queries each cell issued on its own")
 for cell in CELLS:

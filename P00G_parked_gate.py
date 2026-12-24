@@ -44,22 +44,28 @@ def p_check():
     OUT["assets"], OUT["tables"], OUT["folders"] = assets, d["tables"], d["folders"]
     OUT["blind"] = not len(d["tables"]) and not len(d["folders"])
     present = set(assets["asset"]) if len(assets) else set()
+    # A BigQuery table and a folder of VCFs are both "present", and only one of them a counting cell can read.
+    # Local ancestry ships as per-chromosome files, so this distinction decides whether the cell can run at all.
+    as_table = set(assets.loc[assets["kind"].eq("table"), "asset"]) if len(assets) else set()
     rows = [{"asset": a, "present_here": "yes" if a in present else "no",
+             "readable_in_bigquery": "yes" if a in as_table else ("files only" if a in present else ""),
              "where": ", ".join(sorted(set(assets.loc[assets["asset"].eq(a), "where"].astype(str)))[:3])
                       if a in present else ""}
-            for a in NEEDS] or [{"asset": "(the CDR's clinical tables only)", "present_here": "yes", "where": ""}]
+            for a in NEEDS] or [{"asset": "(the CDR's clinical tables only)", "present_here": "yes",
+                                 "readable_in_bigquery": "yes", "where": ""}]
     C.show("1", f"What topic {TOPIC} needs, and what is loaded here", pd.DataFrame(rows), counts=[],
            note=f"{WHAT}. Matched on the names of datasets, tables and bucket folders in this workspace's own "
                 f"resource list (genocore.ASSETS). " +
                 (T.BEYOND_BIGQUERY[TOPIC] + " is needed on top of these, whatever this table says."
                  if TOPIC in T.BEYOND_BIGQUERY else ""))
     OUT["missing"] = [a for a in NEEDS if a not in present]
+    OUT["files_only"] = [a for a in NEEDS if a in present and a not in as_table]
 C.part("1 what it needs", p_check)
 
 
 def p_index():
     """When something is missing: what this workspace holds instead, so a person can see it under its own name."""
-    if OUT.get("blind") or not OUT.get("missing"):
+    if OUT.get("blind") or not (OUT.get("missing") or OUT.get("files_only")):
         return
     t, f = OUT["tables"], OUT["folders"]
     if len(t):
@@ -101,8 +107,13 @@ def p_decide():
     if OUT.get("blind"):
         verdict, why = "INCONCLUSIVE", ("the resource probe listed no table and no folder at all, so nothing was "
                                         "checked: mount the bucket and run STAGE \"resources\" again")
-    elif not missing:
+    elif not missing and not OUT.get("files_only"):
         verdict, why = "GO", "every asset this topic was waiting for is loaded in this workspace"
+    elif not missing:
+        # Everything is here, but not in a form this cell can query. Saying GO would run it and print an empty
+        # denominator, which reads as "nobody" instead of "not readable from here".
+        verdict, why = "INDEX", (f"{', '.join(OUT['files_only'])} is here as FILES, not as a BigQuery table: "
+                                 f"loading it, or reading it with Hail, comes before any counting cell")
     elif len(missing) < len(NEEDS):
         # Part of what it needs IS here. A workspace that holds two of a topic's three assets is a workspace
         # someone built for work like this, and the third may be loaded under a name nobody guessed. Never drop
