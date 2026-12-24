@@ -55,6 +55,8 @@ TOPIC_CELLS = {
     "23": "V23_penetrance_counts",      "25": "V25_ibd_delay",
     "26": "V26_sglt2_vs_dpp4",          "27": "V27_discrimination",
     "29": "V29_central_obesity",        "34": "V34_biospecimen",
+    # Parked for a workspace with local ancestry loaded, not dropped: in RUTI both cells correctly print ABANDON.
+    "36": "V36_apoe_counts",            "37": "V37_slc16a11_counts",
 }
 if STAGE == "topic":
     _cell = TOPIC_CELLS.get(TOPIC, TOPIC)

@@ -39,3 +39,19 @@ Two faults behind that spread are now fixed, and both were mine:
 **Do not write this up from this run.** Re-run it: if the hazard ratio comes back near 1.00 beside the IRR, the
 trial-contradicting signal was calendar time; if it stays above 1, the next question is whether heart-failure
 capture differs between the arms, which table 9 is there to answer. No novelty search has been run for this topic.
+
+## Third run, 2026-12-24 (after the pooling and adjustment fixes)
+
+**Resolved, and the answer is a null.** With the index year in the hazard model, the three measures agree:
+**PR 0.973 (0.874-1.083)**, **IRR 0.999 (0.895-1.116)**, **HR 0.973 (0.868-1.089)**. The well-observed subset
+agrees too (PR 0.966, IRR 1.000 on 10,675 people and 1,373 events), so incomplete capture is not driving it.
+
+The HR of 1.197 that looked like harm in the second run **was calendar time**: SGLT2 inhibitors enter the data
+years after DPP-4 inhibitors (index-year SMD 1.169 before weighting), and the Cox model had been given no index
+year at all. The cumulative-incidence curves still show the raw difference (5.2% against 2.5% at one year) and are
+confounded the same way, so they must not be read as the result.
+
+A null against a drug class with randomised heart-failure benefit is a statement about **this design in this
+CDR**, not about the drug: first recorded record is not a first fill, there is no days supply, nobody is censored
+at switching, and heart-failure capture is partial. Write it as a methods-and-limits result, or not at all. No
+novelty search has been run.

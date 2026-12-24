@@ -28,3 +28,9 @@ non-diabetic peripheral neuropathy, which is the only open half of the topic. `h
 for that reason and the balance table now says so instead of calling it unbalanced. Table 6 was missing from this
 run because the proportional-hazards fit raised and the cell only printed it; a failed Cox now prints a table of
 its own, so the next run shows either the hazard ratio or the reason there is none.
+
+## Third run, 2026-12-24 (after the pooling and adjustment fixes)
+
+Unchanged and `estimated`: PR 0.915, IRR 0.904. Table 6 now says why it is empty - `not_fitted:LinAlgError
+Singular matrix` - instead of vanishing. The hazard ratio is the one thing this topic cannot produce; the
+incidence-rate ratio and the cumulative incidence carry it.

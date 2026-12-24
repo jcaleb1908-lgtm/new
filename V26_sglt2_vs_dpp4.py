@@ -51,8 +51,12 @@ def p_sensitivity():
         num = [c for c in ("age", "index_year") if c in g]
         res, _ = P.fit_poisson_pr(g, "event", "treated", covs=covs, numeric=num)
         rate, _ = P.fit_poisson_rate(g, "event", "treated", "time", covs=covs, numeric=num)
-        C.show("9", "Well-observed estimate", pd.DataFrame([res, rate]).drop(columns=["dropped_constant"],
-                                                                            errors="ignore"),
+        # One row each, under one `ratio` column: stacking the two dicts put the PR and the IRR in columns of
+        # their own and left half of each row blank, which is how table 9 printed on 2026-12-24.
+        rows = [{"measure": lab, "ratio": r.get("PR", r.get("IRR")), "lo": r["lo"], "hi": r["hi"], "p": r["p"],
+                 "n": r["n"], "events": r["events"], "status": r["status"]}
+                for lab, r in (("PR, people", res), ("IRR, person-years", rate))]
+        C.show("9", "Well-observed estimate", pd.DataFrame(rows),
                counts=["n", "events"],
                note="Both rows are the same model as the primary analysis, on the denser-record subset: the "
                     "prevalence ratio (PR) for comparison with table 5, and the incidence-rate ratio (IRR) for "
