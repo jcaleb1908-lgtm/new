@@ -28,6 +28,10 @@ def workspace(biospecimen="flags", chel="annual", person_variants=True):
         "ds_activity_summary": (500_000, [("person_id", INT), ("date", DATE)]),
         "sleep_daily_summary": (400_000, [("person_id", INT), ("sleep_date", DATE)]),
         "flanker": (97_000, [("person_id", INT), ("date", DATE), ("score", INT)]),
+        "ds_flanker_outcomes": (82_791, [("person_id", INT), ("score", "FLOAT64"), ("accuracy", "FLOAT64")]),
+        "ds_emorecog_outcomes": (108_320, [("person_id", INT), ("score", "FLOAT64")]),
+        "ds_gradcpt_outcomes": (88_836, [("person_id", INT), ("score", "FLOAT64")]),
+        "ds_delaydiscounting_outcomes": (88_461, [("person_id", INT), ("score", "FLOAT64")]),
         "ds_flanker_metadata": (12, [("name", STR)])}
     if person_variants:
         cdr["cb_variant_to_person"] = (5_000, [("vid", STR), ("person_ids", INT + "[]")])
@@ -114,7 +118,8 @@ def answer(label, params, pid, t0, rng):
         return pd.DataFrame({"person_id": pid[pick(0.8)]})
     if label == "local ancestry participants":
         return pd.DataFrame({"person_id": pid[pick(0.6)]})
-    if label == "people with a cognitive assessment":
-        s = pick(0.2)
+    if label == "people with a cognitive assessment" or label.startswith("people in "):
+        # Each task is sat by an overlapping subset, so the pooled denominator must be bigger than any one of them.
+        s = pick(0.2 if label.endswith("flanker_outcomes") or label.endswith("assessment") else 0.12)
         return pd.DataFrame({"person_id": pid[s], "first_assessment": t0[s] + pd.Timedelta(days=400)})
     return None

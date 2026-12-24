@@ -20,7 +20,10 @@ ASSETS = {
     "wgs_srwgs": r"(srwgs|wgs|genomic|variant|vds|hail|matrixtable)",
     "variant_annotation": r"((?<![a-z])vat(?![a-z])|variant_?annotation|annotation_table)",
     "arrays": r"(array|genotyp|plink|idat)",
-    "cognitive": r"(cognit|mind|toolbox|nih_?tb|reaction|flanker|dccs|picture_?seq|processing_?speed)",
+    # CDR v9 ships four tasks, each as <task>, ds_<task>_metadata, ds_<task>_outcomes and ds_<task>_trial_data.
+    # Matching only "flanker" found one of them and undercounted the battery by everyone who sat another.
+    "cognitive": r"(cognit|mind|toolbox|nih_?tb|reaction|flanker|emorecog|gradcpt|delaydiscount|dccs|"
+                 r"picture_?seq|processing_?speed)",
     "ancestry_global": r"(ancestry_?pred|global_?ancestry|pca|principal_?component)",
     "fitbit": r"(fitbit|healthkit|activity_?summary|heart_?rate|sleep_?(daily|level)|steps_?intraday|wearable)",
     "biospecimen": r"(biospec|specimen)",
@@ -86,9 +89,15 @@ def has(assets, name, kind=None):
 
 def person_table(name, prefer=r"."):
     """The table to read for one asset: it needs a person column, and `prefer` breaks ties. None when there is none."""
+    return (person_tables(name, prefer) or [None])[0]
+
+
+def person_tables(name, prefer=r"."):
+    """Every table that could serve one asset, the `prefer` matches first. An asset that ships as several tables -
+    the four cognitive tasks of CDR v9 - is counted across all of them or its denominator is one task's."""
     c = [t for t in W.find(ASSETS[name]) if t.person]
     best = [t for t in c if pd.Series([t["table"]]).str.contains(prefer, case=False, regex=True).iloc[0]]
-    return (best or c or [None])[0]
+    return best + [t for t in c if t not in best]
 
 
 def mde_continuous(n_group_a, n_group_b, alpha_z=1.96, power_z=0.84):
