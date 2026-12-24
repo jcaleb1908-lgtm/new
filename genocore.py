@@ -35,8 +35,14 @@ ASSETS = {
 }
 # The loci each study rests on, written once here so the extraction and the manuscript cannot disagree.
 LOCI = {
-    "APOE":      dict(chrom="chr19", build="GRCh38", note="rs429358 and rs7412 define e2/e3/e4; both must be phased "
-                                                          "with each other and with the local-ancestry call"),
+    # The window is what a tabix slice asks for, and it is deliberately the gene plus a little, not a region: a
+    # wider window is a bigger read for no more information. The positions are the GRCh38 coordinates this repo
+    # works from and are unverified against the CDR itself, so a cell slices the window and then reads the
+    # variant's identity back out of the file's own records rather than trusting these numbers.
+    "APOE":      dict(chrom="chr19", build="GRCh38", window=(44905000, 44910000),
+                      snps={"rs429358": 44908684, "rs7412": 44908822},
+                      note="rs429358 and rs7412 define e2/e3/e4; both must be phased "
+                           "with each other and with the local-ancestry call"),
     "SLC16A11":  dict(chrom="chr17", build="GRCh38", note="the five-SNP risk haplotype; haplotype reconstruction "
                                                           "needs phase, not just dosage"),
     "PNPLA3":    dict(chrom="chr22", build="GRCh38", note="rs738409 I148M"),
