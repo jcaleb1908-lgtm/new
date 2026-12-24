@@ -63,8 +63,8 @@ stayed, because everything in this repo imports it. Topics 17 and 31 leaned on i
 | 33 | Neighbourhood deprivation vs individual income and 30-day readmission | G6B | GEO, EHR, SV | Yes by the verified route: the Controlled Tier 3-digit-ZIP deprivation index (watch the leading-zero join bug). 30-day readmission capture is partial |
 | 34 | Biospecimen availability and equity audit (rare neurological, autoimmune, pre-diagnostic windows) | G7A + G7B | BIO, EHR | **Data confirmed loaded 2026-12-24** as a dataset of its own. `V34_biospecimen.py` finds it and prints the go or no-go |
 | 35 | Whole-blood RNA-seq signatures of resistant hypertension and diabetic kidney disease | G8B | OMX, EHR | About 9,000 RNA-seq samples (unverified) minus the phenotype leaves a small group. Possible, not quick |
-| 36 | APOE ε4 effect modification by local ancestry on dementia and cognition | G9D | GEN, COG, EHR | **Removed 2026-12-24 after the run**: no local-ancestry asset here. See the ruled-out table; revivable where local ancestry is loaded |
-| 37 | SLC16A11 and liver disease, conditional on PNPLA3 | G9F (split from 9) | GEN, EHR | The one part of topic 9 the literature leaves open. Only worth it if the conditional liver association is the sole primary hypothesis. **Removed 2026-12-24 after the run**: no local-ancestry asset, and the haplotype needs phase |
+| 36 | APOE ε4 effect modification by local ancestry on dementia and cognition | G9D | GEN, COG, EHR | **Parked for its own workspace, 2026-12-24**: RUTI has no local-ancestry asset, so `V36_apoe_counts.py` printed ABANDON here, which is the cell doing its job. It runs where the data is loaded. `topics/36-apoe-local-ancestry/VERDICT.md` |
+| 37 | SLC16A11 and liver disease, conditional on PNPLA3 | G9F (split from 9) | GEN, EHR | The one part of topic 9 the literature leaves open. Only worth it if the conditional liver association is the sole primary hypothesis. **Parked for its own workspace, 2026-12-24**: RUTI has no local-ancestry asset. The five-SNP haplotype also needs phase, which `cb_variant_to_person` does not carry, so check that first in the workspace that has the data |
 
 ## Merges recorded
 
@@ -177,8 +177,6 @@ so this filter is the literature plus the kit's data facts, not the data.
 | 32 Vascular risk and processing speed | Two All of Us papers already, plus a preprint |
 | 33 Deprivation vs income and readmission | 3-digit ZIP is too coarse, and open EHR misses out-of-network readmissions |
 | 35 RNA-seq in resistant hypertension | About 9,000 samples give perhaps 50-200 cases |
-| 36 APOE e4 x local ancestry | **Removed 2026-12-24, after the run.** No local-ancestry asset is loaded in this workspace and the whole design is an interaction with it. Revivable where it is: `git checkout 7ab6fbb -- V36_apoe_counts.py topics/36-apoe-local-ancestry` |
-| 37 SLC16A11 conditional on PNPLA3 | **Removed 2026-12-24, after the run.** Same missing asset, and the five-SNP haplotype needs phase, which `cb_variant_to_person` does not carry. Two of its three analyses were replications. Revivable the same way |
 | The Fitbit and neurology study (F00-F02, T1-T5) | Not a topic from this list. It was on `main` before this round, never went through this filter, and Jonathan asked on 2026-12-24 for it to come out too. Untested: its own feasibility cell never ran |
 
 `V30_silent_htn.py` went with topic 30, and `aou_core.py` stayed, because everything here imports it. With the
@@ -188,9 +186,10 @@ survives its counts.
 ## What the first real run settled (2026-12-24)
 
 Everything below was written before any of it had run. It has now all run once, in the UTI workspace, against CDR v9.
-`RUN.md` carries the result topic by topic; in short: **18, 36 and 37 are decided and removed from the repo** (18
-STOP as a trigger study, the CHEL tables hold one row per hex area per release; 36 and 37 ABANDON, no local-ancestry
-asset is loaded - the reasons are in the ruled-out table above), **17 is split**
+`RUN.md` carries the result topic by topic; in short: **18 is removed** (STOP as a trigger study: the CHEL tables
+hold one row per hex area per release, which no workspace fixes), **36 and 37 are parked for the workspace that
+has local ancestry loaded** (both cells printed ABANDON in RUTI, which is the right answer for RUTI and not for
+them), **17 is split**
 (dementia worth a protocol, Parkinson's thin), **34 is a reportable null**, and **27, 29, 21, 26, 23, 02 and 11 need
 a second run** because the first exposed faults in the code, now fixed: a missing measurement counted as controlled,
 a comparator made of obese people, prevalence ratios read off arms with unequal follow-up, a nested person list in

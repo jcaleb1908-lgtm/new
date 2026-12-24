@@ -36,6 +36,8 @@ NEEDS = {
     "24": (("variant_annotation", "wgs_srwgs"), "NOTCH3 penetrance (no cell yet: variant curation first)"),
     "15": (("wgs_srwgs", "variant_annotation"), "sickle cell trait (needs zygosity at rs334, not carrier status)"),
     "19": (("wgs_srwgs", "local_ancestry"), "CPIC mismatch by local ancestry (no cell yet)"),
+    "36": (("local_ancestry", "wgs_srwgs", "cognitive"), "APOE e4 effect modification by local ancestry"),
+    "37": (("local_ancestry", "wgs_srwgs"), "SLC16A11 and liver disease, conditional on PNPLA3"),
     "20": (("wgs_srwgs",), "mitochondrial DNA and microvascular disease (no cell yet; needs an mtDNA table)"),
 }
 # A topic needs more than a loaded table: these are the things only a bigger machine or more curation can give.
@@ -44,6 +46,8 @@ BEYOND_BIGQUERY = {
     "19": "star alleles, CYP2D6 copy number included: Hail on Dataproc",
     "20": "heteroplasmy fraction from the sequence data: Hail on Dataproc",
     "24": "cysteine-altering EGFr-domain curation of every NOTCH3 variant",
+    "36": "APOE's two SNPs phased with each other and with the ancestry call: the annotation table gives neither",
+    "37": "phase across five SNPs, which cb_variant_to_person does not carry",
 }
 OUT = {}
 

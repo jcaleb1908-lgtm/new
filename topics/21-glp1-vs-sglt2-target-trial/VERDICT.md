@@ -36,3 +36,13 @@ estimable; the point estimates should not move much, because the diverged term w
 `hx_dm` is still imbalanced after weighting (SMD 0.162), which is the honest limit of this propensity score: both
 classes are diabetes drugs and the arms differ in recorded diabetes history. No novelty search has ever been run
 for this topic.
+
+## Third run, 2026-12-24 (after the pooling and adjustment fixes)
+
+**All three fits are `estimated` now**, and they agree: **PR 0.834 (0.738-0.941)**, **IRR 0.869 (0.769-0.983)**,
+**HR 0.865 (0.763-0.979)**, on 26,311 new users and 1,194 events, with cumulative incidence 1.0% against 2.4% at
+one year and 5.0% against 9.8% at three. The thin gender-identity level is pooled and no term diverges.
+
+Open, and not fixable here: `hx_dm` is still imbalanced after weighting (SMD 0.162), the outcome model is not
+weighted (the propensity score balances, the fit adjusts), and **no novelty search has ever been run** for this
+question. Those three are what stand between this and a protocol.

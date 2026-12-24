@@ -35,3 +35,9 @@ whole claim.
 **Table 4b reads `not_estimable`** for the same reason topic 21 did, a thin gender-identity level, now fixed in
 `design()`. Re-run before quoting the 1.186. The November 2026 All of Us waist-to-height preprint overlaps the
 framing and has to be read first.
+
+## Third run, 2026-12-24 (after the pooling and adjustment fixes)
+
+Table 4b is `estimated` now: **PR 1.186 (1.122-1.253)** within normal BMI, on 107,610 people and 5,305 events.
+The number did not move when the thin level was pooled, which is what should happen when the diverged term was a
+nuisance dummy. The three body-shape groups are unchanged: 3.9%, 7.3%, 9.4%.
