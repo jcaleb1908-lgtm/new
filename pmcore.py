@@ -81,7 +81,9 @@ DX = {
 }
 # Procedure source codes (CPT-4, ICD-10-PCS, ICD-9 procedures).
 PX = {
-    "cholecystectomy": r"\b(4731[0-9]|4756[0-9]|5177[0-9]|0FT4|0FB4)",        # 1
+    # CPT laparoscopic 47562-47564 and open 47600-47620; ICD-9 procedures 51.21-51.24; ICD-10-PCS 0FT4 (resection of
+    # the gallbladder) and 0FB4 (excision). The open CPT codes and all of ICD-9 were missing until 2026-12-24.
+    "cholecystectomy": r"^(4756[2-4]|4760[05]|4761[02]|47620|51\.2[1-4]|0FT4|0FB4)",        # 1
     "colonoscopy": r"\b(4523[0-9]|4537[0-9]|4538[0-9]|G0105|G0121)",          # 25
     # 2: a narrow set of common elective operations, used only as an index date. Not a complete surgical list.
     "elective_surgery": r"\b(4731[0-9]|4756[0-9]|2744[0-9]|2745[0-9]|2713[0-9]|2713[0-9]|4934[0-9]|5807[0-9]"
@@ -127,6 +129,9 @@ RX = {
         "insulin human", "pramlintide",
     ],
 }
+# Names RxNorm files under a longer ingredient name ("certolizumab pegol", "insulin aspart, human"), matched as a prefix.
+# The first real run found none of them by exact name, which left insulin almost out of the antidiabetic class.
+RX_PREFIX = {"insulin", "certolizumab"}
 # Laboratory measurements (LOINC), pulled as values with a plausible range.
 LABS = {
     "hba1c":    dict(loinc=["4548-4", "17856-6", "4549-2", "71875-9"], name_rx=r"hemoglobin a1c|hba1c|glycated",
@@ -148,11 +153,22 @@ SURVEY_ROLE_RX = {                      # role: regex matched against the questi
     "income":      r"annual income|household income",
     "education":   r"highest grade|school.*completed|education",
     "insurance":   r"insurance|health care coverage",
-    "discrim_hc":  r"(health care|doctor|clinic|medical).*(respect|courtes|listen|poorer service|insult)|"
-                   r"(respect|courtes|listen|poorer service|insult).*(health care|doctor|clinic|medical)",
-    "discrim_day": r"(treated with less (courtesy|respect)|poorer service|not smart|afraid of you|insult)",
+    "discrim_hc":  r"(health care|doctor|clinic|medical).*(respect|courtes|listen|poorer service|insult|afraid of you|"
+                   r"not smart|better than you)|"
+                   r"(respect|courtes|listen|poorer service|insult|afraid of you|not smart|better than you).*"
+                   r"(health care|doctor|clinic|medical)",
+    "discrim_day": r"^in your day-to-day life.*(less (courtesy|respect)|poorer service|not smart|afraid of you|insult)",
 }
-SKIP_CODES = {"903096"}                 # PMI_SKIP: shown but skipped (kept as its own level, never an answer)
+# Non-answers, kept as their own level and never read as an answer. These are concept CODES, which is what SURVEY_SQL
+# returns; an earlier version listed the PMI_Skip concept ID, so in the real CDR no skip was ever recognised.
+SKIP_CODES = {"PMI_Skip", "PMI_DontKnow", "PMI_PreferNotToAnswer", "903096"}
+# When one of these questions is present, it alone answers the role. The insurance regex also matches "hard to get
+# insurance" and "insurance accepted", and "earliest answer to any of nine questions" is not a variable.
+SURVEY_PRIMARY = {"insurance": "Insurance_HealthInsurance", "income": "Income_AnnualIncome",
+                  "education": "EducationLevel_HighestGrade"}
+# The healthcare-discrimination answers that count as reporting it (sdoh_dms items: Never, Rarely, Sometimes, Most of
+# the time, Always). "Rarely" is not counted.
+DISCRIM_REPORTED_RX = r"^(sometimes|often|most of the time|always|yes)$"
 
 # WHO cut-offs for central obesity, used for topic 29 (stated here so the config is the single source of truth).
 WHR_CUT = {"Male": 0.90, "Female": 0.85}
@@ -231,7 +247,27 @@ WITH ev AS (
   FROM `{CDR}.procedure_occurrence` WHERE procedure_source_concept_id IN UNNEST(@ids)
 )
 SELECT ev.person_id, k.set_key, MIN(ev.d) AS first_date, MAX(ev.d) AS last_date, COUNT(*) AS n_records
-FROM ev JOIN UNNEST(@keys) k ON k.concept_id = ev.cid
+FROM ev
+JOIN (
+  -- Two parallel arrays, not an ARRAY<STRUCT>: aou_core builds scalar arrays only, and BigQuery rejected the struct
+  -- type outright ("Invalid value for type", first real run, 2026-12-24).
+  SELECT concept_id, @key_sets[OFFSET(o)] AS set_key FROM UNNEST(@key_ids) AS concept_id WITH OFFSET o
+) k ON k.concept_id = ev.cid
+GROUP BY 1, 2
+"""
+
+# Procedures live in procedure_occurrence only. This used to be DX_SQL with its names replaced, which read that
+# table twice and doubled n_records.
+PX_SQL = """
+WITH ev AS (
+  SELECT person_id, procedure_source_concept_id AS cid, procedure_date AS d
+  FROM `{CDR}.procedure_occurrence` WHERE procedure_source_concept_id IN UNNEST(@ids)
+)
+SELECT ev.person_id, k.set_key, MIN(ev.d) AS first_date, MAX(ev.d) AS last_date, COUNT(*) AS n_records
+FROM ev
+JOIN (
+  SELECT concept_id, @key_sets[OFFSET(o)] AS set_key FROM UNNEST(@key_ids) AS concept_id WITH OFFSET o
+) k ON k.concept_id = ev.cid
 GROUP BY 1, 2
 """
 
@@ -239,21 +275,32 @@ INGREDIENT_SQL = """
 SELECT concept_id, concept_name
 FROM `{CDR}.concept`
 WHERE vocabulary_id = 'RxNorm' AND concept_class_id = 'Ingredient' AND standard_concept = 'S'
-  AND LOWER(concept_name) IN UNNEST(@names)
+  AND (LOWER(concept_name) IN UNNEST(@names) OR REGEXP_CONTAINS(LOWER(concept_name), @prefix_rx))
 """
 
-DRUG_DESC_SQL = """
-SELECT ca.ancestor_concept_id AS root_id, c.concept_id, c.concept_name, c.concept_class_id
-FROM `{CDR}.concept_ancestor` ca
-JOIN `{CDR}.concept` c ON c.concept_id = ca.descendant_concept_id
-WHERE ca.ancestor_concept_id IN UNNEST(@ids) AND c.domain_id = 'Drug'
+# The descendants stay inside BigQuery. Pulling them out and sending them back as a parameter was 288,493 concepts in
+# one request, which BigQuery refuses (413 Request Entity Too Large, first real run, 2026-12-24). Only the ingredient
+# roots travel now. DISTINCT matters: a combination product descends from two ingredients of the same class, and
+# without it that one exposure would count twice.
+DRUG_KEYS_CTE = """
+WITH k AS (
+  SELECT DISTINCT r.set_key, ca.descendant_concept_id AS concept_id
+  FROM (SELECT concept_id, @key_sets[OFFSET(o)] AS set_key FROM UNNEST(@key_ids) AS concept_id WITH OFFSET o) r
+  JOIN `{CDR}.concept_ancestor` ca ON ca.ancestor_concept_id = r.concept_id
+  JOIN `{CDR}.concept` c ON c.concept_id = ca.descendant_concept_id
+  WHERE c.domain_id = 'Drug'
+)
 """
 
-DRUG_SQL = """
+DRUG_KEY_COUNT_SQL = DRUG_KEYS_CTE + """
+SELECT set_key, COUNT(*) AS drug_concepts FROM k GROUP BY 1 ORDER BY 1
+"""
+
+DRUG_SQL = DRUG_KEYS_CTE + """
 SELECT d.person_id, k.set_key, MIN(d.drug_exposure_start_date) AS first_date,
        MAX(d.drug_exposure_start_date) AS last_date, COUNT(*) AS n_records
 FROM `{CDR}.drug_exposure` d
-JOIN UNNEST(@keys) k ON k.concept_id = d.drug_concept_id
+JOIN k ON k.concept_id = d.drug_concept_id
 GROUP BY 1, 2
 """
 
@@ -400,9 +447,33 @@ def assign_dx_keys(con):
     return pd.DataFrame(rows)
 
 
-def struct_keys(df):
-    """[{'concept_id': .., 'set_key': ..}] for a BigQuery ARRAY<STRUCT> parameter, as a two-array substitute."""
-    return df[["concept_id", "set_key"]].drop_duplicates()
+def key_params(df):
+    """The (concept_id, set_key) pairs as two parallel array parameters, in the same order."""
+    k = df[["concept_id", "set_key"]].drop_duplicates()
+    return [C.A("key_ids", "INT64", k["concept_id"].astype(int).tolist()),
+            C.A("key_sets", "STRING", k["set_key"].astype(str).tolist())]
+
+
+def ingredient_params(keys):
+    """Parameters for INGREDIENT_SQL: every exact name, plus one regex for the names RxNorm files under a longer one."""
+    names = sorted({n.lower() for k in keys for n in RX[k]})
+    pre = sorted(n for n in names if n in RX_PREFIX)
+    return [C.A("names", "STRING", names),
+            C.S("prefix_rx", "STRING", r"^(" + "|".join(pre) + r")\b" if pre else r"^$")]
+
+
+def assign_rx_keys(ing, keys):
+    """(set_key, concept_id, ingredient) for every resolved ingredient, and the listed names that matched nothing."""
+    rows, used = [], set()
+    for key in keys:
+        for m in (x.lower() for x in RX[key]):
+            for cid, name in zip(ing["concept_id"], ing["concept_name"].astype(str)):
+                n = name.lower()
+                if n == m or (m in RX_PREFIX and re.match(rf"{re.escape(m)}\b", n)):
+                    rows.append({"set_key": key, "concept_id": int(cid), "ingredient": name})
+                    used.add(m)
+    t = pd.DataFrame(rows, columns=["set_key", "concept_id", "ingredient"]).drop_duplicates()
+    return t, sorted({x.lower() for k in keys for x in RX[k]} - used)
 
 
 def resolve_pm_concepts(by_code, by_name):
@@ -452,12 +523,26 @@ def pm_wide(pm, concepts):
     return w.merge(n, on=["person_id", "pm_date"], how="left")
 
 
+def survey_roles(inventory):
+    """role -> question_code, from P00's saved survey inventory and the regexes above. P01 calls it again, so a regex
+    corrected after the probe takes effect without paying for the probe a second time."""
+    rows = []
+    for role, rx in SURVEY_ROLE_RX.items():
+        q = inventory.loc[inventory["question"].astype(str).str.contains(rx, case=False, regex=True),
+                          ["question_code", "question"]].drop_duplicates()
+        rows += [{"role": role, "question_code": c, "question": t} for c, t in zip(q["question_code"], q["question"])]
+    return pd.DataFrame(rows, columns=["role", "question_code", "question"])
+
+
 def crosswalk(survey, role_codes):
     """Per-person answer for each survey role, as a printed-crosswalk level. A skip or no answer is its own level,
     never a deletion (M9). When a person has several answers to one question, the earliest is kept and the count of
     people with more than one is returned, so the choice is visible."""
     out, multi = {}, {}
     for role, codes in role_codes.items():
+        main = SURVEY_PRIMARY.get(role)
+        if main in codes and survey["question_code"].eq(main).any():
+            codes = [main]
         s = survey.loc[survey["question_code"].isin(codes)].copy()
         if s.empty:
             out[role] = pd.Series(dtype=object)
@@ -472,16 +557,25 @@ def crosswalk(survey, role_codes):
     return out, multi
 
 
-def race_ethnicity(person, cw):
-    """Race and Hispanic origin as separate variables, from the survey crosswalk where it exists and the OMOP columns
-    otherwise. No substring matching (M10); 'Not reported' is a level."""
-    d = person[["person_id"]].copy().reset_index(drop=True)
-    pr = person.set_index("person_id")
-    for col, role, omop in (("race", "race", "race_omop"), ("hispanic", "ethnicity", "ethnicity_omop")):
-        survey_level = d["person_id"].map(cw.get(role, pd.Series(dtype=object))).astype(object)
-        omop_level = pd.Series(np.asarray(pr[omop].reindex(d["person_id"]).values, dtype=object), index=d.index)
-        d[col] = survey_level.where(survey_level.notna(), omop_level).fillna("Not reported").astype(str)
-    d["race_source"] = np.where(d["person_id"].isin(cw.get("race", pd.Series(dtype=object)).index), "survey", "omop")
+# OMOP race and ethnicity names that mean "no usable answer" in this CDR.
+NOT_REPORTED = {"", "nan", "none", "no matching concept", "none indicated", "pmi: skip", "pmi: prefer not to answer",
+                "i prefer not to answer", "prefer not to answer", "not reported"}
+
+
+def race_ethnicity(person, cw=None):
+    """Race and Hispanic origin as two variables, from the OMOP person columns, which the programme derives from the
+    same survey question. No substring matching (M10); 'Not reported' is a level.
+
+    `cw` is accepted and ignored. The survey's own race question is select-all-that-apply and lists Hispanic as one of
+    its answers, so taking a person's first answer (what this did until 2026-12-24) picked one of several races by sort
+    order, and turned Hispanic origin into eleven national-origin levels."""
+    pr = person.set_index("person_id") if "person_id" in person.columns else person
+    d = pd.DataFrame({"person_id": pr.index.to_numpy()})
+    race = pd.Series(pr["race_omop"].to_numpy(dtype=object), index=d.index).fillna("").astype(str).str.strip()
+    d["race"] = race.where(~race.str.lower().isin(NOT_REPORTED), "Not reported")
+    eth = pd.Series(pr["ethnicity_omop"].to_numpy(dtype=object), index=d.index).fillna("").astype(str).str.strip()
+    d["hispanic"] = eth.where(eth.isin(["Hispanic or Latino", "Not Hispanic or Latino"]), "Not reported")
+    d["race_source"] = "omop"
     return d
 
 

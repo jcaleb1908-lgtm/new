@@ -13,7 +13,9 @@ import pandas as pd
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, ROOT)
+sys.path.insert(0, HERE)
 import aou_core as C  # noqa: E402
+import bqcheck  # noqa: E402
 import pmcore as P  # noqa: E402
 
 rng = np.random.default_rng(7)
@@ -152,7 +154,7 @@ def _fake_bq(sql, params, label):
     return pd.DataFrame()
 
 
-C.CFG["q_override"] = _fake_bq
+C.CFG["q_override"] = bqcheck.checked(_fake_bq)
 
 for name, df, internal in [("persons", persons, True), ("pm", pm, True), ("dx", dx, True), ("px", pd.concat([
         pd.DataFrame({"person_id": pid[rng.random(N) < .02], "set_key": "cholecystectomy",
@@ -165,7 +167,7 @@ for name, df, internal in [("persons", persons, True), ("pm", pm, True), ("dx", 
         ("death", death, True), ("survey", survey, True), ("survey_roles", survey_roles, False)]:
     C.save_state(df, name, internal=internal)
 
-C.CFG["q_override"] = _fake_bq
+C.CFG["q_override"] = bqcheck.checked(_fake_bq)
 RUN_CONTROL = {"new_run": False, "pm_src_rx": "x", "ehr_src_rx": "x", "max_gib": 1}
 fails = []
 CELLS = ("P02_counts",
@@ -187,7 +189,6 @@ for cell in CELLS:
 # Checks
 tbl = os.path.join(TMP, "tables", "ALL_TABLES.txt")
 text = open(tbl).read() if os.path.exists(tbl) else ""
-leaks = [n for n in range(1, 21) if f"\t{n}\t" in text or f" {n} " in text.replace("|", " ")]
 feas = C.load_state("feasibility", internal=False)
 print("\n--- results")
 print(f"failed parts: {fails or 'none'}")
@@ -195,6 +196,7 @@ print(f"candidate topics counted: {len(feas)} | feasible: {int((feas['verdict'] 
 print(feas[["topic", "population", "exposed", "events", "verdict"]].to_string(index=False))
 assert not fails, f"parts failed: {fails}"
 assert len(feas) >= 10, "the counts cell did not cover the candidate topics"
-assert "<=20" in text or True, "suppression marker"
+assert "<=20" in text, "nothing was suppressed in a cohort built to need it"
+bqcheck.assert_masked(os.path.join(TMP, "tables"))
 print("\nOFFLINE TEST PASSED (synthetic data only; nothing ran against the CDR).")
 print("tables:", tbl)

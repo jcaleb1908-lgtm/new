@@ -20,7 +20,9 @@ import pandas as pd
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, ROOT)
+sys.path.insert(0, HERE)
 import aou_core as C  # noqa: E402
+import bqcheck  # noqa: E402
 import pmcore as P  # noqa: E402
 
 rng = np.random.default_rng(11)
@@ -198,7 +200,7 @@ def _fake_bq(sql, params, label):
     return pd.DataFrame()
 
 
-C.CFG["q_override"] = _fake_bq
+C.CFG["q_override"] = bqcheck.checked(_fake_bq)
 for name, df, internal in (("persons", persons, True), ("pm", pm, True), ("dx", dx, True), ("px", px, True),
                            ("drug", drug, True), ("labs", labs, True), ("visits", visits, True),
                            ("enroll", enroll, True), ("death", death, True), ("survey", survey, True),
@@ -230,6 +232,7 @@ print(f"failed parts: {fails or 'none'}")
 print(pd.Series(reached, name="tables printed").to_string())
 assert not fails, f"parts failed: {fails}"
 assert all(v > 0 for v in reached.values()), f"a cell printed nothing: {reached}"
+bqcheck.assert_masked(os.path.join(TMP, "tables"))
 
 # The planted effects have to come back, or the models are wired up the wrong way round and every estimate in the
 # Workbench would be backwards without anything looking broken. Two arms were built with a halved outcome rate.

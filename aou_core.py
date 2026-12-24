@@ -223,8 +223,21 @@ def q(sql, prms=(), label="query", max_gib=None):
             out = job.to_dataframe(create_bqstorage_client=True)
         except Exception:
             out = job.to_dataframe(create_bqstorage_client=False)
-    print(f"   {label}: {len(out):,} rows in {time.time() - t0:.0f} s", flush=True)
+    print(f"   {label}: {rows_text(len(out))} rows in {time.time() - t0:.0f} s", flush=True)
     return out
+
+
+def rows_text(n):
+    """Row count for a log line. Many of these queries return one row per person, so an exact count here is a count of
+    participants printed outside show(): two of them side by side give away a small difference that the masked table
+    hides. Three significant figures is enough to see that a query worked."""
+    n = int(n)
+    if n == 0:
+        return "0"
+    if n <= hide_max():
+        return f"{hide_max()} or fewer"
+    k = max(len(str(n)) - 3, 0)
+    return f"about {int(round(n, -k)):,}" if k else f"about {int(round(n, -1)):,}"
 
 
 def resolve_resource(name):
@@ -676,8 +689,13 @@ def in_windows(rec, W, date_col="date"):
 # =============================================================================
 def design(d, covs, cat_ref=None, numeric=()):
     """Design matrix: numeric covariates as is, others one-hot with the reference level dropped
-    (cat_ref[col], else the most frequent level). Returns (X, term names)."""
+    (cat_ref[col], else the most frequent level). Returns (X, term names).
+
+    A column named in `numeric` is a covariate even when `covs` leaves it out. Every topic cell called this with
+    covs=["sex", ...], numeric=["age"], and age was then in no model at all while the tables said "adjusted"
+    (found 2026-12-24, before any of them had run on real data)."""
     cat_ref = cat_ref or {}
+    covs = [c for c in numeric if c not in covs and c in d.columns] + list(covs)
     cols = []
     for c in covs:
         if c in numeric or (pd.api.types.is_numeric_dtype(d[c]) and c not in cat_ref):
