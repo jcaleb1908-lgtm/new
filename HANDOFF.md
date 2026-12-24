@@ -26,7 +26,7 @@ published, and what are its real counts.
 | `P00_probe.py` | Free probe: what this CDR holds, physical-measurement concepts, `src_id` patterns, survey inventory |
 | `P01_extract.py` | The one paid step: the person-level table every topic reads |
 | `P02_counts.py` | Free: every topic's population, exposed and event counts, against the feasibility gate |
-| `V01…V37` (18 files) | One cell per surviving topic |
+| `V01…V34` (16 files) | One cell per surviving topic |
 | `pmcore.py` | Concept sets, SQL, statistics |
 | `extract.py` | Per-topic standalone extraction (`needs()` / `ensure()`) |
 | `designs.py` | New-user active comparator, propensity weighting, gates, KM |

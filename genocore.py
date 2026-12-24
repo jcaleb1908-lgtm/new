@@ -1,4 +1,4 @@
-"""genocore.py - shared discovery and power helpers for the two genetic candidates (TOPICS.md 36 and 37).
+"""genocore.py - shared asset discovery and power helpers for the genotype-first topics (15, 23, 24, and P00C).
 
 Neither cell fits a model. Each one counts what can be counted cheaply, says what cannot be counted without Hail, and
 prints the condition under which the study should be abandoned. Nothing here assumes a table name: the All of Us

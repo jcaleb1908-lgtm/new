@@ -45,13 +45,13 @@ stayed, because everything in this repo imports it. Topics 17 and 31 leaned on i
 | 15 | Sickle cell trait (HBB rs334), with APOL1, cerebrovascular events and cognition | B17 + A1 | GEN, EHR, COG | Genotype-first needs srWGS or the variant table plus Hail. Strong science, wrong week |
 | 16 | Proteomic aging clock and dementia or vascular risk | G8A + A2 | OMX, EHR | Only about 10,000 proteomics samples (the file's figure, unverified). Fine for a clock, thin for dementia outcomes in one ancestry group |
 | 17 | Digital phenotyping of prodromal Parkinson's and Alzheimer's | A3 | FB, COG, GEN | **Reopened 2026-12-24.** Twenty wearable tables are in the CDR and a HealthKit release is loaded beside it. `V17_prodromal_counts.py` counts wear in the years before the first code |
-| 18 | Extreme heat and PM2.5 as triggers of asthma, COPD and stroke ED visits | G6A + A4 | GEO, EHR | **Corrected 2026-12-24.** CHEL is loaded as a separate dataset, but looks yearly, not daily, which a trigger study needs. `V18_environment_counts.py` reads its time column and decides |
-| 19 | Local-ancestry-aware CPIC drug–gene mismatch audit | G9B + A5 | GEN, EHR | Needs srWGS star alleles plus local ancestry: the most compute-heavy topic on the list |
-| 20 | Mitochondrial DNA variants and diabetic nephropathy or neuropathy | G9E + A6 | GEN, EHR | mtDNA calls are new in v9; needs Hail. Not this week |
+| 18 | Extreme heat and PM2.5 as triggers of asthma, COPD and stroke ED visits | G6A + A4 | GEO, EHR | **Removed 2026-12-24 after the run.** CHEL is loaded, and holds one row per hex area per release: no daily value, so no trigger study, in this workspace or any other. See the ruled-out table |
+| 19 | Local-ancestry-aware CPIC drug–gene mismatch audit | G9B + A5 | GEN, EHR | **Parked for a genomics workspace, 2026-12-24**: needs srWGS star alleles plus local ancestry, and this workspace has no local ancestry at all. `topics/19-cpic-local-ancestry/VERDICT.md` |
+| 20 | Mitochondrial DNA variants and diabetic nephropathy or neuropathy | G9E + A6 | GEN, EHR | **Parked for a genomics workspace, 2026-12-24**: mtDNA calls are new in v9 and heteroplasmy needs Hail; the phenotype side is already counted and large. `topics/20-mtdna-microvascular/VERDICT.md` |
 | 21 | GLP-1 RA vs SGLT2 inhibitor for incident dementia or stroke (target trial) | A7 | EHR | Yes, and this is the strongest pure-EHR causal design on the list. New-user active-comparator with IPTW; needs a careful washout and immortal-time handling |
 | 22 | Long-read methylation and early-onset colorectal or breast cancer | A8 | GEN | About 14,500 long-read samples (file's figure, unverified) minus cancer cases under 50 leaves very few. Likely not feasible |
 | 23 | Genotype-first TTR, LDLR, APOB penetrance | G9A + A10 | GEN, EHR | **Reopened 2026-12-24.** The variant annotation table is loaded in BigQuery, so carriers can be counted without Hail; who they are depends on `cb_variant_to_person` being filled |
-| 24 | Genotype-first NOTCH3 (CADASIL) penetrance, stroke and migraine | G9C + A10 | GEN, EHR | Same as 23. Cysteine-altering EGFr-domain filtering is the whole study: needs careful variant curation |
+| 24 | Genotype-first NOTCH3 (CADASIL) penetrance, stroke and migraine | G9C + A10 | GEN, EHR | Same as 23. Cysteine-altering EGFr-domain filtering is the whole study: needs careful variant curation. **Parked 2026-12-24**, and the cheapest of the four to revive: `topics/24-notch3-cadasil/VERDICT.md` |
 | 25 | Inflammatory bowel disease: diagnostic delay and emergency presentation | G1A | EHR | Yes. Symptom-to-diagnosis needs a defined look-back and a care-engagement restriction (AL2, AL6) |
 | 26 | SGLT2 inhibitor vs DPP-4 inhibitor and heart-failure hospitalisation (target trial) | G1B | EHR | Yes, same design family as 21. Hospitalisation capture is partial (AL2): use a sensitivity restricted to well-observed people |
 | 27 | Perceived healthcare discrimination and uncontrolled hypertension or diabetes | G2A | SV, EHR | Yes. Survey timing is the catch: SDOH answers come once, after enrolment (AL4), so they are labelled, not treated as baseline confounders |
@@ -63,8 +63,8 @@ stayed, because everything in this repo imports it. Topics 17 and 31 leaned on i
 | 33 | Neighbourhood deprivation vs individual income and 30-day readmission | G6B | GEO, EHR, SV | Yes by the verified route: the Controlled Tier 3-digit-ZIP deprivation index (watch the leading-zero join bug). 30-day readmission capture is partial |
 | 34 | Biospecimen availability and equity audit (rare neurological, autoimmune, pre-diagnostic windows) | G7A + G7B | BIO, EHR | **Data confirmed loaded 2026-12-24** as a dataset of its own. `V34_biospecimen.py` finds it and prints the go or no-go |
 | 35 | Whole-blood RNA-seq signatures of resistant hypertension and diabetic kidney disease | G8B | OMX, EHR | About 9,000 RNA-seq samples (unverified) minus the phenotype leaves a small group. Possible, not quick |
-| 36 | APOE ε4 effect modification by local ancestry on dementia and cognition | G9D | GEN, COG, EHR | Needs both srWGS and local ancestry, plus the cognitive tables. Heavy on two fronts |
-| 37 | SLC16A11 and liver disease, conditional on PNPLA3 | G9F (split from 9) | GEN, EHR | The one part of topic 9 the literature leaves open. Only worth it if the conditional liver association is the sole primary hypothesis |
+| 36 | APOE ε4 effect modification by local ancestry on dementia and cognition | G9D | GEN, COG, EHR | **Removed 2026-12-24 after the run**: no local-ancestry asset here. See the ruled-out table; revivable where local ancestry is loaded |
+| 37 | SLC16A11 and liver disease, conditional on PNPLA3 | G9F (split from 9) | GEN, EHR | The one part of topic 9 the literature leaves open. Only worth it if the conditional liver association is the sole primary hypothesis. **Removed 2026-12-24 after the run**: no local-ancestry asset, and the haplotype needs phase |
 
 ## Merges recorded
 
@@ -171,11 +171,14 @@ so this filter is the literature plus the kit's data facts, not the data.
 | 16 Proteomic aging clock | About 10,000 proteomics samples on the file's own unverified figure: too thin for dementia outcomes |
 | 22 Long-read methylation, early-onset cancer | About 14,500 long-read samples minus cancers under 50 leaves very few |
 | 28 Social isolation and depression | Doable, but neither model thought it worth publishing |
+| 18 Heat and PM2.5 as triggers | **Removed 2026-12-24, after the run.** CHEL is loaded, but its area tables hold one row per hex area per release (2022 and 2024) and the location history has 94 distinct dates. A case-crossover needs a value per day, and no workspace has one |
 | 30 Undiagnosed hypertension | Published in All of Us v7, *Hypertension* 2024, same definition. This was my first pick and it was wrong |
 | 31 Fitbit sleep and atrial fibrillation | Published |
 | 32 Vascular risk and processing speed | Two All of Us papers already, plus a preprint |
 | 33 Deprivation vs income and readmission | 3-digit ZIP is too coarse, and open EHR misses out-of-network readmissions |
 | 35 RNA-seq in resistant hypertension | About 9,000 samples give perhaps 50-200 cases |
+| 36 APOE e4 x local ancestry | **Removed 2026-12-24, after the run.** No local-ancestry asset is loaded in this workspace and the whole design is an interaction with it. Revivable where it is: `git checkout 7ab6fbb -- V36_apoe_counts.py topics/36-apoe-local-ancestry` |
+| 37 SLC16A11 conditional on PNPLA3 | **Removed 2026-12-24, after the run.** Same missing asset, and the five-SNP haplotype needs phase, which `cb_variant_to_person` does not carry. Two of its three analyses were replications. Revivable the same way |
 | The Fitbit and neurology study (F00-F02, T1-T5) | Not a topic from this list. It was on `main` before this round, never went through this filter, and Jonathan asked on 2026-12-24 for it to come out too. Untested: its own feasibility cell never ran |
 
 `V30_silent_htn.py` went with topic 30, and `aou_core.py` stayed, because everything here imports it. With the
@@ -185,8 +188,9 @@ survives its counts.
 ## What the first real run settled (2026-12-24)
 
 Everything below was written before any of it had run. It has now all run once, in the UTI workspace, against CDR v9.
-`RUN.md` carries the result topic by topic; in short: **18, 36 and 37 are decided** (18 STOP as a trigger study, the
-CHEL tables hold one row per area per release; 36 and 37 ABANDON, no local-ancestry asset is loaded), **17 is split**
+`RUN.md` carries the result topic by topic; in short: **18, 36 and 37 are decided and removed from the repo** (18
+STOP as a trigger study, the CHEL tables hold one row per hex area per release; 36 and 37 ABANDON, no local-ancestry
+asset is loaded - the reasons are in the ruled-out table above), **17 is split**
 (dementia worth a protocol, Parkinson's thin), **34 is a reportable null**, and **27, 29, 21, 26, 23, 02 and 11 need
 a second run** because the first exposed faults in the code, now fixed: a missing measurement counted as controlled,
 a comparator made of obese people, prevalence ratios read off arms with unequal follow-up, a nested person list in
@@ -200,10 +204,10 @@ topic's VERDICT.md, which carries its own counts.
 2. `P01_extract.py` - one pass per table, every code family at once. This is the whole data cost.
 3. `P02_counts.py` - the candidate topics on real numbers, with the kit's feasibility gate. No queries.
 4. `V34_biospecimen.py` - reads the loaded biospecimen release, then prints the go-or-no-go for topic 34.
-5. `V36_apoe_counts.py` - how many ε4 carriers with a cognitive score also have local ancestry, and the smallest difference that group could detect.
-6. `V37_slc16a11_counts.py` - liver-disease case counts and ancestry coverage for topic 37. Reads P01's saved state, so it runs no new query.
 
-Cells 4, 5 and 6 are counting cells, not studies. Each one prints the condition under which to abandon that topic, and then prints ABANDON or CONTINUE itself. Nothing downstream of them is written yet, on purpose: a modelling cell built before the counts exist is a cell built on a guess.
+Cell 4 is a counting cell, not a study: it prints the condition under which to abandon that topic, and then prints ABANDON or CONTINUE itself. It has now run, and the answer was a null - reportable, but a null.
+
+**In any workspace other than RUTI, step 0 is `STAGE = "capability"`**: `P00R_resources.py` lists what that workspace holds, then `P00C_capability.py` says which topics that allows. Both are free. The four parked topics (15, 19, 20, 24) are waiting on exactly that answer.
 
 Then, and only then, the analysis cell of whichever topic survives both the counts and the novelty check.
 
