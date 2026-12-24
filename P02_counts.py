@@ -77,19 +77,21 @@ def p_shared():
     e = ST["enroll"].set_index("person_id")["primary_consent_date"]
     v = ST["visits"].set_index("person_id")
     eng = v.index[pd.to_numeric(v["n_visits"], errors="coerce").fillna(0) >= 1]
-    C.show("1", "Shared denominators", pd.DataFrame([{
+    row = pd.DataFrame([{
         "persons": ST["persons"]["person_id"].nunique(),
         "with_enrolment_date": n_people(e),
         "with_any_ehr_visit": int(pd.Index(eng).nunique()),
         "with_enrolment_measurements": 0 if ST["pm"] is None else ST["pm"]["person_id"].nunique(),
-        "with_survey_answer": 0 if ST["survey"] is None else ST["survey"]["person_id"].nunique()}]),
-        counts=["persons", "with_enrolment_date", "with_any_ehr_visit", "with_enrolment_measurements",
-                "with_survey_answer"],
-        # Enrolment dates cover nearly everyone, so the total and this column shown together would give the small
-        # number of people without one.
-        partitions=[("persons", "with_enrolment_date"), ("persons", "with_survey_answer")],
-        note="with_enrolment_date reads <=20 when the number of people WITHOUT a date is 1 to 20: the cell is hidden "
-             "to protect that difference, it is not itself small.")
+        "with_survey_answer": 0 if ST["survey"] is None else ST["survey"]["person_id"].nunique()}])
+    # Enrolment dates and survey answers cover nearly everyone, so printing these beside the total would give away
+    # the handful of people without one. Suppressing the column instead printed "<=20" on 2026-12-24, which reads
+    # as "almost nobody has one" - the opposite of the truth. Rounding to the nearest hundred hides the difference
+    # and keeps the figure honest.
+    for c in row.columns:
+        row[c] = C.coarse(row[c])
+    C.show("1", "Shared denominators (counts to the nearest hundred)", row, counts=list(row.columns),
+           note="Rounded so that the difference between the total and a near-total column cannot be read off. "
+                "Every column here is a count of people in the hundreds of thousands.")
 C.part("1 shared denominators", p_shared)
 
 

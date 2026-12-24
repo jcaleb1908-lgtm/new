@@ -212,13 +212,13 @@ CELLS = ("V01_cholecystectomy", "V02_postop_opioid_counts", "V03_fnd_counts", "V
          "V09_fib4_gap", "V10_zoster_phn", "V11_derm_neuropathy", "V15_sickle_trait_counts",
          "P00C_capability", "V17_prodromal_counts", "V21_glp1_vs_sglt2",
          "V23_penetrance_counts", "V25_ibd_delay", "V26_sglt2_vs_dpp4", "V27_discrimination", "V29_central_obesity",
-         "V34_biospecimen")
+         "V34_biospecimen", "V36_apoe_counts", "V37_slc16a11_counts")
 
 # Cells whose topic needs no laboratory value and no physical measurement must never query `measurement`.
 NO_MEASUREMENT = {"V01_cholecystectomy", "V02_postop_opioid_counts", "V03_fnd_counts", "V05_ms_cardiometabolic",
                   "V10_zoster_phn", "V11_derm_neuropathy", "V15_sickle_trait_counts", "V17_prodromal_counts",
                   "P00C_capability", "V21_glp1_vs_sglt2", "V25_ibd_delay", "V26_sglt2_vs_dpp4",
-                  "V34_biospecimen"}
+                  "V34_biospecimen", "V36_apoe_counts", "V37_slc16a11_counts"}
 MEASUREMENT_LABELS = tuple(f"{k} values" for k in P.LABS) + ("enrolment physical measurements",
                                                              "measurement concepts by name")
 
@@ -292,9 +292,38 @@ rare = pd.DataFrame({"sex": ["Female"] * 300 + ["Male"] * 300 + ["Gender Identit
                      "y": [0, 1] * 301 + [1], "x": [0, 1] * 301 + [0]})
 terms = C.design(rare, ["sex", "x"])[1]
 assert not any("Non Binary" in t for t in terms), f"a 3-person level was given its own dummy: {terms}"
-assert any(C.POOLED_LEVEL in t for t in terms), f"the pooled level is not named in the model: {terms}"
+# One small level pooled with nothing else is still one small level, so it joins the reference instead and the
+# model carries no dummy for it at all.
+assert not any(C.POOLED_LEVEL in t for t in terms), f"a 3-person level was pooled with itself: {terms}"
 fit, _ = P.fit_poisson_pr(rare, "y", "x", covs=["sex"])
 assert fit["status"] == "estimated", f"a rare covariate level still broke the fit: {fit}"
+
+# Two small levels that together clear the bar DO get one shared dummy, named so the pooling is visible.
+two = pd.DataFrame({"sex": ["Female"] * 300 + ["Male"] * 300 + ["A"] * 30 + ["B"] * 30,
+                     "y": ([0, 1] * 150) * 2 + [0, 1] * 30, "x": ([0] * 150 + [1] * 150) * 2 + [0, 1] * 30})
+pooled = C.design(two, ["sex", "x"], outcome=two["y"])[1]
+assert any(C.POOLED_LEVEL in t for t in pooled), f"two small levels were not pooled into one: {pooled}"
+assert not any(t.endswith("[A]") or t.endswith("[B]") for t in pooled), f"a 30-person level kept a dummy: {pooled}"
+
+# Size is not the test: a level can clear 50 people and still separate, because what breaks a dummy is the smaller
+# of its two outcome cells. Topic 21 reported all three of its fits not estimable on 2026-12-24 for exactly this,
+# with a level of 60-odd people holding one event. Pooling is decided on the outcome when the fit knows it.
+thin = pd.DataFrame({"sex": ["Female"] * 400 + ["Male"] * 400 + ["Gender Identity: Non Binary"] * 60,
+                     "y": [0, 1] * 200 + [0, 1] * 200 + [1] + [0] * 59,
+                     "x": ([0] * 200 + [1] * 200) * 2 + [0] * 60})
+assert any("Non Binary" in t for t in C.design(thin, ["sex", "x"])[1]), \
+    "without an outcome, a 60-person level should still get its own dummy"
+tterms = C.design(thin, ["sex", "x"], outcome=thin["y"])[1]
+assert not any("Non Binary" in t for t in tterms), \
+    f"a level with one event in 60 people was given its own dummy: {tterms}"
+tfit, _ = P.fit_poisson_pr(thin, "y", "x", covs=["sex"])
+assert tfit["status"] == "estimated", f"a level with too few events still broke the fit: {tfit}"
+# Follow-up drawn at random, so the Cox model is tested on the thin LEVEL and not on a time that lines up with
+# the exposure: an ordered time column separates the arms by itself and would fail for a reason of its own.
+tcox = C.fit_cox(thin.assign(t=np.random.default_rng(7).integers(30, 3000, len(thin)).astype(float)),
+                 "t", "y", "x", covs=["sex"])
+assert tcox["status"] == "estimated", f"the Cox fit still broke on a thin level: {tcox}"
+print(f"thin level (60 people, 1 event): pooled, PR {tfit['PR']:.2f} and HR {tcox['HR']:.2f} both estimated")
 
 # Counts that sit beside each other are coarsened above a thousand; small ones are left for suppress() to hide.
 co = C.coarse(pd.Series([529591, 529580, 18, 1000])).tolist()
@@ -303,6 +332,71 @@ assert co == [529600, 529600, 18, 1000], f"coarse() changed the wrong counts: {c
 # A flow step that counts a flag is not nested in the step above it, so no exclusion is printed for it.
 fl = C.flow_mask([("cohort", 1000), ("still in", 900), ("has the flag", 950)])
 assert list(fl["excluded"]) == ["", 100, ""], f"a negative exclusion was printed: {fl.to_dict('records')}"
+
+# ---------------------------------------------------------------------------------------------------------------
+# The parked gate: one cell, four verdicts, each against a workspace listing made for it. The gate is the first
+# thing run in a workspace nobody has screened, so what it does with a listing it has never seen is the whole
+# point: it must not run a topic whose data is absent, and it must not write one off because the listing was
+# empty or because the data sits under a name this repo does not know.
+import topicmap as TM  # noqa: E402
+import wbres as W  # noqa: E402
+
+TB = ["resource", "project", "dataset", "table", "rows", "n_columns"]
+FD = ["resource", "folder", "entry", "size"]
+
+
+def fake_workspace(tables, folders=()):
+    """A workspace listing, in the shape wbres.load() returns one."""
+    t = pd.DataFrame([{"resource": r, "project": "p", "dataset": d, "table": n, "rows": 100, "n_columns": 4}
+                      for r, d, n in tables], columns=TB)
+    f = pd.DataFrame([{"resource": r, "folder": d, "entry": n, "size": 1} for r, d, n in folders], columns=FD)
+    return lambda refresh=False: {"resources": pd.DataFrame(), "tables": t, "columns": pd.DataFrame(),
+                                  "folders": f}
+
+
+CDR_ONLY = [("cdr", "C2025Q4R6", "person"), ("cdr", "C2025Q4R6", "condition_occurrence")]
+WORKSPACES = {
+    # topic 36 needs local ancestry, WGS and a cognitive measure: all three are here under their own names
+    "GO": ("36", CDR_ONLY + [("own", "aou_local_ancestry", "flare_calls"), ("cdr", "C2025Q4R6", "cb_variant_to_person"),
+                             ("cdr", "C2025Q4R6", "cognitive_flanker")]),
+    # topic 37 needs local ancestry and WGS: neither is here, but "admixture" is close enough to make a person look
+    "INDEX": ("37", CDR_ONLY + [("own", "scratch", "admixture_runs_2026")]),
+    # topic 37 again, in a workspace that holds nothing of the kind
+    "DROPPED": ("37", CDR_ONLY),
+    # nothing listed at all: not an absence, a failure to look
+    "INCONCLUSIVE": ("37", []),
+}
+gate_root = tempfile.mkdtemp(prefix="record_", dir=TMP)   # never write a verdict into the real repo
+for _t in TM.FOLDERS.values():
+    os.makedirs(os.path.join(gate_root, "topics", _t), exist_ok=True)
+C.CFG["record_root"] = gate_root
+real_load, seen = W.load, {}
+for want, (topic, listing) in WORKSPACES.items():
+    CURRENT["cell"] = f"P00G {want}"
+    C.STATE["failed"], C.STATE["run"] = [], None
+    C.CFG.update(run_dir=tempfile.mkdtemp(prefix=f"gate_{want}_", dir=TMP))
+    W.load = fake_workspace(listing)
+    print(f"\n=========== P00G topic {topic}, a workspace that should read {want} ===========")
+    exec(compile(open(os.path.join(ROOT, "P00G_parked_gate.py")).read(), "P00G_parked_gate", "exec"),
+         {"RUN_CONTROL": RUN_CONTROL, "TOPIC": topic, "CODE_HASH": "test", "__name__": "__main__"})
+    rec = os.path.join(gate_root, "topics", TM.FOLDERS[topic], "VERDICT.md")
+    seen[want] = {"next": C.STATE.pop("run_next", None), "failed": list(C.STATE["failed"]),
+                  "written": os.path.exists(rec)}
+    if os.path.exists(rec):
+        os.remove(rec)
+W.load = real_load
+assert not any(v["failed"] for v in seen.values()), f"the gate failed a part: {seen}"
+assert seen["GO"]["next"] == "V36_apoe_counts", (
+    f"every asset topic 36 needs was in that workspace, so the gate should have run its cell: {seen['GO']}")
+assert not any(seen[k]["next"] for k in ("INDEX", "DROPPED", "INCONCLUSIVE")), (
+    f"the gate ran a topic whose data is not in the workspace: {seen}")
+assert seen["DROPPED"]["written"], "a topic with none of its data and nothing close should have been written off"
+assert not seen["INDEX"]["written"], (
+    "a loaded name was close to the missing asset, so this is for a person to read, not a drop")
+assert not seen["INCONCLUSIVE"]["written"], (
+    "the listing was empty: that is a probe that did not run, and dropping on it is the 2026-12-24 mistake again")
+assert not seen["GO"]["written"]
+print("\nthe parked gate: GO ran the topic's cell, INDEX and INCONCLUSIVE wrote nothing, DROPPED wrote the verdict")
 
 print("\n--- queries each cell issued on its own")
 for cell in CELLS:

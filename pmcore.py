@@ -638,7 +638,7 @@ def fit_poisson_pr(d, y, x, covs=(), cat_ref=None, numeric=(), cluster=None, off
     A diverged term anywhere in the model makes the fit not estimable (M12)."""
     import statsmodels.api as sm
 
-    X, _terms = C.design(d, list(covs) + [x], cat_ref=cat_ref, numeric=list(numeric))
+    X, _terms = C.design(d, list(covs) + [x], cat_ref=cat_ref, numeric=list(numeric), outcome=d[y])
     yv = pd.to_numeric(d[y], errors="coerce").fillna(0).astype(float)
     ok = X.notna().all(axis=1) & yv.notna()
     X, yv = X.loc[ok], yv.loc[ok]
@@ -740,8 +740,13 @@ def pr_table(d, y, by, covs=(), numeric=(), cluster=None, label=""):
         rows.append({"level": level, "n": int((lv == level).sum()), "ref": False,
                      "events": adj.get("events"), "PR_crude": crude.get("PR"), "PR_adj": adj.get("PR"),
                      "lo": adj.get("lo"), "hi": adj.get("hi"), "p": adj.get("p"), "status": adj.get("status"),
-                     "divergent_terms": int(sheet["divergent"].sum()) if len(sheet) else 0})
+                     # Named `divergent_count`, not `divergent_terms`: the fit functions put the terms' NAMES
+                     # under that name, and a column holding a count in one table and names in another printed
+                     # "0.000" in V01 table 4 on 2026-12-24.
+                     "divergent_count": int(sheet["divergent"].sum()) if len(sheet) else None})
     t = pd.DataFrame(rows)
+    if "divergent_count" in t.columns:
+        t["divergent_count"] = t["divergent_count"].astype("Int64")
     t.insert(0, "variable", by)
     t.insert(1, "reference", ref)
     if label:
