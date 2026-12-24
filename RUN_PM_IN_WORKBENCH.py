@@ -29,6 +29,11 @@ BUCKET = globals().get("BUCKET", "ruti_runs")   # workspace bucket resource; the
 STAGE = globals().get("STAGE", "probe")         # "probe" = P00 | "counts" = P00, P01, P02 | "extract" = P01, P02
                                                 # | "topic" = one topic's own cell
 TOPIC = globals().get("TOPIC", "")              # with STAGE "topic": a topic number such as "34", or a cell name
+# Set NOTEBOOK to something unique when several notebooks run at the same time: each then writes its tables into
+# its own folder while they all read the ONE extraction from the shared state folder. Without it, concurrent
+# notebooks append to the same ALL_TABLES.txt and rewrite the same table registry, and they lose each other's
+# output. Leave it empty for the probe and the extraction, which run alone.
+NOTEBOOK = globals().get("NOTEBOOK", "")
 
 # Set this from P00 table 4 before STAGE "counts": the src_id pattern of the programme's own physical measurements.
 PM_SRC_RX = globals().get("PM_SRC_RX", "")
@@ -78,7 +83,15 @@ if BUCKET:
     mnt = C.bucket_mount(BUCKET)
     if mnt is None:
         raise SystemExit(f"STOPPED: bucket {BUCKET} is not mounted (run `wb resource mount`).")
-    C.CFG["run_root"] = str(mnt / "new_runs")
+    root = mnt / "new_runs"
+    C.CFG["run_root"] = str(root)
+    # One state folder for the whole screening run, one output folder per notebook. The extraction writes its
+    # state into "shared"; every topic notebook reads that and writes its own tables somewhere else, so two
+    # notebooks running at once cannot overwrite each other.
+    C.CFG["state_dir"] = str(root / "shared")
+    C.CFG["run_dir"] = str(root / (NOTEBOOK or "shared"))
+    print("state folder:", C.CFG["state_dir"])
+    print("this notebook writes its tables to:", C.CFG["run_dir"])
 if not RUN_CONTROL["new_run"]:
     C.STATE["run"] = C.run_dir()
     print("continuing run folder", C.STATE["run"])
