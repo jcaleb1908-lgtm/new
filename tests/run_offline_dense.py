@@ -23,6 +23,7 @@ sys.path.insert(0, ROOT)
 sys.path.insert(0, HERE)
 import aou_core as C  # noqa: E402
 import bqcheck  # noqa: E402
+import fake_wb  # noqa: E402
 import pmcore as P  # noqa: E402
 
 rng = np.random.default_rng(11)
@@ -87,7 +88,8 @@ for key, frac, offset in (("htn", .40, -500), ("dm", .25, -450), ("ckd", .10, -3
                           ("liver_dx", .05, -100), ("cirrhosis", .012, -60), ("parkinson", .012, -300),
                           ("alzheimer", .02, -200), ("sle", .03, -600), ("pancreatic_ca", .008, 300),
                           ("pregnancy", .03, -3000), ("dm_t1", .012, -800), ("esrd", .008, -100),
-                          ("biliary_complication", .025, -250)):
+                          ("asthma", .10, 300), ("copd", .06, 300), ("amyloidosis", .003, 200),
+                          ("carpal_tunnel", .04, -300), ("fh", .004, -200), ("biliary_complication", .025, -250)):
     dx_rows.append(dx_block(key, frac, offset))
 # Incident diabetes and cardiovascular disease AFTER the measurement day, which is what a landmark design needs:
 # the blocks above are prevalent history dated before it, and a cohort with only those has nothing to follow.
@@ -162,56 +164,30 @@ def _fake_bq(sql, params, label):
                              {"table_name": f"{t}_ext", "column_name": f"{t}_id"},
                              {"table_name": t, "column_name": f"{t}_id"}])
 
-    """Nothing reaches BigQuery. The genomic and biospecimen cells discover their tables, so answer those."""
-    if label in ("datasets", "project datasets"):
-        return pd.DataFrame({"schema_name": ["C2025Q4R6", "C_V9_R3_aou_biospecimen", "C_V9_R3_aou_local_ancestry",
-                                             "C_V9_R3_aou_cognitive", "C_V9_R3_aou_srwgs",
-                                             "C_V9_R3_aou_variant_annotation", "C_V9_R3_aou_fitbit"]})
-    if label.startswith("tables in"):
-        d = label.split()[-1]
-        if "local_ancestry" in d:
-            return pd.DataFrame({"table_name": ["flare_participant_manifest", "flare_calls_chr19"],
-                                 "row_count": [329756, 0]})
-        if "cognitive" in d:
-            return pd.DataFrame({"table_name": ["cognitive_assessment_scores"], "row_count": [97000]})
-        return pd.DataFrame({"table_name": ["variants"], "row_count": [1]})
-    if "columns of" in label and "cognitive_assessment_scores" in label:
-        return pd.DataFrame({"column_name": ["person_id", "assessment_date", "processing_speed_score"]})
-    if label in ("local ancestry manifest columns", "manifest columns"):
-        return pd.DataFrame({"column_name": ["person_id", "n_haplotypes"]})
-    if label == "local ancestry participants":
-        return pd.DataFrame({"person_id": pid[rng.random(N) < 0.6]})
-    if label == "people with a cognitive assessment":
-        s = rng.random(N) < 0.2
-        return pd.DataFrame({"person_id": pid[s], "first_assessment": t0[s] + pd.Timedelta(days=400)})
-    if label.startswith("columns of"):
-        if "biospecimen" not in label:
-            return pd.DataFrame(columns=["table_name", "column_name", "data_type"])
-        return pd.DataFrame([{"table_name": "participant_sample_availability", "column_name": c,
-                              "data_type": "STRING"} for c in
-                             ("person_id", "pst_plasma_availability", "serum_availability",
-                              "dna_availability", "sample_collection_date")])
-    if label in ("biospecimen metadata", "biospecimen availability"):
-        s = rng.random(N) < 0.45
-        kinds = rng.choice(["pst_plasma_availability", "serum_availability", "dna_availability"], s.sum(),
-                           p=[.4, .3, .3])
-        return pd.DataFrame({"person_id": pid[s], "sample_type": kinds, "flag": "Yes",
-                             "collection_date": t0[s] + pd.to_timedelta(rng.integers(-1800, 200, s.sum()), "D")})
-    return pd.DataFrame()
+    # Everything the cells find through the workspace's resource list (tests/fake_wb.py).
+    d = fake_wb.answer(label, params, pid, t0, rng)
+    if d is not None:
+        return d
+    raise AssertionError(f"no synthetic answer for the query '{label}'")
 
 
 C.CFG["q_override"] = bqcheck.checked(_fake_bq)
+C.CFG["wb_override"] = fake_wb.workspace("flags")
 for name, df, internal in (("persons", persons, True), ("pm", pm, True), ("dx", dx, True), ("px", px, True),
                            ("drug", drug, True), ("labs", labs, True), ("visits", visits, True),
                            ("enroll", enroll, True), ("death", death, True), ("survey", survey, True),
                            ("survey_roles", survey_roles, False)):
     C.save_state(df, name, internal=internal)
+# P01 records which families it asked for, so that a family with nobody in it is not fetched again.
+for name, keys in (("dx", P.DX), ("px", P.PX), ("drug", P.RX)):
+    C.save_state(pd.DataFrame({"set_key": list(keys)}), f"{name}_keys", internal=False)
 
 RUN_CONTROL = {"new_run": False, "pm_src_rx": "x", "ehr_src_rx": "x", "max_gib": 1}
 CELLS = ("P02_counts",
          "V01_cholecystectomy", "V02_postop_opioid_counts", "V03_fnd_counts", "V05_ms_cardiometabolic",
          "V09_fib4_gap", "V10_zoster_phn", "V11_derm_neuropathy", "V15_sickle_trait_counts",
-         "V17_prodromal_counts", "V21_glp1_vs_sglt2", "V23_penetrance_counts", "V25_ibd_delay",
+         "P00R_resources", "V17_prodromal_counts", "V18_environment_counts", "V21_glp1_vs_sglt2",
+         "V23_penetrance_counts", "V25_ibd_delay",
          "V26_sglt2_vs_dpp4", "V27_discrimination", "V29_central_obesity",
          "V34_biospecimen", "V36_apoe_counts", "V37_slc16a11_counts")
 fails, reached = [], {}

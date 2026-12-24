@@ -9,6 +9,7 @@ a topic with no laboratory values must never touch `measurement`, which is the e
 
 Every number is invented. Nothing here has touched the CDR. Usage: python tests/run_offline_standalone.py
 """
+import glob
 import os
 import re
 import sys
@@ -24,6 +25,7 @@ sys.path.insert(0, ROOT)
 sys.path.insert(0, HERE)
 import aou_core as C  # noqa: E402
 import bqcheck  # noqa: E402
+import fake_wb  # noqa: E402
 import pmcore as P  # noqa: E402
 
 rng = np.random.default_rng(23)
@@ -198,53 +200,24 @@ def _fake_bq(sql, params, label):
         return pd.DataFrame([{"question_code": c, "question": q, "answer_code": a, "answer": a, "persons": n}
                              for c, q in SURVEY_QUESTIONS.items() for a, n in (("x", 5000), ("y", 9))])
 
-    # The genomic and biospecimen cells discover their own tables.
-    if label in ("datasets", "project datasets"):
-        return pd.DataFrame({"schema_name": ["C2025Q4R6", "C_V9_R3_aou_biospecimen", "C_V9_R3_aou_local_ancestry",
-                                             "C_V9_R3_aou_cognitive", "C_V9_R3_aou_srwgs"]})
-    if label.startswith("tables in"):
-        d = label.split()[-1]
-        if "local_ancestry" in d:
-            return pd.DataFrame({"table_name": ["flare_participant_manifest"], "row_count": [329756]})
-        if "cognitive" in d:
-            return pd.DataFrame({"table_name": ["cognitive_assessment_scores"], "row_count": [97000]})
-        return pd.DataFrame({"table_name": ["variants"], "row_count": [1]})
-    if "columns of" in label and "cognitive_assessment_scores" in label:
-        return pd.DataFrame({"column_name": ["person_id", "assessment_date", "processing_speed_score"]})
-    if label in ("local ancestry manifest columns", "manifest columns"):
-        return pd.DataFrame({"column_name": ["person_id", "n_haplotypes"]})
-    if label == "local ancestry participants":
-        return pd.DataFrame({"person_id": pid[rng.random(N) < 0.6]})
-    if label == "people with a cognitive assessment":
-        s = rng.random(N) < 0.2
-        return pd.DataFrame({"person_id": pid[s], "first_assessment": t0[s] + pd.Timedelta(days=400)})
-    if label.startswith("columns of"):
-        if "biospecimen" not in label:
-            return pd.DataFrame(columns=["table_name", "column_name", "data_type"])
-        # The OMOP shape the probe found in this CDR: `specimen` in the CDR dataset itself, with specimen_date
-        # rather than a collection_date column. The other suites cover the availability-flag shape.
-        return pd.DataFrame([{"table_name": "specimen", "column_name": c, "data_type": "STRING"} for c in
-                             ("specimen_id", "person_id", "specimen_concept_id",
-                              "specimen_type_concept_id", "specimen_date", "specimen_source_value")])
-    if label in ("biospecimen metadata", "biospecimen availability"):
-        s = rng.random(N) < 0.45
-        kinds = rng.choice(["pst_plasma_availability", "serum_availability", "dna_availability"], s.sum())
-        return pd.DataFrame({"person_id": pid[s], "sample_type": kinds, "flag": "Yes",
-                             "collection_date": t0[s] + pd.to_timedelta(rng.integers(-1800, 200, s.sum()), "D")})
-    return pd.DataFrame()
+    # Everything the cells find through the workspace's resource list (tests/fake_wb.py).
+    d = fake_wb.answer(label, params, pid, t0, rng)
+    if d is not None:
+        return d
+    raise AssertionError(f"no synthetic answer for the query '{label}'")
 
 
 RUN_CONTROL = {"new_run": False, "pm_src_rx": r"^PPI", "ehr_src_rx": r"^EHR site", "max_gib": 1}
 CELLS = ("V01_cholecystectomy", "V02_postop_opioid_counts", "V03_fnd_counts", "V05_ms_cardiometabolic",
          "V09_fib4_gap", "V10_zoster_phn", "V11_derm_neuropathy", "V15_sickle_trait_counts",
-         "V17_prodromal_counts", "V21_glp1_vs_sglt2", "V23_penetrance_counts", "V25_ibd_delay",
-         "V26_sglt2_vs_dpp4", "V27_discrimination", "V29_central_obesity",
+         "V17_prodromal_counts", "V18_environment_counts", "V21_glp1_vs_sglt2",
+         "V23_penetrance_counts", "V25_ibd_delay", "V26_sglt2_vs_dpp4", "V27_discrimination", "V29_central_obesity",
          "V34_biospecimen", "V36_apoe_counts", "V37_slc16a11_counts")
 
 # Cells whose topic needs no laboratory value and no physical measurement must never query `measurement`.
 NO_MEASUREMENT = {"V01_cholecystectomy", "V02_postop_opioid_counts", "V03_fnd_counts", "V05_ms_cardiometabolic",
                   "V10_zoster_phn", "V11_derm_neuropathy", "V15_sickle_trait_counts", "V17_prodromal_counts",
-                  "V21_glp1_vs_sglt2", "V25_ibd_delay", "V26_sglt2_vs_dpp4", "V34_biospecimen",
+                  "V18_environment_counts", "V21_glp1_vs_sglt2", "V25_ibd_delay", "V26_sglt2_vs_dpp4", "V34_biospecimen",
                   "V36_apoe_counts", "V37_slc16a11_counts"}
 MEASUREMENT_LABELS = tuple(f"{k} values" for k in P.LABS) + ("enrolment physical measurements",
                                                              "measurement concepts by name")
@@ -254,7 +227,8 @@ for cell in CELLS:
     # A fresh run folder per cell: nothing saved, which is what a new workspace looks like.
     run = tempfile.mkdtemp(prefix=f"{cell}_", dir=TMP)
     C.CFG.update(project="PM-STANDALONE", version="test", run_dir=run, hide_max=20,
-                 cdr="testproject.C2025Q4R6", q_override=bqcheck.checked(_fake_bq))
+                 cdr="testproject.C2025Q4R6", q_override=bqcheck.checked(_fake_bq),
+                 wb_override=fake_wb.workspace("rows"))
     C.STATE["run"] = None
     C.STATE["failed"] = []
     CURRENT["cell"] = cell
@@ -269,7 +243,7 @@ run = tempfile.mkdtemp(prefix="screening_", dir=TMP)
 C.CFG.update(run_dir=run)
 C.STATE["run"], C.STATE["failed"] = None, []
 P.SRC_CACHE.clear()
-for cell, tag in (("P00_probe", "P00"), ("P01_extract", "P01"), ("P02_counts", "P02"), ("P01_extract", "P01 again")):
+for cell, tag in (("P00_probe", "P00"), ("P00R_resources", "P00R"), ("P01_extract", "P01"), ("P02_counts", "P02"), ("P01_extract", "P01 again")):
     CURRENT["cell"] = tag
     print(f"\n=========== {tag} ===========")
     exec(compile(open(os.path.join(ROOT, f"{cell}.py")).read(), cell, "exec"),
@@ -278,6 +252,18 @@ fails += [f"screening: {f}" for f in C.STATE["failed"]]
 again = ISSUED.get("P01 again", [])
 assert not again, f"P01 queried again what it had already saved: {again}"
 assert "drug exposure dates" in ISSUED["P01"] and "procedure dates" in ISSUED["P01"], "P01 skipped a table"
+# The mistake this replaces: four datasets were loaded and three topics were written off because only the CDR was read.
+import genocore as G  # noqa: E402
+import wbres as W  # noqa: E402
+assets = G.find_assets()
+for a, where in (("biospecimen", "offcycle_aou_biospecimen"), ("environment", "offcycle_chel_hex"),
+                 ("fitbit", "offcycle_healthkit"), ("variant_annotation", "genomics_tables"),
+                 ("notes_nlp", "offcycle_nlp"), ("cognitive", "C2025Q4R6")):
+    assert where in set(assets.loc[assets["asset"].eq(a), "where"]), f"{a}: {where} was loaded and not found"
+assert W.find("specimen")[0]["dataset"] == "offcycle_aou_biospecimen", "the CDR table was put before the release"
+shown = "".join(open(f).read() for f in glob.glob(os.path.join(run, "tables", "P00R_*.csv")))
+assert "wgs_#.cram" in shown and "1234567" not in shown, "a research ID in a file name was printed"
+assert "NOT READABLE" in shown, "a dataset that cannot be opened must be listed as such"
 roles = C.load_state("survey_roles", internal=False)
 assert not roles["question_code"].isin(["ace_8", "other_1"]).any(), "a question about something else took a role"
 assert set(roles.loc[roles["role"].eq("discrim_hc"), "question_code"]) == {"sdoh_dms_1", "sdoh_dms_4"}, roles

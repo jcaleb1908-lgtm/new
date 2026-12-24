@@ -227,7 +227,7 @@ def p_table():
            counts=["population", "exposed", "events"],
            note="A 'feasible' verdict here is a floor, not a design: misclassification, immortal time and "
                 "ascertainment still decide whether the question can be answered.")
-    C.save_state(t, "feasibility", internal=False)
+    C.save_state(t, "feasibility")          # unmasked counts, so the INTERNAL name
 C.part("4 the table", p_table)
 C.end()
 ##### END P02 #####

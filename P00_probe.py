@@ -30,15 +30,16 @@ def p_tables():
         "proteomics": r"prote|olink|somascan",
         "RNA-seq": r"rna|expression|transcript",
         "wearables": r"fitbit|activity_summary|sleep_|steps|heart_rate|apple",
-        "genomics helpers": r"vat|variant|ancestry|mt_?dna|lai",
+        "genomics helpers": r"(?<![a-z])vat(?![a-z])|variant|ancestry|mt_?dna|(?<![a-z])lai(?![a-z])",
     }
     rows = []
     for label, rx in probes.items():
         hit = [n for n in names if pd.Series([n]).str.contains(rx, case=False, regex=True).iloc[0]]
         rows.append({"modality": label, "tables_found": len(hit), "examples": ", ".join(hit[:6])})
     C.show("1", "Which modalities this CDR actually holds (table-name probe)", pd.DataFrame(rows), counts=[],
-           note="A modality with 0 tables cannot be studied here whatever a topic file says; a name match still has "
-                "to be opened before it is trusted.")
+           note="This is the CDR dataset ONLY. Biospecimen, HealthKit, CHEL, the variant annotation table and the "
+                "genomic files are separate workspace resources: a 0 here says nothing about them. Read the P00R "
+                "tables, which list every resource, before calling a modality absent.")
     C.save_state(pd.DataFrame({"table_name": names}), "tables", internal=False)
 C.part("1 tables", p_tables)
 

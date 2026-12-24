@@ -12,16 +12,21 @@ import numpy as np
 import pandas as pd
 
 import aou_core as C
+import wbres as W
 
 # What each study needs, and how to recognise it in a table or dataset name.
 ASSETS = {
     "local_ancestry": r"(flare|local_?ancestry|\blai\b|ancestry_?call|haplotype)",
     "wgs_srwgs": r"(srwgs|wgs|genomic|variant|vds|hail|matrixtable)",
-    "variant_annotation": r"(vat|variant_annotation|annotation_table)",
+    "variant_annotation": r"((?<![a-z])vat(?![a-z])|variant_?annotation|annotation_table)",
     "arrays": r"(array|genotyp|plink|idat)",
     "cognitive": r"(cognit|mind|toolbox|nih_?tb|reaction|flanker|dccs|picture_?seq|processing_?speed)",
     "ancestry_global": r"(ancestry_?pred|global_?ancestry|pca|principal_?component)",
-    "fitbit": r"(fitbit|activity_?summary|heart_?rate|sleep_?daily|steps_?intraday|wearable)",
+    "fitbit": r"(fitbit|healthkit|activity_?summary|heart_?rate|sleep_?(daily|level)|steps_?intraday|wearable)",
+    "biospecimen": r"(biospec|specimen)",
+    "environment": r"(chel|clad|hexagon|environmental)",
+    "notes_nlp": r"(note_?nlp|offcycle_?nlp|(?<![a-z])nlp(?![a-z]))",
+    "long_read": r"(long_?-?reads?|lrwgs|imputation)",
 }
 # The loci each study rests on, written once here so the extraction and the manuscript cannot disagree.
 LOCI = {
@@ -48,26 +53,40 @@ LA_PARTICIPANTS_DOC = 329756        # documented coverage of the precomputed loc
 LA_REFERENCE_GROUPS = ("AFR", "AMR", "EAS", "EUR", "SAS")
 
 
-def find_assets(project, extra_datasets=()):
-    """List the project's datasets and tables and label the ones that match each asset. INFORMATION_SCHEMA scans no
-    data, so this costs nothing and is the honest first step: it answers what exists rather than assuming it."""
-    ds = C.q(f"SELECT schema_name FROM `{project}`.INFORMATION_SCHEMA.SCHEMATA", [], "project datasets")
-    names = ds["schema_name"].astype(str).tolist() if "schema_name" in ds.columns else []
+def find_assets():
+    """Where each asset is in this workspace: one row per dataset or folder that holds it, with the names that
+    matched. Reads the workspace's resource list (wbres), so a separately loaded dataset counts, and matches table
+    names too, because the cognitive and wearable tables sit inside the CDR under names of their own."""
+    d = W.load()
+    t, f = d["tables"], d["folders"]
     rows = []
-    for d in sorted(set(list(names) + list(extra_datasets))):
-        hit = [a for a, rx in ASSETS.items() if pd.Series([d]).str.contains(rx, case=False, regex=True).iloc[0]]
-        rows.append({"dataset": d, "matches": ", ".join(hit) or ""})
-    return pd.DataFrame(rows)
+    for asset, rx in ASSETS.items():
+        text = t["resource"].astype(str) + "|" + t["dataset"].astype(str) + "|" + t["table"].astype(str)
+        hit = t.loc[text.str.contains(rx, case=False, regex=True)] if len(t) else t
+        for (res, ds), g in hit.groupby(["resource", "dataset"]):
+            rows.append({"asset": asset, "resource": res, "kind": "table", "where": ds, "names": _some(g["table"])})
+        text = f["resource"].astype(str) + "|" + f["folder"].astype(str) + "|" + f["entry"].astype(str)
+        hit = f.loc[text.str.contains(rx, case=False, regex=True)] if len(f) else f
+        for res, g in hit.groupby("resource"):
+            rows.append({"asset": asset, "resource": res, "kind": "file", "where": _some(g["folder"], 3),
+                         "names": _some(g["entry"])})
+    return pd.DataFrame(rows, columns=["asset", "resource", "kind", "where", "names"])
 
 
-def list_tables(project, dataset):
-    """Tables and their row counts in one dataset, from INFORMATION_SCHEMA (still free)."""
-    try:
-        return C.q(f"SELECT table_name, row_count FROM `{project}`.`{dataset}`.__TABLES_SUMMARY__", [],
-                   f"tables in {dataset}")
-    except Exception:
-        return C.q(f"SELECT table_name FROM `{project}`.`{dataset}`.INFORMATION_SCHEMA.TABLES", [],
-                   f"tables in {dataset}")
+def _some(s, k=6):
+    u = sorted(set(s.astype(str)))
+    return ", ".join(u[:k]) + (f" and {len(u) - k} more" if len(u) > k else "")
+
+
+def has(assets, name, kind=None):
+    return bool((assets["asset"].eq(name) & (assets["kind"].eq(kind) if kind else True)).any())
+
+
+def person_table(name, prefer=r"."):
+    """The table to read for one asset: it needs a person column, and `prefer` breaks ties. None when there is none."""
+    c = [t for t in W.find(ASSETS[name]) if t.person]
+    best = [t for t in c if pd.Series([t["table"]]).str.contains(prefer, case=False, regex=True).iloc[0]]
+    return (best or c or [None])[0]
 
 
 def mde_continuous(n_group_a, n_group_b, alpha_z=1.96, power_z=0.84):
@@ -104,4 +123,9 @@ def abandon(rows):
     t = pd.DataFrame(rows)
     t["met"] = t.apply(lambda r: "" if pd.isna(r["value"]) else ("ABANDON" if r["abandon_if"](r["value"]) else "ok"),
                        axis=1)
+    # A condition that starts with "no " is a yes-or-no question; every other value can be a count of people, and
+    # this table is printed without a counts column, so 1 to 20 is hidden here.
+    t["value"] = [("" if pd.isna(v) else "yes" if m == "ABANDON" else "no") if str(c).startswith("no ") else
+                  ("<=20" if pd.notna(v) and float(v).is_integer() and C._small(v) else v)
+                  for c, v, m in zip(t["condition"], t["value"], t["met"])]
     return t.drop(columns="abandon_if")
