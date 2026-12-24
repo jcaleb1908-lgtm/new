@@ -1,0 +1,62 @@
+"""RUN_PM_IN_WORKBENCH.py - paste into one notebook cell in a JupyterLab app of the workspace.
+
+What it runs, in order: P00 (which modalities and concepts this CDR holds), P01 (one extraction for every candidate
+topic) and P02 (the feasibility counts that rank the topics on real numbers). The analysis cells under topics/ are not
+run here; which of them is worth running is decided from P02's table.
+
+Before the run: `git pull` in the repo folder, and raise the app's idle autostop above the expected run time
+(Edit app, or `wb app update gcp --id=<app> --new-idle-timeout-seconds=21600`). Copy out only the masked
+ALL_TABLES.txt. Never copy out state/ or anything with _INTERNAL in the name.
+"""
+import hashlib
+import sys
+from pathlib import Path
+
+REPO = Path.home() / "repos" / "new"            # where this repo is cloned in the workspace
+CDR = "wb-silky-artichoke-2408.C2025Q4R6"       # v9 Controlled Tier; confirm with `wb resolve --id=<cdr id>`
+BUCKET = "ruti_runs"                            # workspace bucket; this run writes to new_runs/ inside it
+STAGE = "probe"                                 # "probe" = P00 only | "counts" = P00, P01, P02 | "extract" = P01, P02
+
+# Set this from P00 table 4 before STAGE "counts": the src_id pattern of the programme's own physical measurements.
+PM_SRC_RX = ""
+EHR_SRC_RX = r"^EHR site"                       # src_id values counted as EHR (checked in P00)
+MAX_GIB = 120                                   # per-query scan guard; raise on purpose, never by habit
+
+CELLS = {"probe": ["P00_probe"],
+         "counts": ["P00_probe", "P01_extract", "P02_counts"],
+         "extract": ["P01_extract", "P02_counts"]}[STAGE]
+RUN_CONTROL = {"new_run": CELLS[0] == "P00_probe", "pm_src_rx": PM_SRC_RX, "ehr_src_rx": EHR_SRC_RX,
+               "max_gib": MAX_GIB}
+
+if not (REPO / "pmcore.py").exists():
+    raise SystemExit(f"STOPPED: {REPO / 'pmcore.py'} not found. Clone or update the repo in {REPO} first.")
+sys.path = [p for p in sys.path if not p.endswith("/new")]
+sys.path.insert(0, str(REPO))
+for _m in ("aou_core", "pmcore"):
+    sys.modules.pop(_m, None)
+import aou_core as C  # noqa: E402
+import pmcore as P  # noqa: E402
+
+CODE_HASH = hashlib.sha256(b"".join((REPO / f).read_bytes() for f in sorted(
+    x.name for x in REPO.glob("P0*.py")) + ["pmcore.py"])).hexdigest()[:12]
+C.CFG.update(project="PM-TOPICS", version=P.VERSION, hide_max=20, footnote_extra=f"code {CODE_HASH}")
+C.CFG["cdr"] = CDR or (C.resolve_resource("cdr") or "")
+if BUCKET:
+    mnt = C.bucket_mount(BUCKET)
+    if mnt is None:
+        raise SystemExit(f"STOPPED: bucket {BUCKET} is not mounted (run `wb resource mount`).")
+    C.CFG["run_root"] = str(mnt / "new_runs")
+if not RUN_CONTROL["new_run"]:
+    C.STATE["run"] = C.run_dir()
+    print("continuing run folder", C.STATE["run"])
+
+for cell in CELLS:
+    print(f"\n==================== {cell} | code {CODE_HASH} ====================")
+    exec(compile((REPO / f"{cell}.py").read_text(), cell, "exec"),
+         {"RUN_CONTROL": RUN_CONTROL, "CODE_HASH": CODE_HASH, "__name__": "__main__"})
+
+if C.STATE["failed"]:
+    raise RuntimeError("STOPPED: failed parts: " + "; ".join(C.STATE["failed"]))
+out = C._run() / "tables" / "ALL_TABLES.txt"
+print(f"\nDone. Masked tables: {out}")
+print("Copy out ONLY that file. Never state/ or any file with _INTERNAL in its name.")

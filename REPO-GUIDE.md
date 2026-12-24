@@ -48,10 +48,13 @@ topics/<NN>-<short-name>/
   02_LITERATURE.md   recent supporting literature, each with PMID/DOI, and the gap
   03_FEASIBILITY.md  data needed vs what CDR v9 has, expected N and events [estimate], limitations (AL#), go / narrow / drop
   04_PROTOCOL.md     short target-trial / design table, DAG, analysis plan with labels
-  code/              _config.py, cells, RUN_IN_WORKBENCH.py, test_synthetic.py
   outputs/           masked ALL_TABLES.txt from the Workbench only
   ai_inputs/         raw drafts from ChatGPT / Gemini / Perplexity (unverified)
 ```
+
+Analysis cells live at the repo root, next to the Fitbit cells, so one notebook cell can paste any of them:
+`P00_probe.py`, `P01_extract.py` and `P02_counts.py` are shared by every candidate topic, and `V<topic>_<name>.py`
+is one topic's analysis. `pmcore.py` holds their shared definitions, SQL and model helpers.
 
 ## Other files
 
