@@ -68,9 +68,8 @@ same `ALL_TABLES.txt` and rewrite the same table registry, and they lose each ot
 | 2 | `P00R_resources.py` | `resources`, or with `probe` | Nothing. Table listings are free | Every dataset, table and folder loaded in the workspace, and which topic needs it |
 | 3 | `P01_extract.py` | `extract` | The main data cost, one pass per table. Parts already saved are not queried again | The person-level table every topic reads from |
 | 4 | `P02_counts.py` | `extract`, straight after P01 | Nothing. It reads step 3 | Each topic's population, exposed and event counts, with the kit's gate |
-| 5 | `V34`, `V17`, `V18`, `V23` | `topic` | One small dataset each. `V23` can be larger: the scan size is printed first | The four topics whose data sit outside the main extraction |
-| 6 | `V36`, `V37` | `topic` | Small | Go or no-go for the two local-ancestry topics |
-| 7 | one topic's own cell | `topic` | Nothing new, reads step 3 | That topic's own result, if its gate passes |
+| 5 | `V34`, `V17`, `V23` | `topic` | One small dataset each. `V23` can be larger: the scan size is printed first | The three topics whose data sit outside the main extraction |
+| 6 | one topic's own cell | `topic` | Nothing new, reads step 3 | That topic's own result, if its gate passes |
 
 `STAGE = "counts"` runs steps 1 to 4 in one go.
 
@@ -108,7 +107,7 @@ One row per topic: population, exposed, events, verdict. Read a row in this orde
 
 Two more traps. An event is the first code after the start date, so an old illness coded late counts as new. And a very
 large row means common codes, not a good question: novelty is judged in the topic's VERDICT.md. Topics 17, 18, 23, 34,
-36 and 37 are not in this table; their own cells print the decision.
+36 and 37 were not in this table; both are now decided and removed.
 
 ## What the first real run decided (2026-12-24)
 
@@ -117,12 +116,11 @@ floor, so nothing was abandoned for want of people. What the run settled, and wh
 
 **Decided by the data, and final:**
 
-- **18** STOP as a trigger study. The CHEL linkage is loaded, and its area tables hold one row per hex area with no
-  daily value; the location history has 94 distinct dates. Long-term area exposure against new asthma or COPD stays
-  countable, and is the weaker question the verdict already described.
-- **36 and 37** ABANDON. No local-ancestry asset is in this workspace, and both rest on it. The cognitive battery
-  (flanker and three others) and the variant tables are here, so the rest of each design is sound and could be
-  revived if local ancestry is added.
+- **18, 36 and 37** are decided and **removed from this repo** (2026-12-24, at Jonathan's request). 18 stopped
+  because the CHEL area tables hold one row per hex area per release and the location history has 94 distinct
+  dates, where a trigger study needs a value per day - no workspace fixes that. 36 and 37 stopped because no
+  local-ancestry asset is loaded here. Their reasons are in TOPICS.md's ruled-out table and their cells are in git
+  history at `7ab6fbb`, so 36 and 37 can come back in a workspace that has local ancestry.
 - **17** Parkinson's is thin (between 50 and 99 usable wearable records before the first code); dementia with
   Alzheimer's included clears the floor and is worth a protocol. Fitbit carries it, HealthKit alone does not.
 - **34** a null result: roughly four in five of each disease cohort have a documented plasma or serum specimen, and
@@ -161,7 +159,33 @@ for 21, 25 or 26; the propensity weights are computed and their balance printed,
 weighted; and in 21 `hx_dm` is still imbalanced after weighting.
 
 **What to run again, in this order:** 27 (the fix changes the answer), 26 and 21 (for table 5b), 23 (for tables 5
-and 6), 29 (for table 4b), 02 and 11. Topics 18, 36 and 37 are decided and need no second run.
+and 6), 29 (for table 4b), 02 and 11.
+
+## The genomics workspace, after RUTI
+
+Four topics are **parked, not dropped**: they need data this workspace does not hold, and each has a folder under
+`topics/` saying what it needs and what to check first. In a workspace with genomic data loaded, start here:
+
+```python
+REPO = "/home/jupyter/repos/new"; BUCKET = "<that workspace's own bucket>"
+STAGE = "capability"; NOTEBOOK = "capability"
+exec(open(f"{REPO}/RUN_PM_IN_WORKBENCH.py").read())
+```
+
+That stage is free: it lists every resource the workspace holds (`P00R_resources.py`), then `P00C_capability.py`
+matches what is loaded against what each topic needs and prints one row per topic - runnable here, blocked on a
+named asset, or data-is-here-but-the-exposure-needs-more-than-BigQuery. It is the cell that would have prevented
+2026-12-24, when four topics were written off as impossible in a workspace that had their data loaded all along.
+
+| Topic | What it is waiting for |
+| --- | --- |
+| 15 sickle cell trait | Zygosity at rs334 - the annotation table counts carriers, it does not say who is homozygous. Outcome side already counted and large |
+| 19 CPIC mismatch by local ancestry | Star alleles (CYP2D6 needs copy number) **and** local ancestry. No cell yet |
+| 20 mtDNA and microvascular disease | An mtDNA or heteroplasmy table; heteroplasmy itself needs Hail. No cell yet |
+| 24 NOTCH3 (CADASIL) penetrance | Nothing new to load: it needs V23's fixed carrier query to come back, then curated cysteine-altering EGFr-domain variants |
+
+If that workspace has local ancestry, topics 36 and 37 are revivable from git history (`7ab6fbb`) in one command:
+`git checkout 7ab6fbb -- V36_apoe_counts.py V37_slc16a11_counts.py topics/36-apoe-local-ancestry topics/37-slc16a11-pnpla3`.
 
 ## Stage 2, what a standalone run costs
 
@@ -190,11 +214,9 @@ A diagnosis fetch is three tables, not one, because a condition code can sit in 
 | Topic | Cell | What it decides |
 | --- | --- | --- |
 | 34 | `V34_biospecimen.py` | Whether demographic representation holds from an EHR disease cohort to the subset with usable plasma. If Stage C is roughly Stage A, this is an operations check, not a study, and it dies |
-| 36 | `V36_apoe_counts.py` | Whether enough APOE e4 carriers have both a cognitive score and local ancestry, and the smallest difference that group could detect |
-| 37 | `V37_slc16a11_counts.py` | Liver-disease case counts, haplotype frequency and ancestry coverage |
 
-Topic 34 is the lead. Its data are loaded, no prior All of Us audit was found, and it also counts specimens collected
-before diagnosis.
+Topic 34 was the lead and has reported: a null, with the pre-diagnostic specimens as what is left to write.
+Topics 36 and 37, the other two go-or-no-go cells, are decided and removed.
 
 ### The full analyses
 
@@ -219,7 +241,6 @@ before diagnosis.
 | 03 | `V03_fnd_counts.py` | The pre-diagnostic window needs visits dated against each person's own diagnosis, not a fixed reference year |
 | 15 | `V15_sickle_trait_counts.py` | Needs short-read WGS and zygosity at rs334; counts the outcome side for free |
 | 17 | `V17_prodromal_counts.py` | Days of Fitbit and HealthKit data in the years before a first Parkinson's or dementia code |
-| 18 | `V18_environment_counts.py` | Whether the environmental linkage has daily values. It has not: decided, STOP as a trigger study |
 | 23 | `V23_penetrance_counts.py` | Carriers of pathogenic TTR, LDLR and APOB variants, and their diagnoses if the CDR links variants to people |
 
 Each folder under `topics/` has a VERDICT.md. Read it before running anything: several topics survive only in a
