@@ -39,8 +39,21 @@ STAGE = "probe"
 exec(open(f"{REPO}/RUN_PM_IN_WORKBENCH.py").read())
 ```
 
-Later stages are the same four lines with `STAGE` changed, plus `PM_SRC_RX` once P00 has printed it and `TOPIC`
-for a single topic.
+Later stages are the same lines with `STAGE` changed, plus `PM_SRC_RX` once P00 has printed it and `TOPIC` for a
+single topic.
+
+## Running the topic notebooks side by side
+
+Safe, once the extraction has run. Not before: with no shared extraction, every notebook would do its own, which
+is the paid step eighteen times over, and several of them writing the same state file at once would leave a mix of
+two topics' data with nothing to show it had happened.
+
+So: run the probe and the extraction alone, in one notebook, and only then open the topic notebooks. After that
+each one queries nothing.
+
+Give every topic notebook its own `NOTEBOOK` name. The run folder then splits in two ways: state lives once in
+`new_runs/shared`, and each notebook writes its tables into `new_runs/<NOTEBOOK>`. Without it they append to the
+same `ALL_TABLES.txt` and rewrite the same table registry, and they lose each other's output.
 
 ## Stage 1, in order
 
