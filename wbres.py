@@ -30,15 +30,21 @@ LS_CAP = 3000                 # stop reading a listing here: a folder of per-per
 # in its own workspace, on 2026-12-24, on listings that stopped at /wgs and then at /wgs/short_read, whose only
 # entries are two folders. These are the folder names worth following, and only these: the release's own
 # scaffolding, each holding a handful of subfolders, never the per-participant files.
-DEEPER_RX = r"^(v[0-9][a-z0-9_]*|pooled|wgs|srwgs|short_?reads?|long_?reads?|exomes?|snp_?indels?|"
-DEEPER_RX += r"structural_?variants?|microarrays?|arrays?|multiomics|aux|auxiliary|qc|ancestry|ancestries|"
-DEEPER_RX += r"vcfs?|plink|hail(\.mt)?"
+DEEPER_RX = r"^(v[0-9][a-z0-9_]*|pooled|wgs|srwgs|short_?reads?|long_?reads?|snp_?indels?|"
+DEEPER_RX += r"structural_?variants?|microarrays?|multiomics|aux|auxiliary|qc|ancestry|ancestries"
 # What CDR v9 keeps under snpindel/aux/, read off that bucket on 2026-12-24. Each holds a handful of files, and
 # three of them are what parked topics were waiting for: local_ancestry_inference (36), pgx (19), mitochondria (20).
-# vds is deliberately absent: a Hail VariantDataset is tens of thousands of shard files and its name is enough.
-DEEPER_RX += r"|acaf_?threshold|admixture_?estimates|clinvar|cmrg|hla_?variants|local_?ancestry_?inference|"
+DEEPER_RX += r"|admixture_?estimates|clinvar|cmrg|hla_?variants|local_?ancestry_?inference|"
 DEEPER_RX += r"mitochondria|pca|pgx|phasing|relatedness|vat)$"
-DEEP_DEPTH = 6                # ancestry sits at six: v9 / wgs / short_read / snpindel / aux / ancestry
+# The bulk callsets - vds, acaf_threshold, exome, vcf, plink, hail.mt, cram, idat - are NOT followed. Their names in
+# a listing already say the callset is there, and opening one costs thousands of entries for nothing.
+#
+# Nine levels, because a release nests its own version inside the asset folder, and the deepest path this bucket
+# is known to use counts every rung of it:
+#   /  v9  wgs  short_read  snpindel  aux  local_ancestry_inference  v9  <the files>
+# Each of the three runs that read INDEX for topic 36 stopped one rung above the answer, so the depth is set from
+# the longest real path, not from the next guess. The descent is gated on the names above, never on depth alone.
+DEEP_DEPTH = 9
 PERSON_RX = r"^(participant_id|.*_person_id)$"
 
 
@@ -199,7 +205,7 @@ def ls(uri):
             p.kill()
 
 
-def list_folder(resource, uri, depth=2, deep_depth=DEEP_DEPTH, max_folders=25):
+def list_folder(resource, uri, depth=2, deep_depth=DEEP_DEPTH, max_folders=40):
     """The first `depth` levels under a bucket path, and below those only the folders DEEPER_RX names, to
     `deep_depth`. Names are made safe and repeated patterns counted once."""
     rows, todo = [], [(uri.rstrip("/"), 1)]
