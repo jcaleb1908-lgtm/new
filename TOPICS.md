@@ -35,7 +35,7 @@ repo-wide rules are in `REPO-GUIDE.md`. Topics 17 and 31 below overlap it and ar
 | 6 | Clopidogrel failure by CYP2C19 star alleles and local ancestry | B6 | EHR, GEN | Genomics route only: Hail on Dataproc, far more expensive than BigQuery. Not a one-morning study |
 | 7 | Statin discontinuation: SLCO1B1 / ABCG2 vs cost barriers | B7 | EHR, SV, GEN | The PDC definition in the file relies on `days_supply`, which is mostly missing (RUTI D). Genomics adds Hail. Discontinuation would need a refill-gap definition from fill dates, which is weaker |
 | 8 | GLP-1 RA persistence, discontinuation, HbA1c and BMI rebound, with wearable activity | B8 + G4B | EHR, FB | Trajectory part yes (serial HbA1c and BMI are well populated). Persistence again hits missing days supply. The Fitbit pre/post part is a separate, smaller analysis |
-| 9 | Silent liver fibrosis (FIB-4) and PNPLA3 / SLC16A11 | B9 + G9F | EHR, GEN | The FIB-4 diagnostic-gap half is strong and needs no genomics: AST, ALT and platelets are routine. The genetic synergy half needs Hail. Split them |
+| 9 | Silent liver fibrosis (FIB-4) diagnostic gap | B9 | EHR | Needs no genomics: AST, ALT and platelets are routine. DEAD on novelty, see below. The genetic half is now topic 37 |
 | 10 | Herpes zoster, postherpetic neuralgia, and vaccination equity | B12 | EHR | Yes for antiviral timing and PHN. Vaccination capture in EHR is incomplete (AL2), so uptake is a floor, not a rate |
 | 11 | Psoriasis / hidradenitis biologics and incident migraine or neuropathy | B13 | EHR | Yes, active-comparator design. Overlaps his existing 6-PSORIASIS work: check it before starting |
 | 12 | Chemotherapy-induced peripheral neuropathy and EPHA5 / FGD4 | B14 | EHR, GEN | The real-world CIPN and pain-treatment half is feasible; the pharmacogenomic half needs Hail and will be underpowered for three candidate SNPs |
@@ -63,6 +63,7 @@ repo-wide rules are in `REPO-GUIDE.md`. Topics 17 and 31 below overlap it and ar
 | 34 | Biospecimen availability and equity audit (rare neurological, autoimmune, pre-diagnostic windows) | G7A + G7B | BIO, EHR | A feasibility audit, not a study. The biospecimen table is not in the kit's facts: confirm it exists. Cheap if it does |
 | 35 | Whole-blood RNA-seq signatures of resistant hypertension and diabetic kidney disease | G8B | OMX, EHR | About 9,000 RNA-seq samples (unverified) minus the phenotype leaves a small group. Possible, not quick |
 | 36 | APOE ε4 effect modification by local ancestry on dementia and cognition | G9D | GEN, COG, EHR | Needs both srWGS and local ancestry, plus the cognitive tables. Heavy on two fronts |
+| 37 | SLC16A11 and liver disease, conditional on PNPLA3 | G9F (split from 9) | GEN, EHR | The one part of topic 9 the literature leaves open. Only worth it if the conditional liver association is the sole primary hypothesis |
 
 ## Merges recorded
 
@@ -71,7 +72,7 @@ repo-wide rules are in `REPO-GUIDE.md`. Topics 17 and 31 below overlap it and ar
 | 2 | B2, A9 | Same cohort and outcome; A9 adds sleep and mental-health mediators |
 | 4 | B4, G5B | Both are stroke survivors × cognitive testing |
 | 8 | B8, G4B | Same GLP-1 initiators; G4B is the wearable sub-analysis |
-| 9 | B9, G9F | Same MASLD / FIB-4 cohort and the same PNPLA3 variant |
+| 9 | B9, G9F | Merged, then split again on 2026-12-24: the FIB-4 half is published (Million Veteran Program), the SLC16A11-conditional half is not. The genetic half is now topic 37 |
 | 15 | B17, A1 | Same genotype-first sickle cell trait audit; A1 adds APOL1 |
 | 16 | G8A, A2 | The same proteomic aging clock |
 | 18 | G6A, A4 | The same heat and pollution ED-visit question |
@@ -141,6 +142,12 @@ N estimate marked as an estimate, and whether it is worth publishing.
 1. `P00_probe.py` - which modalities and concepts this CDR holds. Costs nothing (INFORMATION_SCHEMA scans no data).
 2. `P01_extract.py` - one pass per table, every code family at once. This is the whole data cost.
 3. `P02_counts.py` - the candidate topics on real numbers, with the kit's feasibility gate. No queries.
-4. `V34_biospecimen.py` - finds the biospecimen table itself, then prints the go-or-no-go for the lead study.
+4. `V34_biospecimen.py` - finds the biospecimen table itself, then prints the go-or-no-go for topic 34.
+5. `V36_apoe_counts.py` - how many ε4 carriers with a cognitive score also have local ancestry, and the smallest difference that group could detect.
+6. `V37_slc16a11_counts.py` - liver-disease case counts and ancestry coverage for topic 37. Reads P01's saved state, so it runs no new query.
+
+Cells 4, 5 and 6 are counting cells, not studies. Each one prints the condition under which to abandon that topic, and then prints ABANDON or CONTINUE itself. Nothing downstream of them is written yet, on purpose: a modelling cell built before the counts exist is a cell built on a guess.
 
 Then, and only then, the analysis cell of whichever topic survives both the counts and the novelty check.
+
+`V30_silent_htn.py` stays in the repo as the worked example of how an analysis cell looks once a topic survives. Its own topic is published, so do not run it for a result.

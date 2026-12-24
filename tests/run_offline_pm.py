@@ -97,8 +97,28 @@ survey_roles = pd.DataFrame([{"role": r, "question_code": c} for r, c in q_codes
 def _fake_bq(sql, params, label):
     """Nothing may reach BigQuery in a test. V34 discovers its table from INFORMATION_SCHEMA, so the test answers
     those two queries with a synthetic schema and synthetic specimens."""
-    if label == "datasets":
-        return pd.DataFrame({"schema_name": ["C2025Q4R6", "C_V9_R3_aou_biospecimen"]})
+    if label in ("datasets", "project datasets"):
+        return pd.DataFrame({"schema_name": ["C2025Q4R6", "C_V9_R3_aou_biospecimen",
+                                             "C_V9_R3_aou_local_ancestry", "C_V9_R3_aou_cognitive",
+                                             "C_V9_R3_aou_srwgs"]})
+    if label.startswith("tables in"):
+        d = label.split()[-1]
+        if "local_ancestry" in d:
+            return pd.DataFrame({"table_name": ["flare_participant_manifest", "flare_calls_chr19"],
+                                 "row_count": [329756, 0]})
+        if "cognitive" in d:
+            return pd.DataFrame({"table_name": ["cognitive_assessment_scores"], "row_count": [97000]})
+        return pd.DataFrame({"table_name": ["variants"], "row_count": [1]})
+    if "columns of" in label and "cognitive_assessment_scores" in label:
+        return pd.DataFrame({"column_name": ["person_id", "assessment_date", "processing_speed_score"]})
+    if label in ("local ancestry manifest columns", "manifest columns"):
+        return pd.DataFrame({"column_name": ["person_id", "n_haplotypes"]})
+    if label == "local ancestry participants":
+        return pd.DataFrame({"person_id": pid[rng.random(N) < 0.6]})
+    if label == "people with a cognitive assessment":
+        s = rng.random(N) < 0.15
+        return pd.DataFrame({"person_id": pid[s],
+                             "first_assessment": pm_date[s] + pd.Timedelta(days=400)})
     if label.startswith("columns of"):
         if "biospecimen" not in label:
             return pd.DataFrame(columns=["table_name", "column_name", "data_type"])
@@ -128,7 +148,7 @@ for name, df, internal in [("persons", persons, True), ("pm", pm, True), ("dx", 
 C.CFG["q_override"] = _fake_bq
 RUN_CONTROL = {"new_run": False, "pm_src_rx": "x", "ehr_src_rx": "x", "max_gib": 1}
 fails = []
-for cell in ("P02_counts", "V30_silent_htn", "V34_biospecimen"):
+for cell in ("P02_counts", "V30_silent_htn", "V34_biospecimen", "V36_apoe_counts", "V37_slc16a11_counts"):
     path = os.path.join(ROOT, f"{cell}.py")
     if not os.path.exists(path):
         raise SystemExit(f"missing cell: {cell}")
