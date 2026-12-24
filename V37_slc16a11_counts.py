@@ -8,12 +8,18 @@ import numpy as np
 import pandas as pd
 
 import aou_core as C
+import extract as X
 import pmcore as P
 import genocore as G
 
 C.begin("V37", "SLC16A11 and PNPLA3 on liver disease: counting cell")
 PROJECT = (C.CFG.get("cdr") or ".").split(".")[0]
-DX = C.load_state("dx")
+# What this topic needs from the CDR, and nothing more. ensure() reuses whatever a previous run in
+# this workspace already saved and queries only the gap, so the same cell works after P01 in the
+# screening workspace (querying nothing) and alone in a workspace of its own.
+NEEDS = X.needs(dx=["liver_dx", "cirrhosis", "dm"])
+STATE = X.ensure(NEEDS, globals().get("RUN_CONTROL", {}), label="topic 37, SLC16A11")
+DX = STATE["dx"]
 FOUND = {}
 
 

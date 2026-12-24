@@ -11,12 +11,18 @@ import numpy as np
 import pandas as pd
 
 import aou_core as C
+import extract as X
 import pmcore as P
 
 C.begin("V34", "biospecimen representation cascade")
-PER, DX, VIS = C.load_state("persons"), C.load_state("dx"), C.load_state("visits")
-SV = C.load_state("survey", required=False)
-ROLES = C.load_state("survey_roles", internal=False, required=False)
+# What this topic needs from the CDR, and nothing more. ensure() reuses whatever a previous run in
+# this workspace already saved and queries only the gap, so the same cell works after P01 in the
+# screening workspace (querying nothing) and alone in a workspace of its own.
+NEEDS = X.needs(dx=["ms", "parkinson", "sle", "alzheimer", "pancreatic_ca"],
+                 survey=True)
+STATE = X.ensure(NEEDS, globals().get("RUN_CONTROL", {}), label="topic 34, biospecimen representation")
+PER, DX, VIS = STATE["persons"], STATE["dx"], STATE["visits"]
+SV, ROLES = STATE["survey"], STATE["survey_roles"]
 BIO = C.load_state("biospecimen", required=False)        # written by part 1 on a first run
 
 DISEASES = {"ms": "multiple sclerosis", "parkinson": "Parkinson's disease", "sle": "lupus",

@@ -16,17 +16,21 @@ CUT = pd.Timestamp(P.CDR_CUTOFF)
 
 
 def first(table, key, col="set_key"):
+    """One first_date per person. The extraction groups by person and key, so a duplicate should be impossible;
+    the groupby here is cheap insurance, because a duplicated index makes a later join raise rather than warn."""
     d = ST[table]
     if d is None or d.empty or col not in d.columns:
         return pd.Series(dtype="datetime64[ns]")
-    return d.loc[d[col].eq(key)].set_index("person_id")["first_date"]
+    s = d.loc[d[col].eq(key)].set_index("person_id")["first_date"]
+    return s.groupby(level=0).min() if s.index.has_duplicates else s
 
 
 def last(table, key, col="set_key"):
     d = ST[table]
     if d is None or d.empty or col not in d.columns:
         return pd.Series(dtype="datetime64[ns]")
-    return d.loc[d[col].eq(key)].set_index("person_id")["last_date"]
+    s = d.loc[d[col].eq(key)].set_index("person_id")["last_date"]
+    return s.groupby(level=0).max() if s.index.has_duplicates else s
 
 
 def n_people(s):

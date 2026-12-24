@@ -8,3 +8,5 @@ it in full.
 which is short against the January 2025 cutoff.
 **Worth publishing:** only if the angle is waist-to-hip specifically, in people whose BMI is normal, with incident
 disease rather than cross-sectional risk, and only after that preprint is read.
+
+CODE: `V29_central_obesity.py` at the repo root, run with `STAGE = "topic"` and `TOPIC = "29"` in RUN_PM_IN_WORKBENCH.py. It is a full analysis: it prints its own feasibility gate first and fits nothing unless that gate passes. Tested offline only, against synthetic data.
