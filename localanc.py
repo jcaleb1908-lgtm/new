@@ -42,7 +42,20 @@ def _run(cmd, timeout=300):
 
 def find_release(mount_root=MOUNT_ROOT):
     """The local-ancestry release as a mounted folder, or None. Returns the version directory itself - the one that
-    holds local/, global/, ancestry_groups.tsv and sample_ids.txt - because the release nests its version again."""
+    holds local/, global/, ancestry_groups.tsv and sample_ids.txt - because the release nests its version again.
+
+    A path given by the notebook (LA_RELEASE, which the runner puts in CFG) wins over the search, so a release in a
+    place this code does not know about can still be read without editing the repo. A given path that does not hold
+    ancestry_groups.tsv is a mistake worth stopping on, not something to quietly search past."""
+    given = str(C.CFG.get("la_release") or "").strip()
+    if given:
+        p = Path(os.path.expanduser(given))
+        if not (p / "ancestry_groups.tsv").exists():
+            raise SystemExit(f"STOPPED: LA_RELEASE is {p}, which holds no ancestry_groups.tsv. Point it at the "
+                             "version directory of the release - the folder with local/, global/, sample_ids.txt "
+                             "and ancestry_groups.tsv in it - or set it to \"\" and let the search find it.")
+        C.CFG["la_release_source"] = "given by LA_RELEASE"
+        return p
     root = Path(os.path.expanduser(str(C.CFG.get("mount_root") or mount_root)))
     if not root.is_dir():
         return None
@@ -51,9 +64,12 @@ def find_release(mount_root=MOUNT_ROOT):
         # folder's name is searched for, and only under a mounted resource.
         for hit in sorted(resource.glob(f"**/{RELEASE_DIR}/*")):
             if hit.is_dir() and (hit / "ancestry_groups.tsv").exists():
+                C.CFG["la_release_source"] = f"found under {resource.name} on the mount"
                 return hit
+        # Some layouts keep the files directly in the asset folder, with no version directory below it.
         hit = resource / RELEASE_DIR
         if (hit / "ancestry_groups.tsv").exists():
+            C.CFG["la_release_source"] = f"found under {resource.name} on the mount, with no version directory"
             return hit
     return None
 

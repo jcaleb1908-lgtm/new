@@ -295,8 +295,22 @@ assert _bad.empty and _why, "a FORMAT with no ancestry field was read anyway"
 _mis, _why2 = LA.parse_records(["chr19\t1\t.\tT\tC\t.\t.\t.\tGT:AN1:AN2\t0|1:1:2\t0|1:2:2"],
                                LA_SAMPLES, LA.groups(_found))
 assert _mis.empty and any("sample columns" in k for k in _why2), f"column mismatch was not caught: {_why2}"
-print("\nlocal ancestry: the release is found on the mount, its codes, header, index and window are read, and a "
-      "renamed field or a column mismatch stops the count instead of silently zeroing it")
+# An explicit LA_RELEASE wins over the search, and a wrong one stops rather than being searched past.
+C.CFG["la_release"] = str(_found)
+assert str(LA.find_release()) == str(_found), "an explicit release path was not honoured"
+assert "given by" in str(C.CFG.get("la_release_source")), "the source of the release was not recorded"
+C.CFG["la_release"] = os.path.join(TMP, "nowhere")
+try:
+    LA.find_release()
+    raise AssertionError("a release path with no ancestry_groups.tsv was accepted")
+except SystemExit as _stop:
+    assert "LA_RELEASE" in str(_stop), f"the stop message does not name the setting: {_stop}"
+C.CFG["la_release"] = ""
+assert str(LA.find_release()) == str(_found), "the search did not resume once the override was cleared"
+assert "on the mount" in str(C.CFG.get("la_release_source")), "the mount was not recorded as the source"
+print("\nlocal ancestry: the release is found on the mount or taken from LA_RELEASE, its codes, header, index and "
+      "window are read, and a renamed field, a column mismatch or a wrong path stops the count instead of silently "
+      "zeroing it")
 
 fails = []
 for cell in CELLS:
