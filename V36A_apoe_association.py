@@ -33,27 +33,26 @@ def _topic_code(C):
     return root
 
 
-COHORT_SQL = """SELECT p.person_id,
-                       p.birth_datetime,
-                       c.concept_name AS gender,
-                       MIN(m.TEST_START_DATE_TIME) AS assessed
-                FROM `{CDR}.person` p
-                JOIN `{CDR}.ds_flanker_metadata` m ON m.PERSON_ID = p.person_id
-                LEFT JOIN `{CDR}.concept` c ON c.concept_id = p.sex_at_birth_concept_id
-                WHERE m.TEST_START_DATE_TIME IS NOT NULL
-                GROUP BY p.person_id, p.birth_datetime, c.concept_name"""
+COHORT_SQL = """SELECT p.person_id, p.birth_datetime, c.concept_name AS gender,
+                      m.TEST_START_DATE_TIME AS assessed, SAFE_CAST(o.SCORE AS FLOAT64) AS score
+               FROM `{CDR}.person` p
+               JOIN `{CDR}.ds_flanker_metadata` m ON m.PERSON_ID = p.person_id
+               JOIN `{CDR}.ds_flanker_outcomes` o ON o.PERSON_ID=m.PERSON_ID AND o.SITTING_ID=m.SITTING_ID
+               LEFT JOIN `{CDR}.concept` c ON c.concept_id=p.sex_at_birth_concept_id
+               WHERE m.TEST_START_DATE_TIME IS NOT NULL AND p.birth_datetime IS NOT NULL
+                 AND DATE(m.TEST_START_DATE_TIME) >= DATE_ADD(DATE(p.birth_datetime), INTERVAL @minimum YEAR)
+                 AND SAFE_CAST(o.SCORE AS FLOAT64) IS NOT NULL
+                 AND NOT IS_NAN(SAFE_CAST(o.SCORE AS FLOAT64)) AND NOT IS_INF(SAFE_CAST(o.SCORE AS FLOAT64))
+               QUALIFY ROW_NUMBER() OVER(PARTITION BY p.person_id ORDER BY m.TEST_START_DATE_TIME,
+                  o.SITTING_ID, SAFE_CAST(o.SCORE AS FLOAT64)) = 1"""
 
 
-def cohort_query(P, max_gib, min_age):
-    """One row per person whose FIRST Flanker sitting was at or after `min_age`, with age and reported sex.
-
-    The age is taken at the sitting, not today: an age-qualified score is a score taken at that age. Anyone whose
-    sex at birth is not recorded is dropped here rather than carried as a missing covariate, because sex is in the
-    adjusted model and a missing level would quietly become its own stratum."""
-    d = P.qn(COHORT_SQL, [], "age-qualified cognitive cohort", max_gib=max_gib)
+def cohort_query(P, C, max_gib, min_age):
+    """The score and date come from the identical first age-eligible valid sitting."""
+    d = P.qn(COHORT_SQL, [C.S("minimum","INT64",min_age)], "age-qualified cognitive cohort", max_gib=max_gib)
     d["person_id"] = d["person_id"].astype("int64").astype(str)
     d["age"] = P.age_at(d["birth_datetime"], d["assessed"], d.index)
-    d = d.loc[d["age"].ge(min_age) & d["gender"].notna(), ["person_id", "age", "gender"]]
+    d = d.loc[d["age"].ge(min_age) & d["gender"].notna(), ["person_id","age","gender","assessed","score"]]
     return d.reset_index(drop=True)
 
 
@@ -101,12 +100,15 @@ def run_cell(run_control):
             if len(hits) == 1:
                 raw_at[(p["position"], p["ref"], p["alt"])] = hits[0]
 
-        # read_gene is the shared reader on main: it matches a variant on exact position, exact REF and exact ALT
-        # membership and refuses an unphased genotype. Both release layouts go through it.
-        gene = F.read_gene(lai_dir, A.CHROM, A.APOE_SNPS, ancestry=True)
-        if len(gene["snps"]) == len(A.APOE_SNPS):
+        def decode_targets(records, n, ancestry):
+            out = [A.strict_calls(records[(p["position"],p["ref"],p["alt"])], n, ancestry)
+                   for p in A.PROVENANCE]
+            return np.asarray([x[:2] for x in out]), np.asarray([x[2:] for x in out])
+
+        if len(raw_at) == len(A.PROVENANCE):
             who = np.asarray(samples)
-            valid, anc, e4, e2 = A.epsilon(gene["g"], gene["a"])
+            g, a = decode_targets(raw_at, len(samples), True)
+            valid, anc, e4, e2 = A.epsilon(g, a)
             read_note = "both variants carry ancestry and phased genotype in the local-ancestry release"
         else:
             pv = f"{aux}/" + F.PHASED.format(chrom=A.CHROM)
@@ -114,26 +116,28 @@ def run_cell(run_control):
             _, psamples = F.header(pv, psize)
             if len(set(psamples)) != len(psamples):
                 raise A.GateStop("sample_key_failed")
-            ph = F.read_gene(lai_dir, A.CHROM, A.APOE_SNPS, vcf=pv, ancestry=False)
-            if len(ph["snps"]) != len(A.APOE_SNPS):
-                raise A.GateStop("target_absent")
+            # Verify both genotypes in the file actually used, not merely those absent from FLARE.
+            raw_at = {}
             for p in A.PROVENANCE:
-                k = (p["position"], p["ref"], p["alt"])
-                if k not in raw_at:
-                    hits = [r for r in F.fetch(pv, p["contig"], p["position"], p["position"], size=psize,
-                                               max_records=16) if A.rec_key(r) == k]
-                    if len(hits) == 1:
-                        raw_at[k] = hits[0]
+                k = (p["position"],p["ref"],p["alt"])
+                hits = [r for r in F.fetch(pv,p["contig"],p["position"],p["position"],size=psize,
+                                         max_records=16) if A.rec_key(r)==k]
+                if len(hits) != 1:
+                    raise A.GateStop("target_absent")
+                raw_at[k] = hits[0]
+            g, _ = decode_targets(raw_at, len(psamples), False)
             try:
-                anc_marks = A.window_markers(F, anc_vcf, len(samples), True, size)
-                ph_marks = A.window_markers(F, pv, len(psamples), False, psize)
+                ak, pk = {}, {}
+                anc_marks = A.window_markers(F, anc_vcf, len(samples), True, size, allele_keys=ak)
+                ph_marks = A.window_markers(F, pv, len(psamples), False, psize, allele_keys=pk)
+                ph_marks = {p: x for p,x in ph_marks.items() if pk.get(p)==ak.get(p)}
             except ValueError:
                 raise A.GateStop("phase_bridge_unavailable") from None
             who, il, ip = np.intersect1d(samples, psamples, return_indices=True)
             anc_marks = {q: tuple(x[il] for x in val) for q, val in anc_marks.items()}
             ph_marks = {q: tuple(x[ip] for x in val) for q, val in ph_marks.items()}
             direction, bridge_detail = A.bridge(anc_marks, ph_marks)
-            valid, anc, e4, e2 = A.combine(ph["g"][:, :, ip], anc_marks, direction)
+            valid, anc, e4, e2 = A.combine(g[:, :, ip], anc_marks, direction)
             left, right = bridge_detail["shared_markers_each_side"]
             read_note = ("phased genotype from the v9 callset, local ancestry bridged across flanking markers on "
                          f"both sides ({left} shared markers left of the locus, {right} right)")
@@ -155,27 +159,13 @@ def run_cell(run_control):
 
         # ----------------------------------------------------------------------------- 3. the cohort and its QC
         try:
-            cohort = cohort_query(P, run_control.get("max_gib", 120), A.MIN_AGE)
-            score = P.qn("""SELECT o.PERSON_ID AS person_id,
-                                   SAFE_CAST(o.SCORE AS FLOAT64) AS score,
-                                   ROW_NUMBER() OVER (PARTITION BY o.PERSON_ID
-                                                      ORDER BY m.TEST_START_DATE_TIME, o.SITTING_ID) AS rn
-                            FROM `{CDR}.ds_flanker_outcomes` o
-                            JOIN `{CDR}.ds_flanker_metadata` m USING (PERSON_ID, SITTING_ID)
-                            WHERE SAFE_CAST(o.SCORE AS FLOAT64) IS NOT NULL
-                              AND NOT IS_NAN(SAFE_CAST(o.SCORE AS FLOAT64))
-                              AND NOT IS_INF(SAFE_CAST(o.SCORE AS FLOAT64))
-                              AND m.TEST_START_DATE_TIME IS NOT NULL""",
-                         [], "first valid Flanker score", max_gib=run_control.get("max_gib", 120))
+            cohort = cohort_query(P, C, run_control.get("max_gib", 120), A.MIN_AGE)
             edu = P.qn(A.EDUCATION_SQL, [C.S("rx", "STRING", A.EDUCATION_RX)],
                        "education level, resolved by question name", max_gib=run_control.get("max_gib", 120))
         except A.GateStop:
             raise
         except Exception:
             raise A.GateStop("cohort_query_failed") from None
-        score = score.loc[pd.to_numeric(score["rn"], errors="coerce").eq(1),
-                          ["person_id", "score"]].copy()
-        score["person_id"] = score["person_id"].astype("int64").astype(str)
         pcs = A.principal_components(lambda: F.read_all(f"{aux}/ancestry/ancestry_preds.tsv"))
         edu = A.education_levels(edu)
         edu["person_id"] = edu["person_id"].astype(str)
@@ -185,7 +175,6 @@ def run_cell(run_control):
             frame["la_" + g] = (anc[:, valid] == i).sum(axis=0)
             frame["e4_" + g] = ((anc[:, valid] == i) & e4[:, valid]).sum(axis=0)
         d = (cohort.merge(frame, on="person_id", validate="one_to_one")
-                   .merge(score, on="person_id", how="inner", validate="one_to_one")
                    .merge(edu, on="person_id", how="left", validate="one_to_one")
                    .merge(pcs, on="person_id", how="left", validate="one_to_one"))
 
@@ -197,7 +186,12 @@ def run_cell(run_control):
         gates.append(("covariate", ok_cov, t_cov))
         if not ok_cov:
             raise A.GateStop("covariate_qc_failed")
-        d = d.dropna(subset=["education"] + [f"pc{i + 1}" for i in range(A.N_PCS) if f"pc{i + 1}" in d.columns])
+        d = d.dropna(subset=["education"] + [f"pc{i + 1}" for i in range(A.N_PCS)])
+        # The gate and fit must use the same valid endpoint and complete cases.
+        if not A.endpoint_qc(d["score"])[0]:
+            raise A.GateStop("endpoint_qc_failed")
+        if not all(d[f"pc{i+1}"].nunique() > 1 for i in range(A.N_PCS)):
+            raise A.GateStop("covariate_qc_failed")
 
         # ------------------------------------------------------------------------- 4. the design and power gate
         ok_design, t_design, mde = A.design_gate(d)
@@ -232,13 +226,20 @@ def run_cell(run_control):
     C.show("3", "How the genotypes and ancestry were read, and relatedness", pd.DataFrame([{
         "read_path": read_note or "not reached",
         "relatedness": rel_note or "not reached",
-        "related_samples_excluded": n_related}]), counts=["related_samples_excluded"],
+        "relatedness_check": "completed" if rel_note else "not reached"}]), counts=[],
         note="A relatedness list that is present and empty is a fact about the release. A list that cannot be "
              "found, or that names nobody in this cohort, is a fact about the workspace and stops the run: "
              "excluding nobody and calling it relatedness QC would be a false claim.")
     for i, (name, ok, t) in enumerate(gates):
+        # Gate verdicts only: a coverage percentage combined with sample counts
+        # could reveal a small complementary cell; never expose participant counts.
+        t = t.copy()
+        if "value" in t.columns and "is_count" in t.columns:
+            # Keep design quantities only at coarse precision; count rows are blank.
+            t["design_value"] = pd.to_numeric(t["value"], errors="coerce").where(~t["is_count"]).round(2)
+        t = t.drop(columns=["value", "is_count", "share_present"], errors="ignore")
         C.show(str(4 + i), f"Gate {i + 1} of {len(gates)}: {name}", t,
-               counts=[c for c in ("value",) if c in t.columns and t.get("is_count", pd.Series(dtype=bool)).any()],
+               counts=[],
                note="Prespecified in PROTOCOL.md before the data was seen. A FAIL here skips the association; it "
                     "never loosens the rule.")
     if assoc is not None:
