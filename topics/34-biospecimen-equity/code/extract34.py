@@ -95,9 +95,9 @@ def cached(name, refresh, make):
 def kind_of(name):
     """Specimen kind from a column name or a value, or None."""
     s = re.sub(r"[^a-z0-9]+", " ", str(name).lower())
-    if re.search(r"plasma|\bpst\b|\bedta\b", s) and "dna" not in s:
+    if re.search(r"plasma|\bpst\b", s) and not re.search(r"dna|whole blood|buffy coat", s):
         return "EDTA plasma" if "edta" in s else "PST plasma" if "pst" in s else "Plasma, tube not stated"
-    if re.search(r"serum|\bsst\b", s):
+    if re.search(r"serum|\bsst\b", s) and not re.search(r"dna|whole blood|buffy coat", s):
         return "Serum"
     if "dna" in s:
         return "Saliva DNA" if "saliva" in s else "Blood DNA" if "blood" in s else "DNA, source not stated"
@@ -111,19 +111,20 @@ def map_columns(columns, date_map=None):
     """Read the release's layout from its column names: {'layout', 'person', 'flags': {column: (kind, date column)}} for
     one row per person with flags, or {'layout': 'long', 'person', 'type', 'status', 'date'}. Raises Stop on ambiguity."""
     cols = list(columns)
-    person = next((c for c in cols if re.fullmatch(r"person_id|research_id|participant_id", c, re.I)), None)
-    if person is None:
-        raise Stop("G2: the biospecimen table has no person column")
+    persons = [c for c in cols if re.fullmatch(r"person_id|research_id|participant_id", c, re.I)]
+    if len(persons) != 1:
+        raise Stop("G2: the biospecimen table must have exactly one person column")
+    person = persons[0]
     dates = [c for c in cols if re.search(r"date|time", c, re.I) and re.search(r"DATE|TIME|STRING", str(columns[c]), re.I)]
-    coll = [c for c in dates if not re.search(r"releas|updat|snapshot|process|ship|birth|created|loaded", c, re.I)]
+    coll = [c for c in dates if re.search(r"collect|draw", c, re.I) and not re.search(r"releas|updat|snapshot|process|ship|birth|created|loaded", c, re.I)]
     flags = [c for c in cols if re.search(r"avail", c, re.I) and c not in dates and kind_of(c)]
     if flags:
         out = {}
         for f in flags:
             k = kind_of(f)
             if date_map and f in date_map:
-                if date_map[f] not in cols:
-                    raise Stop(f"G2: DATE_MAP names {date_map[f]}, which is not a column")
+                if date_map[f] not in coll:
+                    raise Stop(f"G2: DATE_MAP names {date_map[f]}, which is not an eligible collection-date column")
                 out[f] = (k, date_map[f])
                 continue
             own = [c for c in coll if kind_of(c) == k]
@@ -167,7 +168,7 @@ def find_table():
     hits = []
     for refresh in (False, True):                  # the saved listing may be older than the day the release was added
         hits = hits or [t for t in W.find(re.escape(K.RELEASE), refresh=refresh)
-                        if K.RELEASE in (t["dataset"], t["resource"]) and t["table"] == K.TABLE_NAME]
+                        if K.RELEASE == t["dataset"] and t["table"] == K.TABLE_NAME]
     uniq = {t.fq: t for t in hits}
     gate("G1", f"the inventory is {K.RELEASE}.{K.TABLE_NAME}, exactly", len(uniq) == 1,
          "found" if len(uniq) == 1 else "found more than once" if uniq else "not found. Nothing with a similar name is "
@@ -196,6 +197,12 @@ def biospecimen(t, max_gib, date_map=None):
                             "date": C.to_date(raw["d"])})
         out["kind"] = out["kind"].fillna("Other or unread kind")
     out["date"] = pd.to_datetime(out["date"], errors="coerce")
+    out = out.drop_duplicates()
+    if out["person_id"].isna().any():
+        raise Stop("G5: missing inventory participant key")
+    # A contradiction at the same participant/kind/date cannot count as available.
+    conflict = out.groupby(["person_id", "kind", "date"], dropna=False)["state"].transform("nunique").gt(1)
+    out.loc[conflict, "state"] = "unknown"
     return out.drop_duplicates(), m
 
 
@@ -307,14 +314,15 @@ def run(max_gib=120, refresh=False, date_map=None, ehr_rx=r"^EHR site"):
 
     # Cheap things first: a code list or a flag that is wrong should stop the run before the large scan.
     codes = code_lists(max_gib)
-    bio = cached("bio_" + hashlib.sha256(json.dumps(cmap, default=str).encode()).hexdigest()[:8], refresh,
+    bio = cached("bio_" + hashlib.sha256(json.dumps({"mapping": cmap, "table": t.fq}, default=str).encode()).hexdigest()[:8], refresh,
                  lambda: biospecimen(t, max_gib, date_map)[0])
     bl = bio[bio["kind"].isin(BLOOD_LIQUID)]
     unk = bl["state"].eq("unknown").mean() if len(bl) else 1.0
+    unknown_kind = bio["kind"].eq("Other or unread kind") & bio["state"].eq("available")
     yes, none = (bl["state"].eq("available").mean(), bl["state"].eq("no status").mean()) if len(bl) else (0, 0)
-    gate("G3", "plasma and serum availability values are understood", yes > 0 and unk <= K.MAX_UNKNOWN_FLAG,
+    gate("G3", "plasma and serum availability values are understood", yes > 0 and unk <= K.MAX_UNKNOWN_FLAG and not unknown_kind.any(),
          f"explicitly available: {share(yes)}; unreadable: {share(unk)}; empty: {share(none)} (never counted as available)"
-         if len(bl) else "no plasma or serum rows")
+         if len(bl) and not unknown_kind.any() else "no plasma or serum rows, or explicitly available rows with an unrecognized specimen kind")
 
     per = cached("persons", refresh, lambda: P.qn(PERSON_SQL, [], "t34 persons", max_gib=max_gib))
     con = cached("consent", refresh, lambda: P.qn(C.PRIMARY_CONSENT_SQL, [], "t34 consent", max_gib=max_gib))
@@ -327,7 +335,7 @@ def run(max_gib=120, refresh=False, date_map=None, ehr_rx=r"^EHR site"):
     av = bl[bl["state"].eq("available")]
     dated = av["date"].notna().mean() if len(av) else 0.0
     w = av.dropna(subset=["date"])
-    before = (w["date"] < w["person_id"].map(consent)).mean() if len(w) else 1.0
+    before = (w["person_id"].map(consent).isna() | (w["date"] < w["person_id"].map(consent))).mean() if len(w) else 1.0
     early = (w["date"] < pd.Timestamp(K.PROGRAM_START)).mean() if len(w) else 1.0
     gate("G4", "collection dates are present and possible",
          dated >= K.MIN_DATED and before <= K.MAX_EARLY and early <= K.MAX_EARLY,
@@ -357,8 +365,16 @@ def run(max_gib=120, refresh=False, date_map=None, ehr_rx=r"^EHR site"):
     gate("G8", "survey and demographic answers map to the protocol's levels", max(unmapped.values()) <= K.MAX_UNMAPPED,
          "unmapped: " + "; ".join(f"{k} {share(v)}" for k, v in unmapped.items()))
 
-    vis = cached("visits", refresh, lambda: P.qn(P.with_src(P.VISIT_SQL, "visit_occurrence", "v"),
-                                                 [C.S("ref", "DATE", "2020-01-01"), C.S("ehr_rx", "STRING", ehr_rx)],
+    # Keep EHR visit dates until the index-specific summaries are made in memory.
+    # Aggregate same-day records only in SQL; never use post-index visits for capture.
+    visit_sql = """SELECT v.person_id, v.visit_start_date AS visit_date, COUNT(DISTINCT v.visit_occurrence_id) AS n_visits
+FROM `{CDR}.visit_occurrence` v
+{SRC_JOIN}
+WHERE REGEXP_CONTAINS(COALESCE({SRC_EXPR}, ''), @ehr_rx) AND v.visit_start_date IS NOT NULL
+GROUP BY 1,2"""
+    key = hashlib.sha256((visit_sql + ehr_rx).encode()).hexdigest()[:12]
+    vis = cached("visit_days_" + key, refresh, lambda: P.qn(P.with_src(visit_sql, "visit_occurrence", "v"),
+                                                 [C.S("ehr_rx", "STRING", ehr_rx)],
                                                  "t34 EHR visits", max_gib=max_gib))
     if not len(vis):
         gate("G5", "EHR visits can be told from other sources", False, f"no visit has a src_id matching {ehr_rx}")
@@ -369,6 +385,6 @@ def run(max_gib=120, refresh=False, date_map=None, ehr_rx=r"^EHR site"):
                      sex=per["sex"].where(per["sex"].isin(["Female", "Male"]), K.NR).astype("object"))
     for v in K.QUESTIONS:
         per[v] = per["person_id"].map(ans[v]).fillna(K.NR)
-    vis = vis.assign(first_visit=pd.to_datetime(C.to_date(vis["first_visit"])), last_visit=pd.to_datetime(C.to_date(vis["last_visit"])))
+    vis = vis.assign(visit_date=pd.to_datetime(C.to_date(vis["visit_date"])))
     return {"persons": per, "bio": bio, "dx": dx, "visits": vis, "flags": flags, "flag_status": status, "codes": codes,
             "layout": cmap, "release": t.label}

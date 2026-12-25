@@ -34,8 +34,9 @@ def run34(settings):
     import extract34 as E
     import figures34 as F
     import release34 as L
+    import wbres as W
 
-    C.CFG.update(cdr=settings.get("CDR", "wb-silky-artichoke-2408.C2025Q4R6"), project="T34", version=K.VERSION, hide_max=K.SMALL)
+    C.CFG.update(cdr="", project="T34", version=K.VERSION, hide_max=K.SMALL)
     if settings.get("OUT_DIR"):
         root = Path(settings["OUT_DIR"]).expanduser()
         print("NOTE: OUT_DIR is on the app disk, which goes when the app is deleted.")
@@ -80,6 +81,13 @@ def run34(settings):
 
     a = None
     try:
+        # Resolve the workspace-linked CDR, not a hardcoded project or synthetic fallback.
+        refs = W.list_resources()
+        cdrs = set(refs.loc[refs["dataset"].eq(K.CDR_EXPECTED) & refs["status"].eq("ok"), ["project", "dataset"]].itertuples(index=False, name=None))
+        cdr = settings.get("CDR") if settings.get("_TEST_CFG") else (".".join(next(iter(cdrs))) if len(cdrs) == 1 else "")
+        E.gate("G0a", "exactly one linked v9 CDR", bool(cdr) and (settings.get("_TEST_CFG") is not None or len(cdrs)==1),
+               "linked" if cdr else "missing or ambiguous")
+        C.CFG["cdr"] = cdr
         X = E.run(settings.get("MAX_GIB", 120), settings.get("REFRESH", False), settings.get("DATE_MAP"),
                   settings.get("EHR_SRC_RX", r"^EHR site"))
         if settings.get("GATES_ONLY"):
@@ -91,6 +99,17 @@ def run34(settings):
         for k, d in a.INTERNAL.items():
             d.to_csv(private / f"t34_{k}_INTERNAL.csv", index=False)
         # Phase 2: the candidate, and one gate over all of it.
+        # Earlier outputs may be assessed only inside the Workbench. Require a verified
+        # never-exported attestation or an explicitly reviewed prior-release ledger.
+        ledger = settings.get("PRIOR_RELEASE_LEDGER")
+        if settings.get("EARLIER_NEVER_LEFT") is not True:
+            E.gate("G10p", "earlier egress independently reviewed", isinstance(ledger, dict) and ledger.get("reviewed") is True
+                   and set(ledger.get("window", {})) == set(K.DISEASES) and bool(ledger.get("before")) and ledger.get("listed") is not None,
+                   "reviewed ledger supplied" if isinstance(ledger, dict) and ledger.get("reviewed") is True else
+                   "verify that earlier outputs never left, or supply local-only reviewed ledger")
+            K.PRIOR_WINDOW = ledger["window"]
+            K.PRIOR_BEFORE = tuple(ledger["before"])
+            K.PRIOR_LISTED = ledger["listed"]
         a.release_tables()
         pd.DataFrame(a.R.rows, columns=["table", "cohort", "stage", "variable", "level", "exact"]).to_csv(
             private / "t34_register_INTERNAL.csv", index=False)
@@ -116,7 +135,7 @@ def run34(settings):
         # The message of an unexpected error can hold data, so only its type and place are written.
         at = traceback.extract_tb(exc.__traceback__)[-1]
         only_gates(f"FAILED, no result was released: {type(exc).__name__} at {Path(at.filename).name}:{at.lineno}")
-        raise
+        raise RuntimeError("topic34 failed; inspect the internal traceback only within the Workbench") from None
     shutil.rmtree(out)
     shutil.move(str(staged), str(out))
     print("\n" + (out / "ALL_TABLES.txt").read_text())

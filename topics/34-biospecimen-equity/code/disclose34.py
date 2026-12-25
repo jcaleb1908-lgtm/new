@@ -36,7 +36,7 @@ def shown(n, base=None):
 def near_prior(public, new, base=None):
     """Is a new count so close to an already public one that their difference could be a small group? Conservative by the
     rounding step, and exact equality counts too."""
-    return abs(int(public) - int(new)) <= K.SMALL + (base or K.ROUND)
+    return public is not None and abs(int(public) - int(new)) <= K.SMALL + (base or K.ROUND)
 
 
 def pct(k, n, digits=0):

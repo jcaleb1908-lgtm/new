@@ -5,7 +5,7 @@ One notebook cell. It checks everything first, analyses only if the gates pass, 
 ## Before the run
 
 1. Read `PROTOCOL-34-2026-12-25.md` and sign it. The run works unsigned, but its output then says "sign-off: none".
-2. Use the UTI workspace, where `C_V9_R3_aou_biospecimen` is loaded and the bucket is `ruti_runs`.
+2. Use topic34’s own workspace, where the exact `C_V9_R3_aou_biospecimen` and v9 CDR are linked. The runner resolves the latter from workspace resources; no other workspace CDR is assumed. Mount a workspace-owned bucket (or choose a private OUT_DIR).
 
 ## Terminal
 
@@ -24,11 +24,13 @@ After the pull request is merged, use `--branch main` instead.
 ## Notebook, one cell
 
 ```python
-REPO = "/home/jupyter/repos/new34"; BUCKET = "ruti_runs"; SIGNED = "yes"
+REPO = "/home/jupyter/repos/new34"; BUCKET = "YOUR_WORKSPACE_BUCKET"; SIGNED = "yes"
+# Set EARLIER_NEVER_LEFT = True ONLY after verifying no earlier numeric output left.
+# Otherwise supply a reviewer-approved PRIOR_RELEASE_LEDGER locally, not in Git.
 exec(open(f"{REPO}/topics/34-biospecimen-equity/code/run34.py").read())
 ```
 
-Leave `SIGNED` out if the protocol is not signed. Every query is dry-run first and the run stops if one would scan more than 120 GiB
+Leave `SIGNED` out if the protocol is not signed. Numeric release is blocked until earlier egress is verified: either `EARLIER_NEVER_LEFT=True` or a local-only reviewer-approved ledger with `reviewed=True`, `window` (per-disease earlier count), `before` (prior timing counts), and `listed` (prior inventory count). Never commit that ledger. A gate-only result can be sent while review is pending. Every query is dry-run first and the run stops if one would scan more than 120 GiB
 (`MAX_GIB`). A second run reuses the saved extraction.
 
 ## What comes back

@@ -203,7 +203,7 @@ def launch(T, folder=None, release=RELEASE, extra=(), cdr=CDR, db=None, name="ao
     global RUN
     RUN += 1
     folder = folder or TMP / f"run{RUN}"
-    g = {"__name__": "__main__", "REPO": str(ROOT), "OUT_DIR": str(folder), "CDR": cdr, **settings,
+    g = {"__name__": "__main__", "REPO": str(ROOT), "OUT_DIR": str(folder), "CDR": cdr, "EARLIER_NEVER_LEFT": True, **settings,
          "_TEST_CFG": {"q_override": answering(db or database(T)), "wb_override": listing(T, release, extra, name)}}
     log = io.StringIO()
     try:
@@ -464,7 +464,7 @@ def test_small():
     ok("every printed count is 0 or at least 25, and rounded", True)
     t5 = table(rev, "5a")
     hid = t5[t5["pct_of_denominator"].eq("estimate not shown")]
-    ok("a level whose numbers are hidden keeps its verdict", len(hid) == 0 or hid["verdict"].isin(["equivalent", "departure", "inconclusive", "not judged"]).all())
+    ok("a level whose numbers are hidden does not disclose its local verdict", len(hid) == 0 or hid["verdict"].eq("not shown").all())
 
 
 def test_imprecise():
@@ -567,17 +567,17 @@ def test_earlier_release_and_crash():
     a, _, _, _ = launch(T, db=db)
     p4 = int(a.m["P4"].sum())
     third = [p4 // 5] * 4 + [p4 - 4 * (p4 // 5) + 3]
-    blocked(T, db, "a pooled count within a few people of the already public one", "already public: window ready, pooled",
-            ("config34.py", 'PRIOR_WINDOW = {"ms": 133, "parkinson": 370, "sle": 254, "alzheimer": 344, "pancreatic_ca": 158}',
-             f"PRIOR_WINDOW = dict(zip(('ms', 'parkinson', 'sle', 'alzheimer', 'pancreatic_ca'), {third}))"))
-    ms = int((a.m["P4"] & a.c["disease"].eq("ms")).sum())
-    b, text, rev, _ = launch(T, db=db, REPO=edited(("config34.py", '"ms": 133', f'"ms": {ms + 6}')))
-    ok("one disease too close to its public count is merged with another, not printed", b is not None and "Multiple sclerosis" not in b.who and "STATUS: COMPLETE" in text)
+    ledger = {"reviewed": True, "window": dict(zip(("ms","parkinson","sle","alzheimer","pancreatic_ca"), third)),
+              "before": [9999999], "listed": 9999999}
+    b, text, rev, _ = launch(T, db=db, EARLIER_NEVER_LEFT=False, PRIOR_RELEASE_LEDGER=ledger)
+    ok("earlier numerical release checked against local-only reviewed ledger", b is None and "G10:" in text)
+    b, text, rev, _ = launch(T, db=db, EARLIER_NEVER_LEFT=False)
+    ok("unknown earlier egress blocks numerical release", b is None and "G10p" in text and "Table 3" not in text)
     folder = TMP / "crash"
     try:
         launch(T, folder=folder, db=db, REPO=edited(("analysis34.py", "        enough = self.size_gate()\n", "        raise ValueError('person 5000001 has 3 rows')\n")))
         raised = False
-    except ValueError:
+    except RuntimeError:
         raised = True
     text = (folder / "topic34" / "release" / "ALL_TABLES.txt").read_text()
     ok("an unexpected error is named without its message", raised and "FAILED, no result was released: ValueError at analysis34.py" in text and "5000001" not in text, text[:600])
@@ -603,6 +603,34 @@ def test_long_layout():
     t = table(rev, 11)
     v = t.loc[t["cohort"].str.startswith("All five") & t["measure"].str.startswith("More than one"), "percent"].iloc[0]
     ok("repeated collection is measured when the release holds it", v.isdigit() and int(v) > 5, v)
+
+
+def test_index_capture_and_status():
+    import extract34 as E
+    import analysis34 as A
+    import release34 as L
+    import config34 as K
+    ok("EDTA whole blood is not plasma", E.kind_of("EDTA whole blood availability") is None)
+    try:
+        E.map_columns({"person_id":"INT64","serum_availability":"STRING","shipment_date":"DATE"})
+        fail = False
+    except E.Stop:
+        fail = True
+    ok("shipping date cannot substitute for collection date", fail)
+    T = world(n=9000, seed=11, sick=0.45, mix=(0.4,0.25,0.2,0.14,0.01))
+    a, _, _, _ = launch(T)
+    X = dict(a.X)
+    p = a.c.iloc[0]
+    extra = pd.DataFrame({"person_id":[p.person_id],"visit_date":[p["index"]+pd.Timedelta(days=1)],"n_visits":[10000]})
+    X["visits"] = pd.concat([X["visits"],extra], ignore_index=True)
+    c,_ = A.cohort(X)
+    b = c.loc[c.person_id.eq(p.person_id)].iloc[0]
+    ok("post-index encounters cannot change pre-index visit density", b.n_visits==p.n_visits and b.visit_rate==p.visit_rate)
+    counts = pd.DataFrame({"cohort":[K.POOLED,K.POOLED],"stage":[K.STAGES["S0"],K.STAGES["S3"]],"people":["100","50"]})
+    register = [("3",K.POOLED,"S0","total","all",100),("3",K.POOLED,"S3","total","all",50)]
+    ok("count cell binding accepts correct cells",L.bound_counts("3",counts,register))
+    counts["people"] = ["50","100"]
+    ok("count cell binding rejects swapped registered values",not L.bound_counts("3",counts,register))
 
 
 TESTS = {k: v for k, v in list(globals().items()) if k.startswith("test_") and callable(v)}

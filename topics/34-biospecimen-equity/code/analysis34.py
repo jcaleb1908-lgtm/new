@@ -27,8 +27,11 @@ def cohort(X, phenotype="primary"):
     d["n_defs"] = d.groupby("person_id")["set_key"].transform("nunique")
     d = d.sort_values(["person_id", "first_date", "order"]).drop_duplicates("person_id")
     d = d.rename(columns={"set_key": "disease", "first_date": "index"})[["person_id", "disease", "index", "n_defs"]]
-    c = d.merge(X["persons"], on="person_id", how="inner").merge(
-        X["visits"][["person_id", "first_visit", "last_visit", "n_visits"]], on="person_id", how="left")
+    c = d.merge(X["persons"], on="person_id", how="inner")
+    visit = X["visits"].merge(c[["person_id", "index"]], on="person_id", how="inner", validate="many_to_one")
+    visit = visit[visit["visit_date"].le(visit["index"])]
+    pre = visit.groupby("person_id").agg(first_visit=("visit_date", "min"), last_visit=("visit_date", "max"), n_visits=("n_visits", "sum"))
+    c = c.merge(pre, on="person_id", how="left", validate="one_to_one")
     placed = c["consent"].notna() & c["birth"].notna()
     c["index_age"] = P.age_at(c["birth"].values, c["index"].values, c.index)
     out = {"no consent or birth date": int((~placed).sum()), "under 18 at index": int((placed & c["index_age"].lt(K.MIN_AGE)).sum())}
@@ -37,7 +40,7 @@ def cohort(X, phenotype="primary"):
     c["back"] = (c["index"] - c["first_visit"]).dt.days
     c["to_index"] = (c["index"] - c["consent"]).dt.days
     c["ehr_years"] = band(c["back"] / 365.25, K.EHR_BANDS)
-    span = ((c["last_visit"] - c["first_visit"]).dt.days / 365.25).clip(lower=1)
+    span = (c["back"] / 365.25).clip(lower=1)
     c["visit_rate"] = band(pd.to_numeric(c["n_visits"], errors="coerce") / span, K.VISIT_BANDS)
     c["consent_era"] = np.select([c["consent"].dt.year <= 2019, c["consent"].dt.year <= 2021], ["To 2019", "2020 to 2021"], "2022 on")
     # Time at risk: the days on which a specimen in the window could have been collected, enrolment to one year before index.
@@ -206,14 +209,14 @@ class Analysis:
                     for j, l in enumerate(lv):
                         if j not in hid:
                             self.R.add("4", co, s, v, l, n[j])
-                    if hid and n[sorted(hid)].sum():
+                    if hid:
                         self.R.add("4", co, s, v, D.POOL, n[sorted(hid)].sum())
 
     def prior(self, who, dz=None):
         """The already public window count of the feasibility read for this cohort (summed over merged diseases)."""
         dz = self.dz if dz is None else dz
         keys = self.c["disease"].unique() if who == K.POOLED else self.c.loc[dz == who, "disease"].unique()
-        return sum(K.PRIOR_WINDOW[k] for k in keys)
+        return sum(K.PRIOR_WINDOW[k] for k in keys) if all(k in K.PRIOR_WINDOW for k in keys) else None
 
     def before_index(self, sel):
         """People in timing table 8 with any specimen before the index date."""
@@ -225,7 +228,7 @@ class Analysis:
         out = [(f"window ready, {w}", self.prior(w), int(self.m["P4"][self.dz == w].sum()), K.ROUND) for w in self.who]
         out += [(f"any specimen before index, {w}", p, self.before_index(self.dz == w), K.ROUND) for w in self.who for p in K.PRIOR_BEFORE]
         out.append(("window ready, pooled", self.prior(K.POOLED), int(self.m["P4"].sum()), K.ROUND))
-        if self.n_listed is not None:
+        if self.n_listed is not None and K.PRIOR_LISTED is not None:
             out.append(("everyone listed", K.PRIOR_LISTED, self.n_listed, K.ROUND_REFERENCE))
         return out
 
@@ -257,7 +260,7 @@ class Analysis:
             for j, l in enumerate(lv):
                 if t[j].sum() == 0:
                     continue
-                rows.append({"variable": v, "level": l, "hidden": j in hid or bool(D.small(t[j]).any()), "verdict": verdict[j],
+                rows.append({"variable": v, "level": l, "hidden": j in hid or bool(D.small(np.r_[t[j], t.sum(0)-t[j]]).any()), "verdict": verdict[j],
                              "p_den": 100 * e["p_den"][j], "p_sub": 100 * e["p_sub"][j], "diff": e["diff"][j],
                              "lo": lo[j], "hi": hi[j], "lo90": l90[j], "hi90": h90[j], "ratio": e["ratio"][j], "r0": r0[j], "r1": r1[j],
                              "smd": e["smd"][j], "smd_lo": b["smd_lo"][j], "smd_hi": b["smd_hi"][j], "boot": bool(e["boot_used"][j])})
@@ -346,7 +349,7 @@ class Analysis:
                           "ratio_ci90": f"{r.r0:.2f} to {r.r1:.2f}", "std_difference": f"{r.smd:+.2f}",
                           "std_difference_ci95": f"{r.smd_lo:+.2f} to {r.smd_hi:+.2f}", "se": "bootstrap" if r.boot else "influence"})
             if verdict:
-                q["verdict"] = r.verdict
+                q["verdict"] = "not shown" if r.hidden else r.verdict
             rows.append({**({"cohort": cohort} if cohort else {}), **q})
         return pd.DataFrame(rows).fillna("")
 
@@ -357,7 +360,7 @@ class Analysis:
         self.T["5a"] = ("PRIMARY: window ready against window possible, pooled cohort", self._print(d),
                         f"OVERALL: {v.upper()}. Limits {f}; both 90% CIs inside = equivalent; simultaneous 95% CI outside = departure. "
                         "Standardized difference by variable (95% CI): " +
-                        "; ".join(f"{self.name(k)} {a:.2f} ({lo:.2f} to {hi:.2f})" for k, (a, lo, hi) in var.items()) + ".")
+                        "; ".join(f"{self.name(k)} {a:.2f} ({lo:.2f} to {hi:.2f})" for k, (a, lo, hi) in var.items() if not d.loc[d["variable"].eq(k), "hidden"].any()) + ".")
         d0, _, v0 = self.contrast(m["S3"], m["S0"], list(K.JUDGED), where=K.POOLED)
         self.T["5b"] = ("Known before the protocol: any available plasma or serum against the whole cohort", self._print(d0),
                         f"OVERALL: {v0.upper()}. Re-estimates the feasibility result with uncertainty; not a new finding.")
@@ -604,7 +607,7 @@ class Analysis:
         flip = {"equivalent": "departure", "departure": "equivalent"}.get(self.primary_verdict)
         body = t.iloc[1:-1]                                   # the tighter limits ask another question
         rob = "not applicable (the primary result is inconclusive)" if flip is None else \
-            "ROBUST" if not body["overall"].eq(flip).any() else "NOT ROBUST: " + "; ".join(body.loc[body["overall"].eq(flip), "analysis"])
+            "ROBUST" if body["overall"].eq(self.primary_verdict).all() else "NOT CONFIRMED across all sensitivities"
         self.robust = rob
         self.T["12"] = ("Sensitivity of the primary result", t, f"Primary conclusion: {rob}. 95% CI for differences, 90% CI for ratios. No counts are "
                         "given, because these cohorts differ from the primary one by small groups.")

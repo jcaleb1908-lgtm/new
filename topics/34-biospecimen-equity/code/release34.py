@@ -65,6 +65,33 @@ def _numbers(text):
     return {float(x.replace(",", "")) for x in re.findall(r"\d[\d,]*\.?\d*", text) if x.strip(",.")}
 
 
+def bound_counts(k, d, register):
+    """Bind each displayed count to its exact registered cell, not to any number in the table."""
+    rows = {(co, st, va, le): n for t, co, st, va, le, n in register if t == k}
+    stages = {label: key for key, label in K.STAGES.items()}
+    variables = {label: key for key, label in {**K.JUDGED, **K.CLINICAL, **K.CAPTURE}.items()}
+    base = K.ROUND_REFERENCE if k == "3b" else K.ROUND
+    bad = False
+    for r in d.to_dict("records"):
+        for c, value in r.items():
+            if not D.COUNT_COL.search(c) or not re.fullmatch(r"\d+", value):
+                continue
+            if k == "3":
+                key = (r["cohort"], stages.get(r["stage"]), "total", "all")
+            elif k == "3b":
+                key = ("Everyone with EHR", stages.get(r["stage"], "S0"), "total", "all")
+            elif k == "4":
+                key = (K.POOLED, c.split()[-1], variables.get(r["variable"]), D.POOL if r["level"].startswith("Combined:") else r["level"])
+            elif k == "8":
+                key = (r["cohort"], "L4", "timing", r["specimen_relative_to_index"])
+            else:
+                return False
+            n = rows.get(key)
+            if n is None or D.small(n) or D.shown(n, base) != int(value):
+                bad = True
+    return not bad
+
+
 def joint_gate(folder, drawn, a, head):
     """Every reason not to release the staged files. An empty list is the only pass."""
     bad = a.R.audit(K.NESTED, a.who, K.POOLED)
@@ -86,6 +113,8 @@ def joint_gate(folder, drawn, a, head):
             v = pd.to_numeric(d[c], errors="coerce").dropna()
             if not set(v.astype(int)) <= known:
                 bad.append(f"table {k}: a count that was never registered")
+        if k in COUNT_TABLES and not bound_counts(k, d, a.R.rows):
+            bad.append(f"table {k}: count does not match its registered cell")
         # What is printed in the text file must be the same table.
         if text_table(k, a.T[k][0], d, a.T[k][2]).strip() not in text:
             bad.append(f"table {k}: the text file and the CSV differ")

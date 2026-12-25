@@ -92,8 +92,7 @@ MIN_EPP, MAX_ABS_COEF, MAX_EMPTY_STRATA = 10, 10.0, 0.05
 
 # Section 14
 SMALL, ROUND, ROUND_REFERENCE = 20, 5, 100
-# Exact counts of the feasibility read that are already public (VERDICT.md). A new count this close to one of them could
-# be subtracted from it, so the release gate compares the two.
-PRIOR_WINDOW = {"ms": 133, "parkinson": 370, "sle": 254, "alzheimer": 344, "pancreatic_ca": 158}
-PRIOR_BEFORE = (246, 555)                          # lowest and highest number with any specimen before index
-PRIOR_LISTED = 431365                              # everyone in the inventory
+# No participant-derived prior counts belong in Git. Reviewer-supplied ledger stays in the Workbench.
+PRIOR_WINDOW = {}
+PRIOR_BEFORE = ()
+PRIOR_LISTED = None
