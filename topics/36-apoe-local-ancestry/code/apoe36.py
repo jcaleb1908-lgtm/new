@@ -13,6 +13,7 @@ V36_apoe_final_gate, which already does them correctly, and tested in tests/test
 from __future__ import annotations
 
 import io
+import csv
 import re
 
 import numpy as np
@@ -95,7 +96,8 @@ def verify_variants(records):
         agrees = rec is not None and (rsid in ("", ".") or p["variant"].lower() in named)
         rows.append({"variant": p["variant"], "contig": p["contig"], "position": f"{p['position']:,}",
                      "expected_ref_alt": f"{p['ref']}>{p['alt']}",
-                     "id_in_the_file": rsid or ("record not found" if rec is None else "none"),
+                     "id_in_the_file": (p["variant"] if agrees and rsid not in ("", ".") else
+                                        "unnamed" if agrees else "record absent or disagrees"),
                      "agrees": "yes" if agrees else "NO", "provenance": p["source"]})
         bad = bad or not agrees
     return pd.DataFrame(rows), bad
@@ -162,6 +164,10 @@ def _read_delimited(raw):
     else:
         return pd.DataFrame({lines[0]: lines[1:]}, dtype=str)
     try:
+        cells = ([re.split(r"\s+", line.strip()) for line in lines] if sep == r"\s+" else
+                 list(csv.reader(lines, delimiter=sep)))
+        if any(len(row) != len(cells[0]) for row in cells):
+            raise GateStop("relatedness_unresolved")
         return pd.read_csv(io.StringIO("\n".join(lines) + "\n"), sep=sep, dtype=str, engine=engine)
     except (ValueError, pd.errors.ParserError, pd.errors.EmptyDataError):
         raise GateStop("relatedness_unresolved") from None
@@ -183,7 +189,7 @@ def relatedness_state(listing, read_table):
         files = [x for x in (listing() or []) if re.search(r"flag.*\.(tsv|csv|txt)$", str(x), re.I)]
     except Exception:                                       # noqa: BLE001 - unreadable folder is "absent"
         return "absent", set()
-    if not files:
+    if len(files) != 1:
         return "absent", set()
     try:
         raw = read_table(files[0])
@@ -246,10 +252,15 @@ def principal_components(read_preds, k=N_PCS):
     raw = read_preds()
     t = pd.read_csv(io.BytesIO(raw), sep="\t", dtype=str) if isinstance(raw, bytes) else raw
     idc = next((c for c in t.columns if re.fullmatch(r"(research_id|sample_id|s|person_id)", str(c), re.I)),
-               t.columns[0])
+               None)
+    if idc is None:
+        raise GateStop("covariate_qc_failed")
     wide = [c for c in t.columns if re.fullmatch(r"pc_?\d+", str(c), re.I)]
     if wide:
-        wide = sorted(wide, key=lambda c: int(re.sub(r"\D", "", c)))[:k]
+        indices = {int(re.sub(r"\D", "", c)): c for c in wide}
+        if len(indices) != len(wide) or not set(range(1,k+1)) <= set(indices):
+            raise GateStop("covariate_qc_failed")
+        wide = [indices[i] for i in range(1,k+1)]
         out = t[[idc] + wide].copy()
         out.columns = ["person_id"] + [f"pc{i + 1}" for i in range(len(wide))]
     else:
@@ -262,8 +273,10 @@ def principal_components(read_preds, k=N_PCS):
         out.columns = ["person_id"] + [f"pc{i + 1}" for i in range(mat.shape[1])]
     out["person_id"] = out["person_id"].astype(str).str.strip()
     for c in out.columns[1:]:
-        out[c] = pd.to_numeric(out[c], errors="coerce")
-    return out.dropna().drop_duplicates("person_id")
+        out[c] = pd.to_numeric(out[c], errors="coerce").replace([np.inf,-np.inf],np.nan)
+    if out["person_id"].duplicated().any():
+        raise GateStop("covariate_qc_failed")
+    return out.dropna()
 
 
 # Education is resolved by name at run time, never by a hard-coded concept id. The regex matches the question, and
@@ -286,7 +299,8 @@ def education_levels(raw):
     if raw is None or len(raw) == 0:
         raise GateStop("covariate_qc_failed")
     d = raw.loc[raw["rn"].astype(int).eq(1)].copy()
-    lvl = d["answer"].astype(str).str.strip()
+    lvl = d["answer"].astype("string").str.strip().fillna("Not answered")
+    lvl = lvl.mask(lvl.eq(""), "Not answered")
     low = lvl.str.lower()
     lvl = lvl.where(~low.str.contains("|".join(re.escape(s) for s in EDU_SKIP), na=True), "Not answered")
     out = pd.DataFrame({"person_id": d["person_id"].astype(str).str.strip(), "education": lvl.values})
@@ -326,11 +340,10 @@ def covariate_qc(d, pcs=N_PCS):
     rows = []
     for c in need:
         share = float(d[c].notna().mean()) if c in d.columns else 0.0
-        rows.append({"covariate": c, "share_present": round(share, 4),
+        rows.append({"covariate": c,
                      "verdict": "ok" if share >= MIN_COVARIATE_COVERAGE else "FAIL"})
     rows.append({"covariate": "age and sex", "verdict":
-                 "ok" if {"age", "gender"} <= set(d.columns) and d[["age", "gender"]].notna().all().all() else "FAIL",
-                 "share_present": 1.0 if {"age", "gender"} <= set(d.columns) else 0.0})
+                 "ok" if {"age", "gender"} <= set(d.columns) and d[["age", "gender"]].notna().all().all() else "FAIL"})
     t = pd.DataFrame(rows)
     return not t["verdict"].eq("FAIL").any(), t
 
@@ -478,15 +491,19 @@ def fit(d, y, pcs=N_PCS, contrasts=None):
     rows, primary_se = [], None
     for a, b, role in (contrasts or [(PRIMARY[0], PRIMARY[1], "primary")] +
                        [(g, PRIMARY[1], "secondary") for g in SECONDARY]):
-        if ("e4_" + a) not in names or ("e4_" + b) not in names:
+        if (("e4_" + a) not in names or ("e4_" + b) not in names
+                or any(int((d["e4_" + g] > 0).sum()) < MIN_CARRIERS for g in (a,b))
+                or se_unit(x, contrast_vector(names, a, b)) is None):
             rows.append({"contrast": f"e4 on {a.upper()} minus e4 on {b.upper()}", "role": role,
                          "estimate_sd": None, "se": None, "ci95_low": None, "ci95_high": None, "p": None,
-                         "note": "not estimable in this sample"})
+                         "note": "not reportable: carrier floor or estimability"})
             continue
         c = contrast_vector(names, a, b)
         est = float(c @ beta)
         se = float(np.sqrt(max(c @ cov @ c, 0.0)))
-        p = float(2.0 * (1.0 - cdf(abs(est) / se))) if se > 0 else None
+        if not (np.isfinite(est) and np.isfinite(se) and se > 0):
+            raise GateStop("design_not_estimable")
+        p = float(2.0 * (1.0 - cdf(abs(est) / se)))
         if role == "primary":
             primary_se = se
         rows.append({"contrast": f"e4 on {a.upper()} minus e4 on {b.upper()}", "role": role,
@@ -504,7 +521,7 @@ def fit(d, y, pcs=N_PCS, contrasts=None):
         adj = np.empty_like(pv)
         run = 0.0
         for rank, i in enumerate(order):
-            run = max(run, (len(pv) - rank) * pv[i])
+            run = max(run, (len(SECONDARY) - rank) * pv[i])
             adj[i] = min(1.0, run)
         t.loc[sec, "p_holm"] = [float(f"{v:.3g}") for v in adj]
     return t, primary_se
@@ -562,7 +579,32 @@ def epsilon(g, a):
     return valid, a[0], e4, e2
 
 
-def window_markers(F, vcf, n_samples, ancestry, size=None):
+def strict_calls(r, n_samples, ancestry):
+    """Require phased biallelic calls; invalid GT cannot be coerced to REF."""
+    if len(r[3]) != 1 or len(r[4]) != 1 or r[3] not in "ACGT" or r[4] not in "ACGT":
+        raise GateStop("variant_provenance_failed")
+    keys = r[8].split(":")
+    if "GT" not in keys or (ancestry and not {"AN1","AN2"} <= set(keys)):
+        raise GateStop("ancestry_mapping_failed")
+    raw = np.array(r[9].split(b"\t"), dtype=object)
+    if len(raw) != n_samples:
+        raise GateStop("sample_key_failed")
+    ix, distinct = pd.factorize(raw)
+    tab = np.full((len(distinct),4), -1, dtype=np.int16)
+    for i, cell in enumerate(distinct):
+        p = cell.decode().split(":")
+        if len(p) != len(keys) or re.fullmatch(r"[01]\|[01]", p[keys.index("GT")]) is None:
+            continue
+        tab[i,:2] = [int(x) for x in p[keys.index("GT")].split("|")]
+        if ancestry:
+            for j, key in enumerate(("AN1","AN2"),2):
+                v = p[keys.index(key)]
+                if v.isdigit() and 0 <= int(v) < len(GROUPS):
+                    tab[i,j] = int(v)
+    return tuple(tab[ix].T)
+
+
+def window_markers(F, vcf, n_samples, ancestry, size=None, allele_keys=None):
     """Every biallelic SNV in the flanking window, as position -> (g1, g2, a1, a2) from flare37.calls.
 
     A position carrying more than one record is dropped rather than guessed at, and the two exact variants are left
@@ -578,10 +620,13 @@ def window_markers(F, vcf, n_samples, ancestry, size=None):
         if len(alts) != 1 or len(alts[0]) != 1 or alts[0] not in "ACGT":
             continue
         if pos in seen:
-            out.pop(pos, None)                       # two records at one position: neither can be trusted
+            out.pop(pos, None)
+            if allele_keys is not None: allele_keys.pop(pos, None)
+            # two records at one position: neither can be trusted
             continue
         seen.add(pos)
-        out[pos] = F.calls(r, alts[0], n_samples, ancestry=ancestry)
+        out[pos] = strict_calls(r, n_samples, ancestry)
+        if allele_keys is not None: allele_keys[pos] = (r[3], alts[0])
     return out
 
 
