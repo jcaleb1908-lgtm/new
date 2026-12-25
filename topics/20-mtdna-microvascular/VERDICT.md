@@ -4,9 +4,16 @@
 Jonathan's independent audit, which reached the same conclusion. The haplogroup study is feasible here without a
 cluster, but a much larger cohort has already published the answer, and it is null.
 
-**Possible replacement: mtDNA copy number and new diabetic complications. NOT APPROVED.** It is a different study and
-waits for Jonathan's separate approval. Until then nothing runs: `topicmap.ON_HOLD` makes the runner refuse both cells.
-All code and workspace resources are kept.
+**Topic CLOSED 2026-12-25, on the decision of Jonathan's coordinator.** The possible replacement, mtDNA copy number and
+new diabetic complications, is **parked and not approved**. No more compute or time goes into it now, because:
+
+1. **Uncertain publication value.** The Million Veteran Program null (Zhou 2026) is far larger, and FIELD 2025 already
+   reports prospectively that lower copy number goes with more new microvascular events.
+2. **Heavy quality-control burden.** It would need DNA extraction method, blood counts near the draw, and proof that the
+   blood came before each complication.
+
+**To reopen:** Jonathan brings a genuinely novel question. The draft cell and all workspace resources are kept, and
+`topicmap.ON_HOLD` still makes the runner refuse both cells.
 
 **The question as posed:** among people with diabetes, does mitochondrial haplogroup, compared within one genetic
 ancestry group, track nephropathy, neuropathy or retinopathy?
