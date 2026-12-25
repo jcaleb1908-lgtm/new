@@ -776,6 +776,9 @@ def prefit_gates():
     else:
         enough_params = False
     return [
+        ("investigator reviewed current draft for conditional exploratory fit",
+         D37.reviewer_approved(globals().get("RUN_CONTROL", {})),
+         "explicit version and review required; no numeric release approval"),
         ("local-ancestry release readable", bool((OUT.get("rel") or {}).get("lai")), "release found"),
         ("short-read WGS or variant data available", bool(FOUND.get("wgs_srwgs") or FOUND.get("arrays")),
          "asset listed"),
@@ -916,7 +919,8 @@ def p_abandon():
              "gate counts are given in this table; read the protected state for diagnostics.")
     OUT["go"] = go
 
-    print("TOPIC 37:", "GO: exploratory model, protocol sign-off still required" if go else "STOP")
+    print("TOPIC 37:", "GO: investigator-reviewed exploratory model; final protocol and numeric release still blocked" if go else "STOP")
+    print("TOPIC 37: INTERNAL REVIEW ONLY. No numeric egress authorized by this entrypoint.")
     if counted:
         # No counts and no share in this sentence: both live in table 6b, where they are declared and masked.
         # Printed text goes into ALL_TABLES.txt exactly as written and no suppression rule can reach it.

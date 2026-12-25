@@ -43,6 +43,10 @@ def check_strict_design():
     import duckdb
     import pandas as pd
     import design37 as D
+    assert not D.reviewer_approved({})
+    assert not D.reviewer_approved({"v37_protocol_version": D.DRAFT_VERSION, "v37_investigator_reviewed": "yes"})
+    assert not D.reviewer_approved({"v37_protocol_version": "wrong", "v37_investigator_reviewed": True})
+    assert D.reviewer_approved({"v37_protocol_version": D.DRAFT_VERSION, "v37_investigator_reviewed": True})
     assert D.pnpla3_dosage(np.array([[0,1,1,2,0,-1],[0,0,1,0,2,1]])).tolist() == [0,1,2,-1,-1,-1]
     vals = pd.Series(["Female", "Male", "Nonbinary", "Not reported"])
     frame = pd.DataFrame(D.gender_terms(vals))
@@ -460,7 +464,7 @@ def dense(release, haps):
 
 
 def cell(release, haps, swap=False, overlap=None, sufficient=False, ancestry="pc", related=True,
-         missing_genome=0, malformed_related=False, low_carrier_cases=False):
+         missing_genome=0, malformed_related=False, low_carrier_cases=False, reviewed=True):
     """The V37 cell itself, against that release and a synthetic CDR. BigQuery is mocked; nothing here is real.
 
     `swap` writes the phased callset with each person's two haplotypes the other way round, which is the failure
@@ -542,10 +546,15 @@ def cell(release, haps, swap=False, overlap=None, sufficient=False, ancestry="pc
                      ("death", pd.DataFrame(columns=["person_id", "death_date"]))):
         C.save_state(df, name)
     C.save_state(pd.DataFrame({"set_key": ["liver_dx", "cirrhosis", "dm"]}), "dx_keys", internal=False)
-    ns = {"RUN_CONTROL": {"new_run": False, "max_gib": 1}, "CODE_HASH": "test", "__name__": "__main__"}
+    import design37 as D
+    control = {"new_run": False, "max_gib": 1}
+    # This attestation is synthetic only; real investigators provide their own in the notebook.
+    if reviewed:
+        control.update(v37_protocol_version=D.DRAFT_VERSION, v37_investigator_reviewed=True)
+    ns = {"RUN_CONTROL": control, "CODE_HASH": "test", "__name__": "__main__"}
     with patch.object(P, "fit_poisson_pr", wraps=P.fit_poisson_pr) as fit:
         exec(compile(open(os.path.join(root, "V37_slc16a11_counts.py")).read(), "V37", "exec"), ns)
-        should_fit = sufficient and related and not malformed_related and ancestry != "none" and not swap and overlap is None and not low_carrier_cases
+        should_fit = reviewed and sufficient and related and not malformed_related and ancestry != "none" and not swap and overlap is None and not low_carrier_cases
         assert bool(fit.call_count) == should_fit, "fit called despite a failed prerequisite or never called after GO"
     if not swap and overlap is None and missing_genome:
         d = ns["OUT"]["d"]
@@ -622,7 +631,11 @@ def cell(release, haps, swap=False, overlap=None, sufficient=False, ancestry="pc
         assert fifteen.iloc[-1]["verdict"] == "STOP"
         assert ns["OUT"].get("fitted") is None
         return
-    assert fifteen.iloc[-1]["verdict"] == ("GO" if sufficient else "STOP"), fifteen.to_dict("index")
+    assert fifteen.loc["investigator reviewed current draft for conditional exploratory fit","verdict"] == ("pass" if reviewed else "STOP")
+    assert fifteen.iloc[-1]["verdict"] == ("GO" if sufficient and reviewed else "STOP"), fifteen.to_dict("index")
+    if not reviewed:
+        assert ns["OUT"].get("fitted") is None
+        return
 
     # The relatedness filter removed exactly the flagged samples, and they are out of the analysed set.
     nine_a = pd.read_csv(os.path.join(tables, "V37_9a.csv"))
@@ -773,6 +786,7 @@ def main():
         os.makedirs(big)
         big_haps = panel()
         write_fixture(big, big_haps, F.SLC16A11)
+        cell(big, big_haps, sufficient=True, reviewed=False)
         cell(big, big_haps, sufficient=True, missing_genome=40)
         cell(big, big_haps, sufficient=True, ancestry="admix")
         cell(big, big_haps, sufficient=True, low_carrier_cases=True)

@@ -132,7 +132,7 @@ if BUCKET:
 elif OUT_DIR:
     root = Path(OUT_DIR).expanduser() / "new_runs"
     print(f"NOTE: no bucket was given, so this run writes to {root} on the APP DISK. Those files go when the app is "
-          "deleted: copy out the ALL_TABLES.txt path printed at the end, and add a Cloud Storage bucket resource to "
+          "deleted: review the candidate path printed at the end inside the workspace, and add a Cloud Storage bucket resource to "
           "this workspace before a run is worth keeping.")
 else:
     raise SystemExit("STOPPED: set BUCKET to a bucket resource of this workspace - `wb resource list`, a GCS_BUCKET "
@@ -160,7 +160,10 @@ while queue:
     cell = queue.pop(0)
     print(f"\n==================== {cell} | code {CODE_HASH} ====================")
     exec(compile((REPO / f"{cell}.py").read_text(), cell, "exec"),
-         {"RUN_CONTROL": {**RUN_CONTROL, "new_run": RUN_CONTROL["new_run"] and cell == "P00_probe"},
+         {"RUN_CONTROL": {**RUN_CONTROL, "new_run": RUN_CONTROL["new_run"] and cell == "P00_probe",
+                          **({"v37_protocol_version": globals().get("V37_PROTOCOL_VERSION"),
+                              "v37_investigator_reviewed": globals().get("V37_INVESTIGATOR_REVIEWED")}
+                             if cell == "V37_slc16a11_counts" else {})},
           # TOPIC reaches the cell too: a topic cell does not need it (each one IS its topic), but P00G is one
           # cell for every parked topic and has nothing to decide without it.
           "TOPIC": TOPIC, "CODE_HASH": CODE_HASH, "__name__": "__main__"})
@@ -178,4 +181,7 @@ while queue:
 
 out = C._run() / "tables" / "ALL_TABLES.txt"
 print(f"\nDone. Masked tables: {out}")
-print("Copy out ONLY that file. Never state/ or any file with _INTERNAL in its name.")
+if "V37_slc16a11_counts" in CELLS:
+    print("Topic 37: INTERNAL REVIEW ONLY. Do not export numerical tables; no numeric release is authorized by this runner.")
+else:
+    print("Copy out ONLY that file. Never state/ or any file with _INTERNAL in its name.")

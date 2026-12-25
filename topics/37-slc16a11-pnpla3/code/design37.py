@@ -2,6 +2,13 @@
 import numpy as np
 import pandas as pd
 
+DRAFT_VERSION = "V37-DRAFT-2026.12.25-v1.1"
+
+def reviewer_approved(control):
+    """Explicit investigator attestation for guarded exploratory fit, not final release approval."""
+    return (control.get("v37_protocol_version") == DRAFT_VERSION
+            and control.get("v37_investigator_reviewed") is True)
+
 # Broad liver diagnoses retained intentionally. This is NOT a validated MASLD definition.
 LIVER = r"^(K7[0-6]|571|572\.[2-8])"
 CIRRHOSIS = r"^(K70\.3|K74|571\.2|571\.5)"

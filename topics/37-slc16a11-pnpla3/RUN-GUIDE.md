@@ -19,6 +19,8 @@ BUCKET = "" # authorized topic-specific mount, or leave blank for private app di
 OUT_DIR = str(Path.home() / "topic37_internal_runs")
 LA_RELEASE = "" # only if verified explicit path is needed
 MAX_GIB = 120  # review and approve budget before run
+V37_PROTOCOL_VERSION = None # Jonathan enters the exact draft version only after review
+V37_INVESTIGATOR_REVIEWED = None # Jonathan sets Boolean True personally only after review
 STAGE = "topic"
 TOPIC = "V37_slc16a11_counts"
 NOTEBOOK = "v37_" + datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S")
@@ -26,6 +28,6 @@ REFRESH = False
 exec(open(f"{REPO}/RUN_PM_IN_WORKBENCH.py").read())
 ```
 
-No prior shared DX extraction is reused for the diagnosis definition. If phase or asset QC fails, or later complete-case/precision/design gates fail, STOP/HOLD; no primary numeric result. Review `<workspace output root>/new_runs/<NOTEBOOK>/tables/ALL_TABLES.txt` **inside** the Workbench only. It is an exploratory aggregate candidate, not a final release. Final numeric export is withheld until the protocol/independent disclosure review described in `PROTOCOL.md` is approved, complete tables/figures/prose and earlier releases checked, and Jonathan personally affirms allowed export. No raw state, participant rows, variant IDs linked to participants, notebooks, screenshots, logs or unmasked outputs leave. If a gate fails, communicate only safe categorical reason.
+The version to review is `V37-DRAFT-2026.12.25-v1.1`. Jonathan alone supplies both entries after reading and accepting the conditional exploratory design, verifying assets and documenting prior outcome access. Absent, false or mismatched input automatically prevents fitting, even when all data gates pass. This is not final approval, a signed protocol, or permission for numeric export. No prior shared DX extraction is reused for the diagnosis definition. If phase or asset QC fails, or later complete-case/precision/design gates fail, STOP/HOLD; no primary numeric result. Review `<workspace output root>/new_runs/<NOTEBOOK>/tables/ALL_TABLES.txt` **inside** the Workbench only. It is an exploratory aggregate candidate, not a final release. Final numeric export is withheld until the protocol/independent disclosure review described in `PROTOCOL.md` is approved, complete tables/figures/prose and earlier releases checked, and Jonathan personally affirms allowed export. No raw state, participant rows, variant IDs linked to participants, notebooks, screenshots, logs or unmasked outputs leave. If a gate fails, communicate only safe categorical reason.
 
 Offline tests (invented data only): `python topics/37-slc16a11-pnpla3/code/test_synthetic.py` (requires duckdb and shared offline dependencies). Real CDR schema, completeness, budget, assay quality and effect remain unverified.
