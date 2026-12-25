@@ -212,14 +212,14 @@ def _fake_bq(sql, params, label):
 RUN_CONTROL = {"new_run": False, "pm_src_rx": r"^PPI", "ehr_src_rx": r"^EHR site", "max_gib": 1}
 CELLS = ("V01_cholecystectomy", "V02_postop_opioid_counts", "V03_fnd_counts", "V05_ms_cardiometabolic",
          "V09_fib4_gap", "V10_zoster_phn", "V11_derm_neuropathy",
-         "P00C_capability", "V17_prodromal_counts", "V21_glp1_vs_sglt2",
+         "P00C_capability", "V17_prodromal_counts", "V20_mtdna_counts", "V21_glp1_vs_sglt2",
          "V23_penetrance_counts", "V24_notch3_counts", "V25_ibd_delay", "V26_sglt2_vs_dpp4", "V27_discrimination", "V29_central_obesity",
          "V34_biospecimen", "V36_apoe_counts", "V37_slc16a11_counts")
 
 # Cells whose topic needs no laboratory value and no physical measurement must never query `measurement`.
 NO_MEASUREMENT = {"V01_cholecystectomy", "V02_postop_opioid_counts", "V03_fnd_counts", "V05_ms_cardiometabolic",
                   "V10_zoster_phn", "V11_derm_neuropathy", "V17_prodromal_counts",
-                  "P00C_capability", "V21_glp1_vs_sglt2", "V25_ibd_delay", "V26_sglt2_vs_dpp4",
+                  "P00C_capability", "V20_mtdna_counts", "V21_glp1_vs_sglt2", "V25_ibd_delay", "V26_sglt2_vs_dpp4",
                   "V34_biospecimen", "V36_apoe_counts", "V37_slc16a11_counts"}
 MEASUREMENT_LABELS = tuple(f"{k} values" for k in P.LABS) + ("enrolment physical measurements",
                                                              "measurement concepts by name")
@@ -261,6 +261,15 @@ with gzip.open(os.path.join(_rel, "global", "chr19.global.anc.gz"), "wt") as fh:
     fh.write("SAMPLE\teas\tamr\teur\tafr\tsas\n")
     for _s in LA_SAMPLES:
         fh.write(f"{_s}\t0.01\t0.40\t0.50\t0.08\t0.01\n")
+# Topic 20's release, beside it: a per-person haplogroup table and the global-ancestry predictions. The topic's own
+# test (topics/20-mtdna-microvascular/code/test_synthetic.py) covers the shapes this one leaves out.
+_aux = os.path.dirname(os.path.dirname(_rel))
+os.makedirs(os.path.join(_aux, "mitochondria"), exist_ok=True)
+os.makedirs(os.path.join(_aux, "ancestry"), exist_ok=True)
+pd.DataFrame({"s": pid, "haplogroup": np.where(pid % 2 == 0, "H1a", "L2a1")}).to_csv(
+    os.path.join(_aux, "mitochondria", "haplogroups.tsv"), sep="\t", index=False)
+pd.DataFrame({"research_id": pid, "ancestry_pred": np.where(pid % 3 == 0, "afr", "eur")}).to_csv(
+    os.path.join(_aux, "ancestry", "ancestry_preds.tsv"), sep="\t", index=False)
 _bin = os.path.join(TMP, "bin")
 os.makedirs(_bin, exist_ok=True)
 with open(os.path.join(_bin, "tabix"), "w") as fh:
@@ -295,8 +304,31 @@ assert _bad.empty and _why, "a FORMAT with no ancestry field was read anyway"
 _mis, _why2 = LA.parse_records(["chr19\t1\t.\tT\tC\t.\t.\t.\tGT:AN1:AN2\t0|1:1:2\t0|1:2:2"],
                                LA_SAMPLES, LA.groups(_found))
 assert _mis.empty and any("sample columns" in k for k in _why2), f"column mismatch was not caught: {_why2}"
-print("\nlocal ancestry: the release is found on the mount, its codes, header, index and window are read, and a "
-      "renamed field or a column mismatch stops the count instead of silently zeroing it")
+# An explicit LA_RELEASE wins over the search, and a wrong one stops rather than being searched past.
+C.CFG["la_release"] = str(_found)
+assert str(LA.find_release()) == str(_found), "an explicit release path was not honoured"
+assert "given by" in str(C.CFG.get("la_release_source")), "the source of the release was not recorded"
+C.CFG["la_release"] = os.path.join(TMP, "nowhere")
+try:
+    LA.find_release()
+    raise AssertionError("a release path with no ancestry_groups.tsv was accepted")
+except SystemExit as _stop:
+    assert "LA_RELEASE" in str(_stop), f"the stop message does not name the setting: {_stop}"
+C.CFG["la_release"] = ""
+assert str(LA.find_release()) == str(_found), "the search did not resume once the override was cleared"
+# A mounted bucket is a gcsfuse filesystem over hundreds of thousands of per-participant files, and a recursive
+# search over one walks all of them: a run stopped dead doing exactly that. The lookup is a fixed list of paths,
+# so a release somewhere else must come back as not found - and be given with LA_RELEASE - rather than be hunted.
+_decoy = os.path.join(TMP, "decoy_mount", "some-resource", "nowhere", "deep", "local_ancestry_inference", "v9")
+os.makedirs(_decoy, exist_ok=True)
+open(os.path.join(_decoy, "ancestry_groups.tsv"), "w").write("vcf_ancestry_index\tancestry_code\n0\teas\n")
+C.CFG["mount_root"] = os.path.join(TMP, "decoy_mount")
+assert LA.find_release() is None, "the mount was searched instead of looked up at known paths"
+C.CFG["mount_root"] = LA_ROOT
+assert "on the mount" in str(C.CFG.get("la_release_source")), "the mount was not recorded as the source"
+print("\nlocal ancestry: the release is found on the mount or taken from LA_RELEASE, its codes, header, index and "
+      "window are read, and a renamed field, a column mismatch or a wrong path stops the count instead of silently "
+      "zeroing it")
 
 fails = []
 for cell in CELLS:

@@ -17,7 +17,7 @@ TOPIC_CELLS = {
     "17": "V17_prodromal_counts",       "21": "V21_glp1_vs_sglt2",
     "23": "V23_penetrance_counts",      "25": "V25_ibd_delay",
     "26": "V26_sglt2_vs_dpp4",          "27": "V27_discrimination",
-    "24": "V24_notch3_counts",
+    "20": "V20_mtdna_counts",           "24": "V24_notch3_counts",
     "29": "V29_central_obesity",        "34": "V34_biospecimen",
     "36": "V36_apoe_counts",            "37": "V37_slc16a11_counts",
 }
@@ -43,7 +43,7 @@ NEEDS = {
     "23": (("variant_annotation", "wgs_srwgs"), "TTR, LDLR and APOB penetrance"),
     "24": (("variant_annotation", "wgs_srwgs"), "NOTCH3 (CADASIL) recognition gap, the same two tables as 23"),
     "19": (("wgs_srwgs", "local_ancestry", "star_alleles"), "CPIC mismatch by local ancestry (no cell yet)"),
-    "20": (("wgs_srwgs", "mtdna"), "mitochondrial DNA and microvascular disease (no cell yet)"),
+    "20": (("wgs_srwgs", "mtdna"), "mitochondrial haplogroup and diabetic microvascular disease"),
     "36": (("local_ancestry", "wgs_srwgs", "cognitive"), "APOE e4 effect modification by local ancestry"),
     "37": (("local_ancestry", "wgs_srwgs"), "SLC16A11 and liver disease, conditional on PNPLA3"),
 }
@@ -51,8 +51,13 @@ NEEDS = {
 # What no amount of loading fixes: a topic can have every asset listed above and still not be answerable in
 # BigQuery from this repo.
 BEYOND_BIGQUERY = {
-    "19": "star alleles, CYP2D6 copy number included: Hail on Dataproc",
-    "20": "heteroplasmy fraction from the sequence data: Hail on Dataproc",
+    # Topic 19 was here until 2026-12-25, as "star alleles, CYP2D6 copy number included: Hail on Dataproc".
+    # A listing of its own workspace killed that: the release has already done the calling, and ships it as one
+    # flat TSV per gene under snpindel/aux/pgx/{high,low}_concordance/ - cyp2d6_cohort_foxtrot_results.tsv among
+    # them, so copy number was handled upstream. Nothing about this topic needs a cluster. What is left to settle
+    # is scientific, not infrastructural, and is written up in topics/19-cpic-local-ancestry/VERDICT.md.
+    "20": "a per-person haplogroup table among the release's files (V20 looks); if there is only a Hail table, a "
+          "cluster",
     "36": "APOE's two SNPs phased with each other and with the ancestry call: the annotation table gives neither",
 }
 
@@ -60,7 +65,7 @@ BEYOND_BIGQUERY = {
 # asset is INDEX, because a counting cell that queries BigQuery would print an empty denominator, which reads as
 # "nobody" instead of "not readable from here". Topic 37 reads the local-ancestry VCFs itself, through their tabix
 # index (topics/37-slc16a11-pnpla3/code/flare37.py), so for 37 files-only is the normal case and not a blocker.
-READS_FILES = {"37": ("local_ancestry",)}
+READS_FILES = {"37": ("local_ancestry",), "19": ("local_ancestry", "star_alleles")}
 
 # The topics waiting on a workspace other than RUTI, and the folder each one's record lives in.
 PARKED = ("19", "20", "24", "36", "37")
