@@ -13,6 +13,8 @@
 #
 # It still fits nothing unless the counts clear the gate, and what it then fits is labelled exploratory, because
 # topic 37 has no signed protocol (STUDY-LIFECYCLE stage 4).
+import io
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -40,6 +42,7 @@ NEEDS = X.needs(dx=["liver_dx", "cirrhosis", "dm"])
 STATE = X.ensure(NEEDS, globals().get("RUN_CONTROL", {}), label="topic 37, SLC16A11")
 DX, VIS = STATE["dx"], STATE["visits"]
 MG = globals().get("RUN_CONTROL", {}).get("max_gib", 120)
+MIN_CARRIER_CASES = 50
 MIN_CASES = 1000          # documented liver-disease cases with an ancestry call, below which there is no study
 MIN_EVENTS_PER_PARAM = 5  # M13: events per fitted parameter, below which nothing is fitted
 FOUND, OUT = {}, {}
@@ -55,7 +58,7 @@ FOUND, OUT = {}, {}
 POPULATION = (
     "Participants in the v9 phased callset AND the FLARE local-ancestry release (the putatively admixed subset), "
     "with both SLC16A11 haplotypes called at all five SNPs, PNPLA3 rs738409 called, per-sample phase continuity on "
-    "both flanks, a genome-wide ancestry record, and at least one EHR visit. One participant per relatedness "
+    "both flanks, a complete genome-wide ancestry record, age at cutoff, and at least one EHR visit. One participant per relatedness "
     "cluster. No ancestry group is excluded: local ancestry is a covariate, not a filter.")
 PLAN = (
     {"key": "primary", "outcome": "liver", "exposure": "five_snp", "subset": "all", "family": "primary",
@@ -209,8 +212,7 @@ def p_cases():
     C.show("4", "Cases available for the conditional analysis", pd.DataFrame(rows), counts=["cases"],
            note="These are EHR-documented cases, not biopsy-confirmed disease. The same two-codes rule is used for "
                 "every outcome so that ascertainment does not differ between them.")
-    C.save_state(pd.DataFrame([{"liver": len(liver), "cirrhosis": len(cirr), "dm": len(dm)}]), "v37_counts",
-                 internal=False)
+    C.save_state(pd.DataFrame([{"liver": len(liver), "cirrhosis": len(cirr), "dm": len(dm)}]), "v37_counts")
 C.part("3 the cases", p_cases)
 
 
@@ -438,6 +440,71 @@ def p_read():
 C.part("4 reading the loci", p_read)
 
 
+def read_relatedness_manifest(aux):
+    """A release flag list is mandatory, not inferred from an arbitrary file or column.
+
+    A readable header-only manifest is valid (no samples flagged); a missing, ambiguous, malformed,
+    or headerless file is not. IDs must be numeric like the release sample axis used by this cell.
+    Distinguish empty from unavailable and never print IDs or paths.
+    """
+    try:
+        files = [x for x in F.listdir(f"{aux}/relatedness")
+                 if re.search(r"flag.*\.(tsv|csv|txt)$", x, re.I)]
+        if len(files) != 1:
+            return None
+        raw = F.read_all(f"{aux}/relatedness/{files[0]}")
+        first = raw.decode("utf-8-sig").splitlines()[0]
+        sep = "\t" if "\t" in first else "," if "," in first else r"\s+"
+        t = pd.read_csv(io.BytesIO(raw), sep=sep, dtype=str, encoding="utf-8-sig")
+        cols = [c for c in t if str(c).strip().lower() in
+                {"sample_id", "sample", "research_id", "person_id", "s"}]
+        if len(cols) != 1:
+            return None
+        ids = t[cols[0]].astype("string").str.strip()
+        if ids.isna().any() or not ids.str.fullmatch(r"[0-9]+").all():
+            return None
+        return set(ids.astype(str))
+    except (OSError, ValueError, IndexError, UnicodeError, subprocess.SubprocessError):
+        return None
+
+
+def ancestry_complete(d):
+    """Finite complete genome-wide records; admixture must be a valid composition."""
+    pc = [c for c in d if c.startswith("genome_pc")]
+    admix = [c for c in d if c.startswith("genome_admix")]
+    if not (bool(pc) ^ bool(admix)):
+        return pd.Series(False, index=d.index)
+    block = d[pc or admix].apply(pd.to_numeric, errors="coerce")
+    ok = pd.Series(np.isfinite(block.to_numpy(dtype=float)).all(axis=1), index=d.index)
+    if admix:
+        ok &= block.ge(0).all(axis=1) & block.le(1).all(axis=1)
+        ok &= np.isclose(block.sum(axis=1), 1.0, atol=0.001, rtol=0)
+    return ok
+
+
+def analysis_mask(d):
+    """Exactly the analysis denominator used by both the funnel and every model."""
+    return ((d["called"] == 2) & d["local_complete"] & d["pnpla3_called"] & d["ehr"] & d["unrelated"]
+            & d["local_complete"] & d["genome_complete"] & d["age_complete"]).fillna(False)
+
+
+def ancestry_terms(a):
+    """Drop one separately chosen reference from each varying compositional block."""
+    terms, refs = [], {}
+    for label, prefix in (("local", "local_"), ("genome_admix", "genome_admix")):
+        varying = [c for c in a if c.startswith(prefix) and c != "local_complete" and a[c].nunique() > 1]
+        if varying:
+            # Prefer European local ancestry when it varies; otherwise take the most prevalent
+            # varying component, with a deterministic name tie-breaker. ADMIX columns are numbered:
+            # do not infer which population each number names or reuse the local reference.
+            ref = "local_eur" if label == "local" and "local_eur" in varying else sorted(
+                varying, key=lambda c: (-float(a[c].mean()), c))[0]
+            refs[label] = ref
+            terms.extend(c for c in varying if c != ref)
+    terms.extend(c for c in a if c.startswith("genome_pc") and a[c].nunique() > 1)
+    return terms, refs
+
+
 def p_frame():
     """One row per person: the haplotypes they carry, the ancestry those haplotypes sit on, their PNPLA3 dosage and
     their outcomes. The join from the release's sample IDs to `person_id` is proved here, not assumed: the release
@@ -484,8 +551,7 @@ def p_frame():
                 "one - in real phased data (HGDP and 1000 Genomes) that pattern is about 40 percent of African "
                 "haplotypes against 25 percent five-SNP in American ones, so calling them together would invent the "
                 "exposure. 'missing' is a missing or unphased genotype, or an ancestry that changes inside the "
-                f"1.2 kb of the gene: {diag['missing_or_unphased']:,} and "
-                f"{diag['ancestry_switch_inside_gene']:,} haplotypes respectively, left out rather than counted as "
+                "1.2 kb of the gene; those haplotypes are left out rather than counted as "
                 "reference.")
 
     ids = pd.Series(a["samples"], dtype=str)
@@ -520,7 +586,8 @@ def p_frame():
     # The ancestry of the chromosome that carries the risk allele - the claim this study is about - and, for
     # everyone, how many of their two SLC16A11 haplotypes are of each ancestry.
     for code in sorted(set(codes.values())):
-        hap[f"local_{code}"] = ((anc_code == code) & (k != "missing")).sum(axis=1).astype("Int8")
+        hap[f"local_{code}"] = ((anc_code.to_numpy() == code) & (k.to_numpy() != "missing")).sum(axis=1).astype("int8")
+    hap["local_complete"] = hap.filter(regex=r"^local_").sum(axis=1).eq(2)
     risk = np.where(k["hap1"].eq("five_snp"), anc_code["anc1"],
                     np.where(k["hap2"].eq("five_snp"), anc_code["anc2"], ""))
     hap["risk_haplotype_ancestry"] = risk
@@ -554,29 +621,36 @@ def p_frame():
     # A GENOME-WIDE ancestry covariate, beside the local call and never instead of it. Not the mean of this
     # study's own two chromosomes, which is what this cell used to adjust on: that weights chr22 like chr17 and
     # puts part of the exposure into the covariate, since SLC16A11 is on chr17.
+    OUT["genome_ancestry_read"] = False
     try:
         gl, gl_src = F.genome_ancestry(OUT["rel"]["aux"])
         gl.index = gl.index.astype(str)
+        gl.columns = [str(c).strip().lower().replace(" ", "").replace("_", "") for c in gl]
+        gl.columns = [c.replace("pca", "pc", 1) if c.startswith("pca") else c for c in gl]
+        if not gl.index.is_unique or not gl.columns.is_unique or not len(gl.columns):
+            raise ValueError("invalid genome-wide ancestry schema")
+        if not (all(re.fullmatch(r"pc[0-9]+", c) for c in gl)
+                or all(re.fullmatch(r"admix[0-9]+", c) for c in gl)):
+            raise ValueError("invalid genome-wide ancestry covariate columns")
         for col in gl.columns:
             d[f"genome_{col}"] = pd.to_numeric(pd.Series(gl[col].reindex(ids[joined].values).values),
                                                errors="coerce").values
-        OUT["genome_ancestry_source"] = gl_src
-        print(f"genome-wide ancestry covariate: {gl_src}")
+        OUT["genome_ancestry_read"] = True
+        OUT["genome_ancestry_source"] = ("principal components" if all(c.startswith("pc") for c in gl)
+                                         else "admixture proportions")
     except (OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
-        OUT["genome_ancestry_source"] = f"not read ({why(exc)})"
-        print(f"NOTE: the genome-wide ancestry files were not read ({why(exc)}), so the models below adjust for "
-              "the local call only.")
-    # ---- selection QC: one participant per relatedness cluster -------------------------------------------
-    # Relatives share both the haplotype and the household, so leaving them in overstates precision and can
-    # manufacture an association out of a single extended family. The release flags them; when it does not, the
-    # cell says so rather than pretending the filter ran.
-    rel_ids = F.related_samples(OUT["rel"]["aux"])
-    d["unrelated"] = True if rel_ids is None else ~d["sample_id"].astype(str).isin(rel_ids)
-    OUT["relatedness"] = ("no flagged-sample list in the release" if rel_ids is None
-                          else f"{int((~d['unrelated']).sum()):,} of this frame flagged")
+        OUT["genome_ancestry_source"] = "not read"
+        print(f"NOTE: genome-wide ancestry could not be validated ({why(exc)}); no model will be fitted.")
+    d["genome_complete"] = ancestry_complete(d)
+    d["age_complete"] = pd.Series(np.isfinite(pd.to_numeric(d["age"], errors="coerce").astype(float)),
+                                    index=d.index)
+    # A genuine release flag list is an eligibility condition, not an optional filter.
+    rel_ids = read_relatedness_manifest(OUT["rel"]["aux"])
+    OUT["relatedness_read"] = rel_ids is not None
+    d["unrelated"] = False if rel_ids is None else ~d["sample_id"].astype(str).isin(rel_ids)
     C.show("9a", "Selection and relatedness QC", pd.DataFrame([
         {"check": "related samples flagged by the release",
-         "result": "no list found, so NO relatedness filter was applied" if rel_ids is None else
+         "result": "no validated list, so the analysis stops" if rel_ids is None else
                    "flagged samples dropped from every analysis",
          "people_removed": 0 if rel_ids is None else int((~d["unrelated"]).sum())},
         {"check": "participants in the phased callset but not in FLARE",
@@ -589,16 +663,15 @@ def p_frame():
          "people_removed": max(0, OUT.get("continuity", {}).get("of", 0)
                                - OUT.get("continuity", {}).get("kept", 0))}]),
         counts=["people_removed"],
-        note="If the first row says no list was found, the unrelated-only criterion in table A1 was NOT met and "
-             "every estimate below is to be read as if relatives are present. That is a limitation to state, not "
-             "a filter to approximate.")
+        note="A missing or invalid release list fails closed: no participant is eligible and no model is fitted.")
 
     # ---- missingness, on the population's own criteria ---------------------------------------------------
     crit = [("both SLC16A11 haplotypes called at all five SNPs", d["called"] == 2),
             ("PNPLA3 rs738409 called", d["pnpla3_called"].astype(bool)),
+            ("two valid local ancestry calls", d["local_complete"]),
             ("at least one EHR visit", d["ehr"]),
-            ("a genome-wide ancestry record", d.filter(like="genome_").notna().all(axis=1)
-             if len(d.filter(like="genome_").columns) else pd.Series(False, index=d.index)),
+            ("complete genome-wide ancestry record", d["genome_complete"]),
+            ("age at the CDR cutoff available", d["age_complete"]),
             ("unrelated", d["unrelated"])]
     C.show("9b", "Missingness against each criterion of the prespecified population", pd.DataFrame([
         {"criterion": name, "people_meeting_it": int(m.sum()),
@@ -612,12 +685,15 @@ def p_frame():
 
     C.save_state(d, "v37_frame")
     OUT["d"] = d
-    keep = (d["called"] == 2) & d["pnpla3_called"] & d["ehr"] & d["unrelated"]
+    keep = analysis_mask(d)
     cov = pd.DataFrame([{
         "people_joined_to_the_CDR": len(d),
         "with_both_SLC16A11_haplotypes_called": int((d["called"] == 2).sum()),
-        "and_PNPLA3_called": int(((d["called"] == 2) & d["pnpla3_called"]).sum()),
-        "and_an_EHR_visit": int(((d["called"] == 2) & d["pnpla3_called"] & d["ehr"]).sum()),
+        "and_two_valid_local_ancestry_calls": int(((d["called"] == 2) & d["local_complete"]).sum()),
+        "and_PNPLA3_called": int(((d["called"] == 2) & d["local_complete"] & d["pnpla3_called"]).sum()),
+        "and_an_EHR_visit": int(((d["called"] == 2) & d["local_complete"] & d["pnpla3_called"] & d["ehr"]).sum()),
+        "and_complete_genome_ancestry": int(((d["called"] == 2) & d["local_complete"] & d["pnpla3_called"] & d["ehr"] & d["genome_complete"]).sum()),
+        "and_age_available": int(((d["called"] == 2) & d["local_complete"] & d["pnpla3_called"] & d["ehr"] & d["genome_complete"] & d["age_complete"]).sum()),
         "and_unrelated": int(keep.sum()),
         "of_those_with_liver_disease": int(d.loc[keep, "liver"].sum())}])
     C.show("9", "From the release's samples to the people this study can analyse", cov, counts=list(cov.columns),
@@ -632,7 +708,7 @@ def p_conditional():
     d = OUT.get("d")
     if d is None or d.empty:
         return
-    a = d.loc[(d["called"] == 2) & d["pnpla3_called"] & d["ehr"] & d["unrelated"]].copy()
+    a = d.loc[analysis_mask(d)].copy()
     OUT["a"] = a
     if a.empty:
         return
@@ -673,64 +749,127 @@ def p_conditional():
 C.part("6 the conditional counts", p_conditional)
 
 
-def p_fit():
-    """One exploratory model, only if the counts clear the gate: the prevalence ratio of liver disease per risk
-    haplotype, conditional on PNPLA3 and adjusted for ancestry. Exploratory because topic 37 has no signed protocol."""
+def prefit_gates():
+    """Evaluate every prerequisite from actual eligible people BEFORE calling any model."""
     a = OUT.get("a")
-    if a is None or a.empty:
+    counted = a is not None and not a.empty
+    cases = int(a["liver"].sum()) if counted else 0
+    carriers = int(a.loc[a["five_snp"].ge(1), "liver"].sum()) if counted else 0
+    mde = G.mde_odds_ratio(cases * 11, 1 / 11, 0.10) if cases >= 10 else np.nan
+    phased = OUT.get("phased") or {}
+    snps_p = phased.get("SLC16A11") or {}
+    snps_22 = phased.get("PNPLA3") or {}
+    al = OUT.get("align") or {}
+    cont = OUT.get("continuity") or {}
+    n_five = len({x[0] for x in snps_p.get("snps", ())} & {y[0] for y in F.SLC16A11})
+    anc, _ = ancestry_terms(a) if counted else ([], {})
+    if counted:
+        numeric = [c for c in ["age", "pnpla3"] + anc if a[c].nunique() > 1]
+        enough_params = P.feasibility_gate(a, "liver", "five_snp",
+                                           n_params=len(numeric) + 3) == "ok"
+    else:
+        enough_params = False
+    return [
+        ("local-ancestry release readable", bool((OUT.get("rel") or {}).get("lai")), "release found"),
+        ("short-read WGS or variant data available", bool(FOUND.get("wgs_srwgs") or FOUND.get("arrays")),
+         "asset listed"),
+        ("all five SLC16A11 SNPs in the phased callset", n_five == len(F.SLC16A11), "exact sites required"),
+        ("PNPLA3 rs738409 in the phased callset",
+         bool({x[0] for x in snps_22.get("snps", ())} & {"rs738409"}), "exact site required"),
+        ("haplotype orientation agrees (table 6b)", bool(al.get("informative")) and al.get("share_as_is", 0) >= 0.99,
+         "informative marker agreement required"),
+        ("per-sample phase continuity on both flanks (table 6d)", bool(cont.get("kept")),
+         "per-person continuity required"),
+        ("genome-wide ancestry linked", bool(OUT.get("genome_ancestry_read")) and counted,
+         OUT.get("genome_ancestry_source", "not read")),
+        ("relatedness filter applied", bool(OUT.get("relatedness_read")), "validated flag list required"),
+        (f"at least {MIN_CASES:,} cases with an ancestry call", counted and cases >= MIN_CASES,
+         "actual complete and unrelated cohort only"),
+        (f"at least {MIN_CARRIER_CASES} liver cases with the risk haplotype", counted and carriers >= MIN_CARRIER_CASES,
+         "actual complete and unrelated cohort only"),
+        ("smallest detectable conditional odds ratio at most 1.35", bool(np.isfinite(mde) and mde <= 1.35),
+         "prespecified planning approximation"),
+        ("primary exposure and events per parameter adequate", enough_params, "actual analytical cohort only"),
+    ]
+
+
+def p_fit():
+    """Exploratory models only after every prespecified gate passes on the actual analysis population."""
+    gates = prefit_gates()
+    OUT["prefit_gates"] = gates
+    if not all(ok for _, ok, _ in gates) or C.STATE.get("failed"):
+        C.show("13", "Prespecified analyses not fitted", pd.DataFrame([
+            {"analysis": x["label"], "outcome": x["outcome"], "family": x["family"],
+             "alpha": ALPHA if x["family"] == "primary" else ALPHA / N_CORRECTED,
+             "status": "not fitted: prefit gate STOP"} for x in PLAN]), counts=[],
+             note="No model was called. See table 15; failure or missing information is a stop, not a model result.")
         return
+    a = OUT["a"]
     covs = ["sex"]
-    # Compositional covariates need a reference dropped: the local counts sum to 2 and admixture proportions to 1,
-    # so with a constant in the model every term diverges and M12 condemns the whole fit. PRINCIPAL COMPONENTS are
-    # not compositional - they sum to nothing - so dropping one of those would throw away a real covariate, and the
-    # genome-wide columns are only treated as a set when they are admixture proportions.
-    comp = [c for c in a.columns if c.startswith("local_") or c.startswith("genome_admix")]
-    # The reference has to be chosen among the columns that actually VARY. An ancestry absent from the analysed
-    # population is a constant-zero column, dropped later for having one value - so naming it the reference drops
-    # nothing, and the compositional columns that survive still sum to a constant, which is singular with an
-    # intercept. The fit then comes back LinAlgError and M12 condemns the whole table. (Found on synthetic data,
-    # 2026-12-25, where only two ancestries are present.)
-    varies = [c for c in comp if a[c].notna().any() and a[c].nunique() > 1]
-    ref = ("eur" if any(c in ("genome_admixeur", "local_eur") for c in varies)
-           else (a[varies].mean().idxmax().split("_", 1)[1] if varies else ""))
-    anc = [c for c in varies if not c.endswith(f"_{ref}")] + [c for c in a.columns if c.startswith("genome_pc")]
-    numeric = [c for c in ["age", "pnpla3"] + anc if c in a.columns and a[c].notna().any() and a[c].nunique() > 1]
-    OUT["ancestry_reference"] = ref
-    gate = P.feasibility_gate(a, "liver", "five_snp", n_params=len(numeric) + 3)
-    if gate != "ok":
-        C.show("13", "The conditional model", pd.DataFrame([{"analysis": "liver disease per risk haplotype",
-                                                            "status": gate}]), counts=[],
-               note="Nothing was fitted: fewer than 21 exposed, or fewer than five outcomes per parameter (M13).")
-        return
     rows = []
     for spec in PLAN:                       # the prespecified table, in its prespecified order
         sub = a if spec["subset"] == "all" else a.query(spec["subset"])
         out, x = spec["outcome"], spec["exposure"]
         alpha = ALPHA if spec["family"] == "primary" else ALPHA / N_CORRECTED
         # Inside a PNPLA3 stratum the dosage is constant or near it, so it cannot also be a covariate there.
-        nn = [c for c in numeric if not (spec["subset"].startswith("pnpla3") and c == "pnpla3")]
+        anc, refs = ancestry_terms(sub)
+        nn = [c for c in ["age", "pnpla3"] + anc if sub[c].nunique() > 1
+              and not (spec["subset"].startswith("pnpla3") and c == "pnpla3")]
+        # Prevent an absent exposure from being reported as the intercept by fit_poisson_pr.
+        # The PNPLA3 carrier stratum has variable dosage (1 or 2); keep dosage there as planned.
+        if spec["subset"] == "pnpla3 >= 1" and sub["pnpla3"].nunique() > 1:
+            nn.append("pnpla3")
         row = {"analysis": spec["label"], "outcome": out, "family": spec["family"], "alpha": round(alpha, 5)}
         # `family` is carried through to table 15, which has to find the primary row without matching on its label.
-        why = P.feasibility_gate(sub, out, x, n_params=len(nn) + 3) if len(sub) else "no one in this population"
+        why = (P.feasibility_gate(sub, out, x, n_params=len(nn) + 3) if len(sub) and sub[x].nunique() > 1
+               else "no exposure variation or empty population")
         if why != "ok":
             rows.append({**row, "n": len(sub), "events": int(sub[out].sum()) if len(sub) else 0,
                          "status": f"not fitted: {why}"})
             continue
+        # Use the same design as the fitter; check rank before fitting rather than trusting a pseudo-inverse.
+        design, _ = C.design(sub, covs + [x], numeric=nn, outcome=sub[out])
+        design = design.loc[:, design.nunique() > 1]
+        matrix = np.column_stack([np.ones(len(design)), design.to_numpy(dtype=float)])
+        if not np.isfinite(matrix).all() or np.linalg.matrix_rank(matrix) < matrix.shape[1]:
+            rows.append({**row, "status": "not fitted: rank deficient design"})
+            continue
         crude, _ = P.fit_poisson_pr(sub, out, x, covs=(), numeric=())
         adj, sheet = P.fit_poisson_pr(sub, out, x, covs=covs, numeric=nn)
         p_val = adj.get("p")
+        if adj.get("status") == "estimated" and (adj.get("term") != x or adj.get("n") != len(sub)
+                or not all(np.isfinite(adj.get(k, np.nan)) for k in ("PR", "lo", "hi", "p"))):
+            adj["status"] = "not_estimable:wrong term, denominator or nonfinite estimate"
+        est_ok = adj.get("status") == "estimated"
+        # Explicit complementary cells protect table 13 estimates. Keep raw diagnostics INTERNAL.
+        exposed = sub[x].gt(0)
+        ep = int((exposed & sub[out].eq(1)).sum())
+        en = int((exposed & sub[out].eq(0)).sum())
+        up = int((~exposed & sub[out].eq(1)).sum())
+        un = int((~exposed & sub[out].eq(0)).sum())
         rows.append({**row, "n": adj.get("n"), "events": adj.get("events"),
-                     "PR_crude": crude.get("PR"), "PR_adjusted": adj.get("PR"), "lo": adj.get("lo"),
-                     "hi": adj.get("hi"), "p": p_val, "status": adj.get("status"),
-                     "passes_its_alpha": ("" if p_val is None or adj.get("status") != "ok"
+                     "n_exposed": int(exposed.sum()), "exposed_events": ep, "exposed_nonevents": en,
+                     "unexposed_events": up, "unexposed_nonevents": un,
+                     "PR_crude": crude.get("PR") if crude.get("status") == "estimated" and est_ok else None,
+                     "PR_adjusted": adj.get("PR") if est_ok else None, "lo": adj.get("lo") if est_ok else None,
+                     "hi": adj.get("hi") if est_ok else None, "p": p_val if est_ok else None, "status": adj.get("status"),
+                     "passes_its_alpha": ("" if p_val is None or not est_ok
                                           else "yes" if p_val < alpha else "no"),
-                     "divergent_count": int(sheet["divergent"].sum()) if len(sheet) else None})
+                     "model_qc": ("divergence flag" if sheet["divergent"].any() else "no divergence flag") if len(sheet) else "",
+                     "local_reference": refs.get("local", ""), "global_reference": refs.get("genome_admix", "")})
     C.show("13", "The prespecified analyses, in the order table A4 declares them", pd.DataFrame(rows),
-           counts=["n", "events"],
+           counts=["n", "events", "n_exposed", "exposed_events", "exposed_nonevents",
+                   "unexposed_events", "unexposed_nonevents"],
+           partitions=[("n", "exposed_events", "exposed_nonevents", "unexposed_events", "unexposed_nonevents"),
+                       ("events", "exposed_events", "unexposed_events"),
+                       ("n_exposed", "exposed_events", "exposed_nonevents")],
+           deps={k: ["n", "events", "n_exposed", "exposed_events", "exposed_nonevents",
+                     "unexposed_events", "unexposed_nonevents"]
+                 for k in ("PR_crude", "PR_adjusted", "lo", "hi", "p", "passes_its_alpha")},
+           cross=True,
            note="Modified Poisson with robust variance (M20), adjusted for sex, age, PNPLA3 dosage, the local "
                 "ancestry of the SLC16A11 haplotypes and genome-wide ancestry"
-                + (f", compositional sets read against {OUT['ancestry_reference']} ancestry"
-                   if OUT.get("ancestry_reference") else "")
+                ", with separate varying references for local and ADMIX compositions"
                 + f". `alpha` is this row's prespecified threshold: {ALPHA} for the primary question and "
                 f"{ALPHA / N_CORRECTED:.5f} for each of the {N_CORRECTED} corrected tests. Read `status` before "
                 "any estimate (M12). The two PNPLA3 rows belong beside each other - the question is what the "
@@ -743,93 +882,35 @@ C.part("7 the prespecified analyses", p_fit)
 
 
 def p_abandon():
-    c = C.load_state("v37_counts", internal=False)
-    n_liver = int(c.iloc[0]["liver"])
-    a = OUT.get("a")
-    counted = a is not None and not a.empty
-    cases = int(a["liver"].sum()) if counted else n_liver * (G.LA_PARTICIPANTS_DOC / 535662)
-    carriers = int(a.loc[a["five_snp"].ge(1), "liver"].sum()) if counted else np.nan
-    mde = G.mde_odds_ratio(cases * 11, 1 / 11, 0.10) if cases >= 10 else np.nan
-    snps = OUT.get("genes", {}).get("SLC16A11", {}).get("snps", [])
-    t = G.abandon([
-        {"condition": "no local-ancestry release readable in this workspace",
-         "value": float(not (OUT.get("rel") or {}).get("lai")), "abandon_if": lambda v: v > 0},
-        {"condition": "no short-read WGS or variant data in this CDR",
-         "value": float(len(FOUND.get("wgs_srwgs") or []) + len(FOUND.get("arrays") or [])),
-         "abandon_if": lambda v: v == 0},
-        {"condition": "none of the three SNPs that tell the risk haplotype from the African one is in the file",
-         "value": float(sum(1 for s in snps if s[5])) if OUT.get("genes") else None,
-         "abandon_if": lambda v: v == 0},
-        {"condition": f"fewer than {MIN_CASES:,} liver-disease cases with an ancestry call"
-                      + ("" if counted else " (projected from the documented coverage, not counted)"),
-         "value": float(round(cases)), "abandon_if": lambda v: v < MIN_CASES},
-        {"condition": "fewer than 50 liver-disease cases carrying the risk haplotype", "value": carriers,
-         "abandon_if": lambda v: v < 50},
-        {"condition": "smallest detectable conditional odds ratio above 1.35 at a 10% haplotype frequency",
-         "value": None if pd.isna(mde) else float(round(mde, 2)), "abandon_if": lambda v: v > 1.35},
-    ])
-    C.show("14", "Abandon conditions for topic 37, beside the numbers that decide them", t, counts=[],
-           note="If the conditional hepatic association cannot be estimated informatively, what is left is two "
-                "replications, one of them already published in All of Us, which is not a paper. An empty value was "
-                "not counted and is not a pass. The published SLC16A11 effects on diabetes are around 1.2 to 1.3, "
-                "and a conditional hepatic effect would plausibly be smaller.")
-    # ---- the one table a reader should look at first -----------------------------------------------------
-    # Every gate this cell can fail, with the value that decided it. Each one FAILS CLOSED: an unknown is a stop,
-    # not a pass, because the ways this study can be silently wrong all look like a blank.
-    snps_p = (OUT.get("phased") or {}).get("SLC16A11") or {}
-    snps_22 = (OUT.get("phased") or {}).get("PNPLA3") or {}
-    al = OUT.get("align") or {}
-    cont = OUT.get("continuity") or {}
+    gates = OUT.get("prefit_gates") or prefit_gates()
     fitted = OUT.get("fitted") or []
     primary = next((r for r in fitted if r.get("family") == "primary"), {})
-    n_five = sum(1 for x in snps_p.get("snps", ()) if x[0] in {y[0] for y in F.SLC16A11})
-    # Every number here that counts PEOPLE goes in `people`, which is declared for suppression. `detail` is
-    # categorical only: a count formatted into a sentence is invisible to masking, and `6 of 329,756 kept` in a
-    # free-text column would disclose exactly what the rules exist to stop.
-    agree_band = ("no informative marker" if not al.get("informative")
-                  else "at or above 0.99" if al.get("share_as_is", 0) >= 0.99 else "below 0.99")
-    gates = [
-        ("local-ancestry release readable", bool((OUT.get("rel") or {}).get("lai")),
-         "found" if (OUT.get("rel") or {}).get("lai") else "not found", None),
-        ("all five SLC16A11 SNPs in the phased callset", n_five == len(F.SLC16A11),
-         f"{n_five} of {len(F.SLC16A11)} SNPs", None),
-        ("PNPLA3 rs738409 in the phased callset", bool(snps_22.get("snps")),
-         "read" if snps_22.get("snps") else "not read", None),
-        ("haplotype orientation agrees (table 6b)", bool(al.get("informative")) and al.get("share_as_is", 0) >= 0.99,
-         f"agreement {agree_band}", al.get("informative") or 0),
-        ("per-sample phase continuity on both flanks (table 6d)", bool(cont.get("kept")),
-         "kept where continuity held on both sides" if cont.get("kept") else "nobody had continuity on both sides",
-         cont.get("kept") or 0),
-        ("genome-wide ancestry linked", "not read" not in str(OUT.get("genome_ancestry_source", "not read")),
-         "principal components" if "PC" in str(OUT.get("genome_ancestry_source", "")) else
-         "admixture proportions" if "admixture" in str(OUT.get("genome_ancestry_source", "")) else "not read", None),
-        ("relatedness filter applied", "no flagged-sample list" not in str(OUT.get("relatedness", "")),
-         "flagged samples dropped" if "no flagged-sample list" not in str(OUT.get("relatedness", ""))
-         else "NO list in the release, so no filter was applied", None),
-        (f"at least {MIN_CASES:,} cases with an ancestry call", bool(counted) and cases >= MIN_CASES,
-         "counted" if counted else "projected from documented coverage, not counted", int(round(cases))),
-        ("the primary analysis was estimable", str(primary.get("status", "")) == "ok",
-         str(primary.get("status", "not reached"))[:40], None),
-    ]
-    go = all(ok for _, ok, _, _ in gates)
-    C.show("15", "Stop or go: every gate, and the value that decided it", pd.DataFrame(
-        [{"gate": name, "verdict": "pass" if ok else "STOP", "detail": det,
-          "people": "" if n is None else n} for name, ok, det, n in gates]
+    a = OUT.get("a")
+    counted = a is not None and not a.empty
+    al = OUT.get("align") or {}
+    prefit_ok = all(ok for _, ok, _ in gates) and not C.STATE.get("failed")
+    # Do not publish an exact or projected case count or invertible MDE in a mixed-metric gate table.
+    C.show("14", "Abandon conditions for topic 37", pd.DataFrame([
+        {"condition": name, "met": "ok" if ok else "ABANDON"}
+        for name, ok, _ in gates]), counts=[],
+        note="Only actual unrelated, complete-case participants are used. Thresholds and pass/stop are categorical; "
+             "exact supporting counts are retained only in the protected analysis state.")
+    gates = gates + [("no failed parts", not bool(C.STATE.get("failed")), "no failed prerequisite"),
+                     ("the primary analysis was estimable", prefit_ok and primary.get("status") == "estimated",
+                      "estimated" if primary.get("status") == "estimated" else "not estimated")]
+    go = all(ok for _, ok, _ in gates)
+    C.show("15", "Stop or go: every gate", pd.DataFrame(
+        [{"gate": name, "verdict": "pass" if ok else "STOP", "detail": det}
+         for name, ok, det in gates]
         + [{"gate": "OVERALL", "verdict": "GO" if go else "STOP",
             "detail": "every gate passed" if go else
-                      "stopped at: " + "; ".join(n for n, ok, _, _ in gates if not ok), "people": ""}]),
-        counts=["people"],
-        note="Fail closed: a gate whose value could not be read is a STOP, never a pass. The `people` column is a "
-             "count and is suppressed like any other; `detail` is categorical on purpose, because a number written "
-             "into a sentence cannot be masked. GO here means the prespecified analyses in table 13 rest on "
-             "five-SNP haplotypes with a per-sample ancestry call on the same chromosome; STOP means at least one "
-             "of those is not true and table 13 is either absent or not to be read as a result. Look at this "
-             "table first.")
+                      "stopped at: " + "; ".join(n for n, ok, _ in gates if not ok)}]),
+        counts=[],
+        note="Unknown or missing prerequisites fail closed. A STOP means no usable primary result. No exact "
+             "gate counts are given in this table; read the protected state for diagnostics.")
     OUT["go"] = go
 
-    print("TOPIC 37:", "ABANDON" if (t["met"] == "ABANDON").any() else
-          "NOT DECIDED: the exposure was not read, so no condition about it was tested" if not counted else
-          "survives the counting stage")
+    print("TOPIC 37:", "GO: exploratory model, protocol sign-off still required" if go else "STOP")
     if counted:
         # No counts and no share in this sentence: both live in table 6b, where they are declared and masked.
         # Printed text goes into ALL_TABLES.txt exactly as written and no suppression rule can reach it.

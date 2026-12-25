@@ -101,6 +101,7 @@ def panel():
     out = []
     for k in kinds:
         out.append((k, want.get(k, (0, 0, 0, 0, 0)), anc.get(k, int(rng.integers(0, 5)))))
+    out = out * ((2 * len(SAMPLES) + len(out) - 1) // len(out))
     rng.shuffle(out)
     return out[:2 * len(SAMPLES)]
 
@@ -422,7 +423,8 @@ def dense(release, haps):
     write_phased(aux, haps, F.SLC16A11)                       # back to the plain fixture for the cell runs
 
 
-def cell(release, haps, swap=False, overlap=None):
+def cell(release, haps, swap=False, overlap=None, sufficient=False, ancestry="pc", related=True,
+         missing_genome=0, malformed_related=False, low_carrier_cases=False):
     """The V37 cell itself, against that release and a synthetic CDR. BigQuery is mocked; nothing here is real.
 
     `swap` writes the phased callset with each person's two haplotypes the other way round, which is the failure
@@ -434,6 +436,8 @@ def cell(release, haps, swap=False, overlap=None):
     import bqcheck
     import fake_wb
     import pandas as pd
+    import pmcore as P
+    from unittest.mock import patch
 
     # PNPLA3 on chr22, and the global-ancestry files, so every part of the cell has something to read. The FLARE
     # fixture is thinned exactly as the real release is - P443T, G340S and rs738409 absent - and the phased callset
@@ -448,8 +452,25 @@ def cell(release, haps, swap=False, overlap=None):
     write_phased(aux, haps, F.SLC16A11, swap=swap, samples=overlap)
     write_phased(aux, haps22, F.PNPLA3)
     write_global(release)
-    write_genome_ancestry(aux)
+    write_genome_ancestry(aux, preds=ancestry == "pc")
+    preds = os.path.join(aux, "ancestry", "ancestry_preds.tsv")
+    if ancestry != "pc" and os.path.exists(preds):
+        os.remove(preds)
+    if ancestry == "none":
+        for f in ("aou_admixture_estimates_rye_v9.Q", "aou_admixture_estimates_rye_v9.fam"):
+            os.remove(os.path.join(aux, "admixture_estimates", f))
+    if missing_genome:
+        with open(preds) as f:
+            lines = f.readlines()
+        with open(preds, "w") as f:
+            f.writelines([lines[0]] + lines[1 + missing_genome:])
     flagged = write_relatedness(aux)
+    manifest = os.path.join(aux, "relatedness", "relatedness_flagged_samples.tsv")
+    if not related:
+        os.remove(manifest)
+    elif malformed_related:
+        with open(manifest, "w") as f:
+            f.write("ambiguous_header\n" + "\n".join(sorted(flagged)) + "\n")
 
     n = len(SAMPLES)
     pid = np.array([int(s) for s in SAMPLES])
@@ -459,10 +480,15 @@ def cell(release, haps, swap=False, overlap=None):
                             "gender": rng.choice(["Female", "Male"], n),
                             "race_omop": "White", "ethnicity_omop": "Hispanic or Latino"})
     # Liver disease in a third of them, with two codes far enough apart to meet the cell's rule.
-    liver = rng.random(n) < 0.33
+    liver = rng.random(n) < (0.65 if low_carrier_cases else 0.33)
+    cirr = rng.random(n) < 0.08
+    if low_carrier_cases:
+        risk = np.array([k == "five_snp" for k, _, _ in haps]).reshape(n, 2).any(axis=1)
+        liver &= ~risk
+        cirr &= ~risk
     dx = pd.concat([pd.DataFrame({"person_id": pid[liver], "set_key": "liver_dx", "first_date": t0[liver],
                                   "last_date": t0[liver] + pd.Timedelta(days=200), "n_records": 4}),
-                    pd.DataFrame({"person_id": pid[rng.random(n) < 0.08], "set_key": "cirrhosis",
+                    pd.DataFrame({"person_id": pid[cirr], "set_key": "cirrhosis",
                                   "first_date": pd.Timestamp("2019-01-01"),
                                   "last_date": pd.Timestamp("2020-01-01"), "n_records": 3}),
                     pd.DataFrame({"person_id": pid[rng.random(n) < 0.25], "set_key": "dm",
@@ -480,9 +506,21 @@ def cell(release, haps, swap=False, overlap=None):
                      ("death", pd.DataFrame(columns=["person_id", "death_date"]))):
         C.save_state(df, name)
     C.save_state(pd.DataFrame({"set_key": ["liver_dx", "cirrhosis", "dm"]}), "dx_keys", internal=False)
-    exec(compile(open(os.path.join(root, "V37_slc16a11_counts.py")).read(), "V37", "exec"),
-         {"RUN_CONTROL": {"new_run": False, "max_gib": 1}, "CODE_HASH": "test", "__name__": "__main__"})
+    ns = {"RUN_CONTROL": {"new_run": False, "max_gib": 1}, "CODE_HASH": "test", "__name__": "__main__"}
+    with patch.object(P, "fit_poisson_pr", wraps=P.fit_poisson_pr) as fit:
+        exec(compile(open(os.path.join(root, "V37_slc16a11_counts.py")).read(), "V37", "exec"), ns)
+        should_fit = sufficient and related and not malformed_related and ancestry != "none" and not swap and overlap is None and not low_carrier_cases
+        assert bool(fit.call_count) == should_fit, "fit called despite a failed prerequisite or never called after GO"
+    if not swap and overlap is None and missing_genome:
+        d = ns["OUT"]["d"]
+        actual = ns["OUT"]["a"]
+        assert not d.loc[d["sample_id"].isin(SAMPLES[:missing_genome]), "genome_complete"].any()
+        assert not actual["sample_id"].isin(SAMPLES[:missing_genome]).any(), "missing ancestry leaked into analysis"
     assert not C.STATE["failed"], f"the cell failed a part: {C.STATE['failed']}"
+    if not related or malformed_related or ancestry == "none":
+        assert not ns["OUT"]["go"]
+        assert ns["OUT"].get("a") is None or ns["OUT"]["a"].empty
+        return
     tables = os.path.join(run, "tables")
     got = sorted(f for f in os.listdir(tables) if f.startswith("V37_"))
     if overlap is not None:
@@ -542,9 +580,13 @@ def cell(release, haps, swap=False, overlap=None):
                  "relatedness filter applied"]
     for g in integrity:
         assert fifteen.loc[g, "verdict"] == "pass", f"{g}: {fifteen.loc[g].to_dict()}"
-    assert fifteen.loc[f"at least {1000:,} cases with an ancestry call", "verdict"] == "STOP", \
-        "600 synthetic people cleared a 1,000-case gate, so the gate is not reading the count"
-    assert fifteen.iloc[-1]["verdict"] == "STOP", "OVERALL says GO although a gate stopped"
+    assert fifteen.loc[f"at least {1000:,} cases with an ancestry call", "verdict"] == ("pass" if sufficient else "STOP")
+    if low_carrier_cases:
+        assert fifteen.loc["at least 50 liver cases with the risk haplotype", "verdict"] == "STOP"
+        assert fifteen.iloc[-1]["verdict"] == "STOP"
+        assert ns["OUT"].get("fitted") is None
+        return
+    assert fifteen.iloc[-1]["verdict"] == ("GO" if sufficient else "STOP"), fifteen.to_dict("index")
 
     # The relatedness filter removed exactly the flagged samples, and they are out of the analysed set.
     nine_a = pd.read_csv(os.path.join(tables, "V37_9a.csv"))
@@ -567,8 +609,19 @@ def cell(release, haps, swap=False, overlap=None):
     ten = pd.read_csv(os.path.join(tables, "V37_10.csv"))
     assert len(ten) == 9 and ten["liver_disease"].astype(str).ne("").all(), ten.to_dict("records")
     thirteen = pd.read_csv(os.path.join(tables, "V37_13.csv"))
-    assert "status" in thirteen.columns and thirteen["status"].eq("estimated").any(), \
-        f"no model was estimated on 600 people with a third of them cases: {thirteen.to_dict('records')}"
+    primary = thirteen.loc[thirteen["family"].eq("primary")].iloc[0]
+    if sufficient:
+        assert primary["status"] == "estimated", primary.to_dict()
+        assert primary["local_reference"].startswith("local_")
+        a = ns["OUT"]["a"]
+        assert a.filter(regex=r"^local_").drop(columns="local_complete").sum(axis=1).eq(2).all()
+        assert a.filter(regex=r"^local_").drop(columns="local_complete").nunique().gt(1).any()
+        if ancestry == "admix":
+            assert primary["global_reference"].startswith("genome_admix")
+        else:
+            assert pd.isna(primary["global_reference"]) or primary["global_reference"] == ""
+    else:
+        assert thirteen["status"].eq("not fitted: prefit gate STOP").all(), thirteen.to_dict("records")
     bqcheck.assert_masked(tables)
     frame = C.load_state("v37_frame")
     assert {"five_snp", "two_snp", "pnpla3", "risk_haplotype_ancestry", "liver"} <= set(frame.columns), frame.columns
@@ -675,6 +728,23 @@ def main():
     os.makedirs(swapped)
     write_fixture(swapped, haps, F.SLC16A11)
     cell(swapped, haps, swap=True)
+    # Large synthetic fixture clears the actual liver case and carrier case thresholds. Both distinct
+    # compositional reference blocks are exercised by the ADMIX fallback.
+    original = SAMPLES[:]
+    try:
+        SAMPLES[:] = [str(2_000_000 + i) for i in range(3600)]
+        big = os.path.join(tempfile.mkdtemp(prefix="flare37_big_"), "local_ancestry_inference", "v9")
+        os.makedirs(big)
+        big_haps = panel()
+        write_fixture(big, big_haps, F.SLC16A11)
+        cell(big, big_haps, sufficient=True, missing_genome=40)
+        cell(big, big_haps, sufficient=True, ancestry="admix")
+        cell(big, big_haps, sufficient=True, low_carrier_cases=True)
+        cell(big, big_haps, sufficient=True, ancestry="none")
+        cell(big, big_haps, sufficient=True, related=False)
+        cell(big, big_haps, sufficient=True, malformed_related=True)
+    finally:
+        SAMPLES[:] = original
     print(f"topic 37 reader: {len(scan)} records, {len(SAMPLES)} samples, "
           f"{int((k == 'five_snp').sum())} risk haplotypes, {int((k == 'two_snp').sum())} African two-SNP, "
           f"{diag['missing_or_unphased']} missing or unphased, "
