@@ -140,9 +140,12 @@ def abandon(rows):
     t = pd.DataFrame(rows)
     t["met"] = t.apply(lambda r: "" if pd.isna(r["value"]) else ("ABANDON" if r["abandon_if"](r["value"]) else "ok"),
                        axis=1)
-    # A condition that starts with "no " is a yes-or-no question; every other value can be a count of people, and
-    # this table is printed without a counts column, so 1 to 20 is hidden here.
+    # A condition that starts with "no " is a yes-or-no question. Every other value is treated as a count of
+    # people - this table carries no counts column - unless the row says is_count False. Set that for a value
+    # that counts something other than people, such as how many ancestry backgrounds cleared a floor: masking it
+    # prints "<=20" beside a verdict of ok, which reads as a borderline study when the number is in fact eleven.
+    keep = [not bool(r.get("is_count", True)) for r in rows]
     t["value"] = [("" if pd.isna(v) else "yes" if m == "ABANDON" else "no") if str(c).startswith("no ") else
-                  ("<=20" if pd.notna(v) and float(v).is_integer() and C._small(v) else v)
-                  for c, v, m in zip(t["condition"], t["value"], t["met"])]
-    return t.drop(columns="abandon_if")
+                  v if k else ("<=20" if pd.notna(v) and float(v).is_integer() and C._small(v) else v)
+                  for c, v, m, k in zip(t["condition"], t["value"], t["met"], keep)]
+    return t.drop(columns=[c for c in ("abandon_if", "is_count") if c in t.columns])

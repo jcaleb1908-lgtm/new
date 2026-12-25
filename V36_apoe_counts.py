@@ -19,6 +19,15 @@ import genocore as G
 import localanc as LA
 import wbres as W
 
+
+def _same_across(calls):
+    """How many people carry the same pair of ancestry calls at every record in the window. A person whose calls
+    change inside it sits on a segment boundary, where the anchor record chosen below decides their background."""
+    if calls.empty:
+        return 0
+    pair = calls["anc_hap1"].astype(str) + "|" + calls["anc_hap2"].astype(str)
+    return int((calls.assign(_pair=pair).groupby("sample")["_pair"].nunique() == 1).sum())
+
 C.begin("V36", "APOE e4 by local ancestry: counting cell")
 STATE = X.ensure(X.needs(visits=False), globals().get("RUN_CONTROL", {}), label="topic 36, APOE by local ancestry")
 MIN_AGE = 50
@@ -171,15 +180,22 @@ def p_exposure():
         "sample_calls_parsed": len(calls),
         "distinct_positions": 0 if calls.empty else int(calls["position"].nunique()),
         "first_position": "" if calls.empty else f"{int(calls['position'].min()):,}",
-        "last_position": "" if calls.empty else f"{int(calls['position'].max()):,}"}]),
-        counts=["records_in_the_window", "sample_calls_parsed", "distinct_positions"],
-        note=("Records the release writes in this window, and the per-sample ancestry calls read off them. " +
+        "last_position": "" if calls.empty else f"{int(calls['position'].max()):,}",
+        "people_called_the_same_at_every_record": _same_across(calls)}]),
+        # Records and distinct positions describe the file, not the cohort: they are not counts of people and are
+        # not masked. The calls and the people are.
+        counts=["sample_calls_parsed", "people_called_the_same_at_every_record"],
+        note=("Records the release writes in this window, and the per-sample ancestry calls read off them. The last "
+              "column is the people whose two ancestry calls are identical at every record in the window: they sit "
+              "inside one segment, so which record the next table anchors on cannot change their background. "
+              "Anyone not counted there sits on a segment boundary. " +
               ("Nothing was skipped." if not skipped else
                "Skipped: " + "; ".join(f"{k} ({v})" for k, v in skipped.items()))))
     if calls.empty:
         return
-    # One row per person, at the record nearest the midpoint of the window: local ancestry does not change over a
-    # few thousand bases, so a single anchor record is the honest summary and avoids counting a person twice.
+    # One row per person, at the record nearest the midpoint of the window. Local ancestry segments run far longer
+    # than this window, so one anchor record avoids counting a person twice - but "far longer" is a claim about the
+    # data, so table 6 counts the people it actually holds for instead of assuming it.
     mid = (lo + hi) // 2
     anchor = int(calls.loc[(calls["position"] - mid).abs().idxmin(), "position"])
     at = calls[calls["position"].eq(anchor)].copy()
@@ -280,8 +296,9 @@ def p_abandon():
          "value": float(REL.get("joined") or 0), "abandon_if": lambda v: v == 0},
         {"condition": "no cognitive battery in this workspace", "value": float(len(FOUND.get("cognitive") or [])),
          "abandon_if": lambda v: v == 0},
+        # Backgrounds, not people: masking this one would print "<=20" beside "ok" and read as a near miss.
         {"condition": f"fewer than two ancestry backgrounds with {MIN_IN_CELL}+ people at APOE",
-         "value": float(usable), "abandon_if": lambda v: v < 2},
+         "value": float(usable), "abandon_if": lambda v: v < 2, "is_count": False},
         {"condition": f"fewer than 2,000 people aged {MIN_AGE}+ in the intersection", "value": float(n_eff),
          "abandon_if": lambda v: v < 2000},
         {"condition": "smallest detectable difference worse than 0.10 SD at a 20% carrier rate",
