@@ -26,7 +26,7 @@ cd ~/repos/new && git fetch origin main && git checkout -B claude/sleepy-ramanuj
 | one topic's own analysis cell | `"topic"` | the number | the cell's own queries |
 
 Parked topics: **15, 19, 20, 24, 36, 37**. Topics with an analysis cell: 01, 02, 03, 05, 09, 10, 11, 15, 17, 21,
-23, 24, 25, 26, 27, 29, 34, 36, 37. **19 and 20 have no cell yet**, so `STAGE = "topic"` stops and says so - use
+23, 24, 26, 27, 29, 34, 36, 37. **Topic 25 is DROPPED; do not run it.** **19 and 20 have no cell yet**, so `STAGE = "topic"` stops and says so - use
 `"parked"` for them.
 
 ---

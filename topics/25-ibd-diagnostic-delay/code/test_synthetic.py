@@ -35,8 +35,8 @@ n1, n0 = round(need * .4), round(need * .6)
 a, b = r.binomial(n1, .65, 40_000) / n1, r.binomial(n0, .5, 40_000) / n0
 power = (np.abs(a - b) / np.sqrt(a * (1 - a) / n1 + b * (1 - b) / n0) > 1.959964).mean()
 check(f"the sample size gives about 80% power in simulated trials ({power:.2f})", 0.78 < power < 0.83)
-check("the size gate fails on published figures", G.size_verdict()[0] == "FAIL")
-check("the size gate can pass", G.size_verdict(enrich=4)[0] == "PASS")
+check("the default illustrative size scenario fails", G.size_verdict()[0] == "FAIL")
+check("the illustrative size scenario can pass", G.size_verdict(enrich=4)[0] == "PASS")
 check("a share above 1 is refused", raises(G.new_cases, 10, 15.9, share=1.2))
 check("a ratio of 1 is refused", raises(G.people_needed, 1.0, 0.5))
 check("a risk above 1 is refused", raises(G.people_needed, 1.5, 0.8))
@@ -67,4 +67,11 @@ for stage, topic in (("topic", "25"), ("topic", "V25_ibd_delay"), ("parked", "25
     except SystemExit as e:
         said = str(e)
     check(f"the runner refuses {stage} {topic}", said.startswith("STOPPED, nothing was run: topic 25 is DROPPED"))
+# Direct execution (e.g. an old paste cell) must also stop before any import or extraction.
+try:
+    exec(compile((ROOT / "V25_ibd_delay.py").read_text(), "V25_ibd_delay.py", "exec"), {"__name__": "__main__"})
+    said = ""
+except SystemExit as e:
+    said = str(e)
+check("the historical topic cell itself refuses direct execution", said.startswith("STOPPED, nothing was run: topic 25 is DROPPED"))
 print("ALL PASSED")

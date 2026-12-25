@@ -5,6 +5,9 @@
 #
 # The obvious trap: a symptom code five years before an IBD code is usually a different episode, and coded data
 # cannot tell us which. The window is capped at five years and the cap is reported, not hidden.
+# Safety guard: retain the historical implementation, but refuse direct execution as well as the runner.
+raise SystemExit("STOPPED, nothing was run: topic 25 is DROPPED. See its VERDICT.md.")
+
 import numpy as np
 import pandas as pd
 

@@ -2,7 +2,8 @@
 
 **Verdict: CLOSED on measurement and size. Do not build it or rerun `V25_ibd_delay.py`.** Decided 2026-12-25 by the
 Claude Code workstream under the delegated brief; Jonathan can overrule it. The question still looks open in US
-adults, but All of Us cannot answer it. `topicmap.ON_HOLD` makes the runner refuse the old cell.
+adults, but the present EHR-only design cannot credibly answer it. `topicmap.ON_HOLD` makes the runner refuse the old cell;
+the retained legacy file also refuses direct execution.
 
 **The question tested here:** among adults with a new, strictly defined Crohn's disease or ulcerative colitis
 diagnosis, is the time from the first recorded gut symptom to the first IBD code longer in people with low income,
@@ -12,32 +13,43 @@ little education or poor insurance? And do they more often get that first code i
 
 ## Why it is closed
 
+**Interpretation of the feasibility arithmetic:** the number of usable incident cases below is a hypothetical scenario,
+not an observed incident cohort, a hard population upper bound, or proof of insufficient sample size. The US claims
+incidence study required continuous insurance before follow-up; All of Us has different age and recruitment distributions,
+and actual observable person-time, enrichment and symptom capture are unknown. The rough scenario supports a conservative
+STOP together with the independent measurement concern, not a deterministic estimate. Exact first-run aggregates are
+not inputs to the offline gate; it uses a rounded hypothetical symptom-record share.
+
 **1. Few first IBD codes can be new diagnoses.** The first run found 3,444 people with a symptom code and then an IBD
 code. At published US rates (10.9 to 15.9 new cases per 100,000 people a year), that many new diagnoses would need
 **45 to 66 years of record for every participant**. Most of those first codes are probably old disease entering the
 record, or miscoding, and their "interval" measures when the person joined the health system.
 
-| Genuinely new cases with a symptom code first | People |
+| Scenario: genuinely new cases with a symptom code first | Hypothetical people |
 |---|---|
 | Whole record, a generous 10 years each | 174 to 254 |
 | The same, if IBD is twice as common here | 348 to 508 |
 | Symptoms after enrolment, so that income, insurance and cost barriers were asked first (at most) | 132 to 193 |
-| **Needed to see the largest published difference (ratio 1.19, interval over 12 months)** | **887** |
+| **Needed to see the largest published race/ethnicity contrast (ratio 1.19, interval over 12 months)** | **887** |
 | Needed to see the same ratio in emergency presentation | 2,905 |
 
 **2. How much care is missing depends on access itself.** A linkage of 246,128 participants to insurance claims found
 that the All of Us record misses more care in some groups than others, after adjustment:
 
-| Group | Extra service days per person in claims over the record | About how much less of their care is visible |
+| Group | Extra service days per person in claims over the record | Illustrative visibility shift (not empirically measured) |
 |---|---|---|
 | Income under $10,000 (vs $200,000 or more) | +78 | 16 points |
 | Medicaid (vs private) | +74 | 15 points |
 | No high-school diploma (vs advanced degree) | +46 | 9 points |
 | Uninsured (vs private) | -43 | 9 points **more** visible |
 
-The interval starts at the first symptom visit the record can *see*, so this moves the result by itself. In a
+The interval starts at the first symptom visit the record can *see*, so differential capture can distort the result.
+The service-day totals overlap, are not a gold-standard estimate of all care, and cannot identify the probability that an
+individual visit is recorded. Converting the adjusted count difference assumes a fixed sum of source days. The missingness
+mechanisms below are illustrative, are not calibrated to comparable total missingness, and do not establish empirical bounds.
+The combined income/insurance scenario also assumes additivity, not a measured interaction. In a
 simulation where the groups truly wait equally long, the lowest-income group shows a ratio anywhere from **0.91 to
-1.05**, and low income plus Medicaid 0.83 to 1.10. The direction depends on why the care is missing (scattered visits,
+1.05**, and low income plus Medicaid 0.83 to 1.10. The simulated direction depends on the assumed reason for missing care (scattered visits,
 joining late, diagnosed elsewhere), and the record cannot say which. The low-access group also drops out of the cohort
 more often, for having no visible symptom at all.
 
@@ -50,10 +62,10 @@ with enough data, the IBD diagnosis is usually recorded *before* the colonoscopy
 
 ## How firm this is
 
-- **Size is the stronger reason, and it has one way out.** If IBD were twice as common here *and* two in three new cases
+- **The size scenario is a warning, not a hard impossibility.** If IBD were twice as common here *and* two in three new cases
   had a symptom code (one in three did in our run), about 1,010 people would exist, just above the 887 needed. Even
   then nothing in the record says which codes are the new ones.
-- **Capture alone is not fatal for every group.** For education, Medicaid alone and the uninsured, the false difference
+- **The illustrative capture scenarios do not fail for every group.** For education, Medicaid alone and the uninsured, the false difference
   stays inside the limit set beforehand (half the published difference, 0.92 to 1.09); Medicaid is right on its edge.
 - **Turning service days into points of visible care is our approximation**, and claims are not the full truth either:
   uninsured care leaves no claim, which may explain part of that row.
@@ -71,11 +83,13 @@ with enough data, the IBD diagnosis is usually recorded *before* the colonoscopy
 diagnoses confirmed, **and** it holds about 900 such cases whose access answers came first. Whether CDR v9 has any
 linked claims was not confirmed.
 
+**Independent literature check:** [English linked-primary-care cohort](https://academic.oup.com/ibdjournal/article/31/1/140/7639048), [US incidence study](https://pmc.ncbi.nlm.nih.gov/articles/PMC10592313/), [AoU claims linkage](https://doi.org/10.1371/journal.pone.0336967), and [AoU IBD data quality](https://doi.org/10.1093/jamiaopen/ooag084). The English race/ethnicity contrast used for the sensitivity target is Asian versus White; the deprivation contrast was smaller and the overall female-sex contrast was larger.
+
 ## Is it distinct from the English study?
 
 Yes in question, no in what it could show. No US adult study of this interval by individual income, education or
-insurance was found (searched 2026-12-25). England can measure the interval because nearly everyone is registered with
-one general practice. All of Us has no equivalent.
+insurance was found (searched 2026-12-25). England has longitudinal primary-care records linked to hospital admissions, offering a stronger observation framework,
+although recorded symptom dates still do not establish true onset. All of Us lacks equivalent continuous capture.
 
 | Source | What it did | What it leaves open |
 |---|---|---|
