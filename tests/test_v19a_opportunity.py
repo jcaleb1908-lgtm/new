@@ -257,6 +257,76 @@ class TestGateContingency(unittest.TestCase):
         self.assertEqual(reached, [], f"analysis proceeded on a failed coordinate check: {reached}")
 
 
+class TestOneGuardedRun(unittest.TestCase):
+    """RUN-RECIPE launches V19A, and V19A runs the gate inside itself. These are the tests that the one run is
+    really end to end, and that the nested gate does not corrupt this cell's run state - which it did until
+    2026-12-25, filing every later table under V19G."""
+
+    def test_recipe_launches_the_analysis_cell_not_the_gate(self):
+        with open(os.path.join(REPO, "topics/19-cpic-local-ancestry/RUN-RECIPE.md")) as fh:
+            recipe = fh.read()
+        self.assertIn('TOPIC = "V19A_cyp2d6_opportunity"', recipe)
+        self.assertNotIn('TOPIC = "V19_cyp2d6_gate"', recipe)
+
+    def test_the_cell_runs_the_gate_itself(self):
+        with open(os.path.join(REPO, "V19A_cyp2d6_opportunity.py")) as fh:
+            src = fh.read()
+        self.assertIn("G.run_cell(", src)
+
+    def test_nested_gate_restores_this_cells_framing(self):
+        """The regression test for the real defect: aou_core.begin() overwrites cell, t0 and the table registry,
+        so a nested gate run silently renames every table that follows it."""
+        import aou_core as C
+        ns = load_cell()
+        ns["C"] = C
+        saved = {k: C.STATE[k] for k in ("cell", "run", "t0", "tables")}
+        try:
+            C.STATE.update(cell="V19A", run=None, t0=1.0, tables=["V19A.0 earlier"])
+
+            class FakeGate:
+                MIN_AVOID_TOTAL, MIN_AVOID_GROUP, MIN_OTHER_GROUP = 500, 200, 200
+                RESULT_GO, RESULT_HOLD = G.RESULT_GO, G.RESULT_HOLD
+
+                @staticmethod
+                def run_cell(rc):
+                    C.STATE.update(cell="V19G", t0=99.0, tables=[])      # what C.begin() does
+                    C.STATE["tables"].append("V19G.1 decision")
+                    return G.RESULT_GO
+
+            ns["G"] = FakeGate
+            ns["globals"] = lambda: {"RUN_CONTROL": {}}
+            out = ns["run_gate_nested"]()
+            self.assertEqual(out, G.RESULT_GO)
+            self.assertEqual(C.STATE["cell"], "V19A", "the gate renamed this cell")
+            self.assertEqual(C.STATE["t0"], 1.0, "the gate reset this cell's clock")
+            self.assertIn("V19A.0 earlier", C.STATE["tables"], "this cell's tables were dropped")
+            self.assertIn("V19G.1 decision", C.STATE["tables"], "the gate's own table was lost")
+        finally:
+            C.STATE.update(**saved)
+
+    def test_framing_is_restored_even_when_the_gate_raises(self):
+        import aou_core as C
+        ns = load_cell()
+        ns["C"] = C
+        saved = {k: C.STATE[k] for k in ("cell", "run", "t0", "tables")}
+        try:
+            C.STATE.update(cell="V19A", run=None, t0=1.0, tables=[])
+
+            class Boom:
+                @staticmethod
+                def run_cell(rc):
+                    C.STATE.update(cell="V19G", tables=[])
+                    raise RuntimeError("gate blew up")
+
+            ns["G"] = Boom
+            ns["globals"] = lambda: {"RUN_CONTROL": {}}
+            with self.assertRaises(RuntimeError):
+                ns["run_gate_nested"]()
+            self.assertEqual(C.STATE["cell"], "V19A")
+        finally:
+            C.STATE.update(**saved)
+
+
 class TestNoParticipantData(unittest.TestCase):
     def test_contrast_row_carries_no_identifier(self):
         r = load_cell()["contrast_row"]("x", 60, 300, 40, 300)

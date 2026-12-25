@@ -11,10 +11,17 @@ coordinate-only visit.
 
 ## Before the run
 
-One thing must be done by a person, not by code: **confirm the CPIC citation** (`PROTOCOL.md` §6) — that PM and UM
-are the CYP2D6 phenotypes carrying an "avoid" recommendation for codeine and tramadol, and that the guideline has
-not been superseded. The authoring session could not reach cpicpgx.org. The run prints the citation and its
-unverified status, so this cannot be skipped silently. If it fails, amend the protocol **before** running.
+**The guideline content is settled; its attestation is not.** The content the study rests on — avoid codeine **and**
+tramadol in CYP2D6 PM (activity score 0) and UM (activity score > 2.25), standard starting dose for NM and IM, so
+**IM is not avoidance** — was reported from Crews et al., PMID 33387367, doi:10.1002/cpt.2149, tables 2–3, and
+matches `avoid = {PM, UM}` and the activity-score bands the gate already uses.
+
+Three things are outstanding, and none of them is code (`PROTOCOL.md` §6):
+
+1. the investigator confirms that table against the primary sources;
+2. and confirms the guideline has not been **superseded** — the authoring session could not reach `cpicpgx.org` at
+   all, so this is unknown from here;
+3. **investigator sign-off.** The protocol is **not signed**, and running the recipe does not sign it.
 
 ## 1. Terminal — in the topic 19 workspace
 

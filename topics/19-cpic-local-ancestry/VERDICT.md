@@ -255,8 +255,16 @@ The coordinate check that previously needed its own visit now runs **inside the 
 `variant_annotation_table_CDRv9` rather than NCBI, and the analysis refuses to proceed if the gate's window
 does not contain the annotated span.
 
-Still true, and unchanged by any of it: no result exists, the protocol is unsigned, STUDY-LIFECYCLE stage 4
-is not complete, and the CPIC citation needs a human check against the published guideline before signature.
+On 2026-12-25 the guideline content was reported from the primary CPIC sources (Crews et al., PMID 33387367,
+doi:10.1002/cpt.2149, tables 2-3): avoid codeine **and** tramadol in CYP2D6 PM (activity score 0) and UM
+(activity score above 2.25), standard starting dose for NM and IM, so **IM is not avoidance**. That matches
+`avoid = {PM, UM}` and the gate's activity-score bands, which is a real confirmation of the design. It is
+**reported content and not an attested verification**: this session's network refuses `cpicpgx.org` and PMC,
+and a request to allow them was declined, so no file here records anyone as having signed off on it.
+
+Still true: no result exists, the protocol is **unsigned**, STUDY-LIFECYCLE stage 4 is not complete, and two
+things close only at sign-off - the investigator's own confirmation of that table, and whether the guideline
+has been superseded, which cannot be established from this session at all.
 
 CODE: `PROTOCOL.md`, `V19A_cyp2d6_opportunity.py`, `V19_cyp2d6_gate.py` (imported, not duplicated),
 `code/pgx19.py`, and `V19_cpic_counts.py` (co-occurrence screen only, superseded for this question).

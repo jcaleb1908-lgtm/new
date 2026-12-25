@@ -44,11 +44,16 @@ import pgx19 as Q     # noqa: E402
 
 C.begin("V19A", "CYP2D6 PM/UM at recorded codeine/tramadol opportunities, by locus AFR dosage")
 
-CPIC_CITE = ("CPIC CYP2D6 and opioids, Crews et al., Clin Pharmacol Ther 2021, doi:10.1002/cpt.2149, tables 2 and "
-             "3. UNVERIFIED from the authoring session: cpicpgx.org and the DOI resolver were outside its network "
-             "allowlist. PROTOCOL section 6 requires a named person to confirm, against the current guideline, "
-             "that PM and UM are the CYP2D6 phenotypes carrying an 'avoid' recommendation for codeine and "
-             "tramadol, and that the guideline has not been superseded, BEFORE this protocol is signed.")
+CPIC_CITE = ("Crews et al., CPIC Guideline for CYP2D6, OPRM1 and COMT Genotypes and Select Opioid Therapy, "
+             "PMID 33387367, doi:10.1002/cpt.2149, tables 2-3. The content this study rests on, as reported to "
+             "the authoring session on 2026-12-25 from the primary sources: avoid codeine AND tramadol in CYP2D6 "
+             "poor metabolisers (activity score 0, insufficient efficacy) and ultrarapid metabolisers (activity "
+             "score above 2.25, toxicity); standard starting dose for normal and intermediate metabolisers, so "
+             "INTERMEDIATE IS NOT AVOIDANCE. That matches avoid = {PM, UM} and the activity-score bands this code "
+             "uses. The authoring session could NOT read the guideline - cpicpgx.org and PMC are refused by its "
+             "network - so this is REPORTED CONTENT, not an attested verification, and nothing here records a "
+             "sign-off. Whether the guideline has been SUPERSEDED is unknown from this session. PROTOCOL section "
+             "6 lists what the investigator confirms before signature. THE PROTOCOL IS NOT SIGNED.")
 MIN_STRATUM = 100           # PROTOCOL 10: a stratum below this is "not estimated", no proportion computed
 OUT = {}
 
@@ -121,9 +126,27 @@ COUNTS = ["avoid_group1", "n_group1", "avoid_group0", "n_group0"]
 
 
 # -------------------------------------------------------------------------------------------------- the parts
+def run_gate_nested():
+    """Run the gate exactly as the audit wrote it, inside this cell, and give this cell its framing back.
+
+    `G.run_cell` calls `C.begin("V19G", ...)`, and `C.begin` overwrites STATE's cell name, start time and table
+    registry. Without this, every table V19A wrote after the gate would be filed as V19G.N and the closing
+    summary would name the wrong cell - verified by reproducing it against the real aou_core on 2026-12-25.
+    The gate is NOT modified and NOT reimplemented: it runs as its own cell, prints its own BEGIN/END and its
+    own single categorical table, and the tables it registered are kept alongside this cell's."""
+    keep = {k: C.STATE[k] for k in ("cell", "run", "t0")}
+    before = list(C.STATE["tables"])
+    try:
+        return G.run_cell(globals().get("RUN_CONTROL", {}))
+    finally:
+        added = [t for t in C.STATE["tables"] if t not in before]
+        C.STATE.update(**keep)
+        C.STATE["tables"] = before + added
+
+
 def p_gate():
     """Run the preregistered gate first. Nothing downstream computes unless it says CONTINUE_TO_PROTOCOL."""
-    status = G.run_cell(globals().get("RUN_CONTROL", {}))
+    status = run_gate_nested()
     OUT["gate"] = status
     C.show("1", "Preregistered feasibility gate (PROTOCOL section 13)", pd.DataFrame([{
         "gate_decision": status,

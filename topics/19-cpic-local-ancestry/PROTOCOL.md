@@ -91,16 +91,43 @@ Every exclusion is counted and reported as a flow table, suppressed per §12.
 
 ## 6. CPIC pair validation, fixed in advance
 
-The only drug–gene pairs in this study are **CYP2D6 × codeine** and **CYP2D6 × tramadol**, from the CPIC guideline
-for CYP2D6 and opioids (Crews et al., *Clin Pharmacol Ther* 2021, doi:10.1002/cpt.2149), whose tables 2 and 3 carry
-the "avoid" recommendations for PM and UM.
+The only drug–gene pairs in this study are **CYP2D6 × codeine** and **CYP2D6 × tramadol**.
 
-**This citation is UNVERIFIED from the authoring session**: cpicpgx.org and the DOI resolver are outside its
-network allowlist. Before the protocol is signed, one named person checks, against the current published CPIC
-guideline, that (a) PM and UM are the CYP2D6 phenotypes carrying an "avoid" recommendation for codeine and
-tramadol, and (b) the guideline version has not been superseded. The analysis prints the citation and the
-unverified status in its own output so the check cannot be skipped silently. **If the check fails, the protocol is
-amended before any run, not after.**
+**Source.** Crews et al., *Clinical Pharmacogenetics Implementation Consortium Guideline for CYP2D6, OPRM1, and
+COMT Genotypes and Select Opioid Therapy*, **PMID 33387367**, **doi:10.1002/cpt.2149**, tables 2–3. Open copies:
+`https://pmc.ncbi.nlm.nih.gov/articles/PMC8249478/` and the official PDF
+`https://files.cpicpgx.org/data/guideline/publication/opioids/2020/33387367.pdf`. (CPIC files this under its 2020
+opioid guideline series; *Clin Pharmacol Ther* published it in 2021. Both refer to the same PMID.)
+
+**The guideline content this study relies on**, as reported to the authoring session on 2026-12-25 from the
+primary sources above:
+
+| Phenotype | Activity score | Codeine | Tramadol |
+|---|---|---|---|
+| Poor metaboliser (PM) | 0 | **Avoid** — insufficient efficacy | **Avoid** — insufficient efficacy |
+| Intermediate metaboliser (IM) | — | Standard starting dose | Standard starting dose |
+| Normal metaboliser (NM) | — | Standard starting dose | Standard starting dose |
+| Ultrarapid metaboliser (UM) | > 2.25 | **Avoid** — toxicity | **Avoid** — toxicity |
+
+On that content, `avoid = {PM, UM}` is the right set and **IM is explicitly not avoidance** — which is what §3 and
+the gate already implement — and the activity-score boundaries (`0` → PM, `> 2.25` → UM) agree with the bands the
+gate uses for its coherence check (§5.4).
+
+**What the authoring session did and did not establish.** It checked that the reported content matches what the
+code implements, and it does. It did **not** read the guideline: `cpicpgx.org`, `files.cpicpgx.org` and
+`pmc.ncbi.nlm.nih.gov` are all refused by this session's network policy and a request to allow them was declined.
+So the table above is **reported content, not an attested verification**, and nothing in this file should be read
+as a record that anyone has signed off on it.
+
+**To close before signature**, by the investigator, against the primary sources:
+
+1. confirm the table above, in particular that IM is not an avoidance phenotype;
+2. confirm the guideline has not been **superseded** — unknowable from this session, whose agent's training data
+   ends May 2026 — by checking CPIC's guideline index;
+3. record the confirmation in §15 with a date.
+
+**Investigator sign-off is outstanding and this protocol is not signed.** If a later guideline version changes the
+avoidance set or the activity-score boundaries, the protocol is amended before any run, not after.
 
 No other gene, no other drug, and no `pmcore.RX` ingredient-name family is used. Name matching is not used at all.
 
@@ -200,7 +227,9 @@ with the primary analysis, and none replaces it.
 6. **Prescribers were almost all blind to CYP2D6 status**, so the co-occurrence describes the prescribing
    environment rather than any decision made with genetic information in hand.
 7. **Volunteer cohort.** Not a probability sample of any population.
-8. **The CPIC citation is unverified from the authoring session** (§6) and must be checked before signature.
+8. **Guideline currency** (§6). The drug–gene content the study rests on was reported from the primary CPIC
+   sources and matches what the code implements, but the authoring session could not read those sources itself
+   and cannot establish that the guideline is current. Both are confirmed by the investigator at sign-off.
 9. **The CYP2D6 gene bounds** used by the gate are verified in-run against the CDR's own annotation (§13), not
    against NCBI, which the authoring session could not reach.
 
@@ -258,5 +287,11 @@ descriptive estimand into a causal, predictive or clinical-decision claim.
 Jonathan Barreto-Nieves runs every secure notebook and is the only person who affirms an export. PI: Yaritza
 Inostroza-Nieves. This protocol was drafted before data access, by an agent with no access to the Workbench, from
 public code and synthetic fixtures.
+
+**Sign-off record.** Empty. To be completed by the investigator, with a date, covering §6 items 1–3.
+
+| Date | Who | Confirmed | Signature |
+|---|---|---|---|
+| — | — | *Not yet confirmed* | — |
 
 **This protocol is not signed. No result from it exists. STUDY-LIFECYCLE stage 4 is not complete.**
