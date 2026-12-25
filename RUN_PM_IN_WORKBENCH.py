@@ -48,6 +48,11 @@ NOTEBOOK = globals().get("NOTEBOOK", "")
 PM_SRC_RX = globals().get("PM_SRC_RX", "")
 EHR_SRC_RX = globals().get("EHR_SRC_RX", r"^EHR site")   # src_id values counted as EHR (checked in P00)
 MAX_GIB = globals().get("MAX_GIB", 120)         # per-query scan guard; raise on purpose, never by habit
+# Topic 37 only. The folder holding `local/`, `global/` and `ancestry_groups.tsv` of the v9 local-ancestry release,
+# e.g. "gs://vwb-aou-datasets-controlled/v9/wgs/short_read/snpindel/aux/local_ancestry_inference/v9". Leave it empty
+# and V37 finds the release itself from the workspace's resource list; set it when the bucket is readable but not
+# listed as a resource, which is the usual case for the shared data buckets.
+LA_RELEASE = globals().get("LA_RELEASE", "")
 REFRESH = globals().get("REFRESH", False)       # True = P01 fetches again what an earlier run already saved
 
 if not (REPO / "pmcore.py").exists():
@@ -130,6 +135,7 @@ if root is not None:
     print("state folder:", C.CFG["state_dir"])
     print("this notebook writes its tables to:", C.CFG["run_dir"])
 C.CFG["own_bucket"] = BUCKET
+C.CFG["la_release"] = LA_RELEASE
 if not RUN_CONTROL["new_run"]:
     C.STATE["run"] = C.run_dir()
     print("continuing run folder", C.STATE["run"])
