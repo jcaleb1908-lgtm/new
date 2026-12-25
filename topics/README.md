@@ -1,6 +1,6 @@
 # Conditional active research topics — 2026-12-25
 
-This directory contains only the seven surviving research directions. Each is conditional, not a finding. The audited full code package remains on the individual PR branch, **not necessarily in this default branch's folder**. The authoritative [run queue](../RUN-QUEUE-DEC25.md) specifies the branch, scope, gate, protocol and approved review outputs. Do not run root legacy screening cells.
+This directory contains only the seven surviving research directions. Each is conditional, not a finding. The audited full code packages are integrated into main; individual PR links are provenance only. The authoritative [run queue](../RUN-QUEUE-DEC25.md) specifies the branch, scope, gate, protocol and approved review outputs. Do not run root legacy screening cells.
 
 - 03 FND recorded care pathway — PR #39
 - 10 Zoster antiviral timing — PR #37

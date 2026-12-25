@@ -26,7 +26,7 @@ Three things are outstanding, and none of them is code (`PROTOCOL.md` §6):
 ## 1. Terminal — in the topic 19 workspace
 
 ```bash
-git clone --branch claude/v19-audit-reconcile-1798175013 --single-branch https://github.com/jcaleb1908-lgtm/new.git ~/repos/new-v19-clean
+git clone --branch main --single-branch https://github.com/jcaleb1908-lgtm/new.git ~/repos/new-v19-clean
 ```
 
 Use the clean-history checkout above, not an older clone. If that exact checkout already exists, confirm it is clean before updating, and do not reset or merge old history. The fast-forward-only pull must succeed or the checkout must be refreshed without overwriting local work:

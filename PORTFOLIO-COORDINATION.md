@@ -1,6 +1,6 @@
 # All of Us portfolio coordination — 2026-12-25 (current)
 
-This tracker supersedes earlier feasibility status lists. It is code-and-literature only; no observed estimates or participant data. Independent coding audit finished on the seven topical PR branches. The [dated run queue](RUN-QUEUE-DEC25.md) is the operational source of truth. All seven are conditional, not proven findings.
+This tracker supersedes earlier feasibility status lists. It is code-and-literature only; no observed estimates or participant data. Independent coding audit and integration finished for the seven topic packages. The [dated run queue](RUN-QUEUE-DEC25.md) is the operational source of truth. All seven are conditional, not proven findings.
 
 | Topic | Current question / analysis | Latest audited package | Next decision |
 |---|---|---|---|
@@ -12,7 +12,7 @@ This tracker supersedes earlier feasibility status lists. It is code-and-literat
 | [36](topics/36-apoe-local-ancestry/) | APOE ε4 by local ancestry and continuous Flanker performance | [PR #40](https://github.com/jcaleb1908-lgtm/new/pull/40), complete synthetic-tested protocol code; PR #29 superseded | Approve protocol; verify phased alleles, ancestry/PCs, relatedness, cognitive linkage and precision gate. |
 | [37](topics/37-slc16a11-pnpla3/) | SLC16A11/PNPLA3 association with recorded liver disease | [PR #28](https://github.com/jcaleb1908-lgtm/new/pull/28), gated exploratory package | Draft remains unapproved. Investigator draft review required before exploratory fitting; final protocol/precision/release approval needed separately. No numeric egress yet. |
 
-These are the independent topical packages and branch-level tests. The default branch does not combine them or replace the tested branches. Literature-based `EXPECTED_RESULTS.md` notes are context, not desired answers. Keep questions and analysis frozen before observing data.
+These are independent topic packages integrated into main. Source PRs preserve provenance; the scientific gate for each still requires Jonathan's actual workspace and review. Current integration tests use invented fixtures only. Literature-based `EXPECTED_RESULTS.md` notes are context, not desired answers. Keep questions and analysis frozen before observing data.
 
 **Parked (01):** [cholecystectomy pathways](archive/parked/01-cholecystectomy-pathways/). Original framing superseded; no code or compute on proposed replacement until survey-timing/observation requirements and protocol are approved.
 
@@ -20,7 +20,7 @@ These are the independent topical packages and branch-level tests. The default b
 
 ## Integration and release
 
-- The archive refactor preserves topic tree objects and the seven active topic paths. It does not merge the analysis PRs, alter an audited protocol or authorize Workbench activity. The legacy runner holds closed/parked cells; old root docs and cells are historical only.
-- Run each current topical branch in a separate fresh clone using the exact entrypoint in the queue. Do not combine prior outputs, use shared workspace defaults, or substitute earlier scientific questions.
-- Review future integration of #28/#31/#40 for shared ancestry interfaces and #36 for shared topicmap/test changes. When incorporating closure PR #32/#33/#35, retain the dispositions and current archive paths; reconcile changes explicitly rather than restoring archived topic folders.
+- The archive preserves the seven active topic paths and the closed record directories. Main integrates current code packages without importing old intermediate numerical content; closure PRs remain archived by reference. Neither merging code nor tests authorizes Workbench activity.
+- Run each current topic from main in a separate fresh clone using the exact entrypoint in the queue. Do not combine prior outputs, use shared workspace defaults, or substitute earlier scientific questions.
+- Shared ancestry interfaces and offline tests were reconciled before integration. Closure PRs #32/#33/#35 are handled by categorical archival decisions rather than resurrecting obsolete paths. PR #29 is superseded by #40.
 - Follow [protocol checklist](PROTOCOL-CHECKLIST.md) and the two-phase rule in [CLAUDE.md](CLAUDE.md). Jonathan alone approves protocols, resource identity, and reviewer-checked final aggregate egress. Nothing internal goes to Git.

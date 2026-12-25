@@ -24,8 +24,8 @@ from pathlib import Path
 #
 # A value set that way wins; the defaults here are only what is used when the cell sets nothing.
 REPO = Path(globals().get("REPO", Path.home() / "repos" / "new"))   # where this repo is cloned in the workspace
-CDR = globals().get("CDR", "wb-silky-artichoke-2408.C2025Q4R6")     # v9 Controlled Tier
-BUCKET = globals().get("BUCKET", "ruti_runs")   # workspace bucket resource; the run writes to new_runs/ inside it
+CDR = globals().get("CDR", "")     # v9 Controlled Tier
+BUCKET = globals().get("BUCKET", "")   # workspace bucket resource; the run writes to new_runs/ inside it
 # Where to write when this workspace has NO bucket of its own. `wb resource list` can show only REFERENCED buckets
 # (the shared data buckets, which are read-only); a workspace opened for one topic often has no CONTROLLED bucket
 # at all. Set BUCKET = "" and OUT_DIR to a folder on the app disk to run anyway. The app disk is not permanent:
@@ -34,7 +34,7 @@ OUT_DIR = globals().get("OUT_DIR", "")
 # An explicit path to the local-ancestry release, for a workspace that keeps it somewhere the search does not look.
 # Empty is the normal case: the release is found on the mount and table 2 of V36 says where.
 LA_RELEASE = globals().get("LA_RELEASE", "")
-STAGE = globals().get("STAGE", "probe")         # "parked" = can THIS workspace run one parked topic? free, and
+STAGE = globals().get("STAGE", "")         # "parked" = can THIS workspace run one parked topic? free, and
                                                 # it runs the topic's own cell when the answer is yes
                                                 # | "capability" = what is loaded AND which topics it can run, free
                                                 # | "resources" = what is loaded in the workspace, free | "probe" = P00
@@ -57,6 +57,19 @@ MAX_GIB = globals().get("MAX_GIB", 120)         # per-query scan guard; raise on
 # listed as a resource, which is the usual case for the shared data buckets.
 LA_RELEASE = globals().get("LA_RELEASE", "")
 REFRESH = globals().get("REFRESH", False)       # True = P01 fetches again what an earlier run already saved
+
+# The legacy portfolio-wide screening route is retired. Only three currently reviewed packages use this shared runner.
+# Other survivors have topic-local entrypoints; archived or parked topics are never run here.
+_CURRENT = {"V19A_cyp2d6_opportunity", "V36A_apoe_association", "V37_slc16a11_counts"}
+if STAGE != "topic" or TOPIC not in _CURRENT:
+    raise SystemExit("STOPPED: use the exact current topic entrypoint in RUN-QUEUE-DEC25.md; legacy screening is retired.")
+if not isinstance(NOTEBOOK, str) or not NOTEBOOK.strip():
+    raise SystemExit("STOPPED: provide a fresh named NOTEBOOK for this topic's dedicated Workbench.")
+if not BUCKET and not OUT_DIR:
+    raise SystemExit("STOPPED: supply this workspace's own authorized bucket or private app directory.")
+if TOPIC == "V37_slc16a11_counts" and (globals().get("V37_INVESTIGATOR_REVIEWED") is not True
+                                      or globals().get("V37_PROTOCOL_VERSION") != "V37-DRAFT-2026.12.25-v1.1"):
+    raise SystemExit("STOPPED: topic 37 is an unapproved draft; exact-version personal review is required.")
 
 if not (REPO / "pmcore.py").exists():
     raise SystemExit(f"STOPPED: {REPO / 'pmcore.py'} not found. Clone or update the repo in {REPO} first.")
@@ -135,7 +148,7 @@ if BUCKET:
 elif OUT_DIR:
     root = Path(OUT_DIR).expanduser() / "new_runs"
     print(f"NOTE: no bucket was given, so this run writes to {root} on the APP DISK. Those files go when the app is "
-          "deleted: copy out the ALL_TABLES.txt path printed at the end, and add a Cloud Storage bucket resource to "
+          "deleted: review the candidate path printed at the end inside the workspace, and add a Cloud Storage bucket resource to "
           "this workspace before a run is worth keeping.")
 else:
     raise SystemExit("STOPPED: set BUCKET to a bucket resource of this workspace - `wb resource list`, a GCS_BUCKET "
@@ -163,7 +176,10 @@ while queue:
     cell = queue.pop(0)
     print(f"\n==================== {cell} | code {CODE_HASH} ====================")
     exec(compile((REPO / f"{cell}.py").read_text(), cell, "exec"),
-         {"RUN_CONTROL": {**RUN_CONTROL, "new_run": RUN_CONTROL["new_run"] and cell == "P00_probe"},
+         {"RUN_CONTROL": {**RUN_CONTROL, "new_run": RUN_CONTROL["new_run"] and cell == "P00_probe",
+                          **({"v37_protocol_version": globals().get("V37_PROTOCOL_VERSION"),
+                              "v37_investigator_reviewed": globals().get("V37_INVESTIGATOR_REVIEWED")}
+                             if cell == "V37_slc16a11_counts" else {})},
           # TOPIC reaches the cell too: a topic cell does not need it (each one IS its topic), but P00G is one
           # cell for every parked topic and has nothing to decide without it.
           "TOPIC": TOPIC, "CODE_HASH": CODE_HASH, "__name__": "__main__"})
@@ -181,4 +197,7 @@ while queue:
 
 out = C._run() / "tables" / "ALL_TABLES.txt"
 print(f"\nDone. Masked tables: {out}")
-print("Copy out ONLY that file. Never state/ or any file with _INTERNAL in its name.")
+if "V37_slc16a11_counts" in CELLS:
+    print("Topic 37: INTERNAL REVIEW ONLY. Do not export numerical tables; no numeric release is authorized by this runner.")
+else:
+    print("Review the complete candidate and all earlier releases personally before any permitted export. Never export state, raw rows, or INTERNAL files.")
