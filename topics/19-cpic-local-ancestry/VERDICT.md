@@ -101,13 +101,44 @@ so that claim comes from a search result page quoting the support article, not t
   CPIC-covered drug, within African genetic ancestry. That is the number that decides the topic, and per RUTI A1 it
   is counted *before* a protocol, not after.
 
-## Next, in order
+## The headers were read, 2026-12-25. Three more pieces of assumed work are gone
 
-1. **Read one header from each concordance folder** (column names only - these are participant-level files). It
-   says whether predicted phenotypes ship beside the diplotypes, what the person key is called, and whether a
-   per-participant concordance or filter column exists. That resolves the per-gene / per-participant ambiguity.
-2. Only then write `V19_cpic_counts.py`, against real column names, as a counting cell with abandon conditions.
-3. Decide the question from the counts and from PMID-checked novelty, not from the fact that the data is finally
-   all here.
+```
+cyp2d6_cohort_foxtrot_results.tsv  person_id  gene  genotype  phenotype  activity_score  copy_number  cyrius_filter
+tpmt / cyp2c19 / slco1b1           person_id  gene  genotype  phenotype
+```
 
-CODE: still none, deliberately.
+1. **The key is `person_id`** - the CDR's own key. The calls join straight to `drug_exposure`; there is no
+   research-ID crosswalk to build.
+2. **`phenotype` is the predicted metabolizer phenotype**, already translated from the diplotype. No CPIC
+   diplotype-to-phenotype table has to be implemented. This was the largest single piece of assumed work.
+3. **CYP2D6 ships `copy_number`, `activity_score` and `cyrius_filter`** - the structural variation that was the
+   stated reason for a cluster is a column, called by Cyrius upstream.
+
+**The concordance ambiguity is half-resolved.** No file carries a per-row concordance or filter column (outside
+CYP2D6's caller-specific `cyrius_filter`), so the label lives in the folder and nowhere else. Whether it labels
+the gene or the participants within it still cannot be read off the schema, because v8 lists cyp2c19 under both
+folders and v9 under one. `pgx19.concordance_shape()` decides it from the data - a gene under both folders means
+the split cuts participants - and V19 part 3 prints the verdict before anything is compared.
+
+## What now exists
+
+- `V19_cpic_counts.py` - the counting cell: assets, the release catalogue, the calls and what the concordance
+  folders label, exposure, the mismatch count, the local-ancestry layer, and the abandon conditions.
+- `topics/19-cpic-local-ancestry/code/pgx19.py` - reads the release, shaped to the columns above.
+- `topics/19-cpic-local-ancestry/code/test_synthetic.py` - 21 checks on synthetic files, including all three
+  concordance shapes and an unknown phenotype spelling. Passes.
+- `pmcore.RX` gained 17 `cpic_*` families, one per pharmacogene in the release with CPIC guidance.
+  **UNVERIFIED**: written from memory, because cpicpgx.org is outside this session's network allowlist. Check
+  every pair against CPIC's published tables before a protocol; the list is versioned and does change. V19
+  prints that warning beside its own counts.
+
+## The one piece of real work left
+
+**The gene windows.** `genocore.LOCI` has no pharmacogene entries, and V19 deliberately does not invent them: a
+window guessed from memory would slice the wrong base pairs and nothing downstream would say so. Each window has
+to come from the release's own annotation and be checked by reading the locus back out of the file, the way topic
+37 checks its SNPs. Until that is done, V19's last abandon condition fails on purpose - without local ancestry at
+the gene, what is left is the Science Translational Medicine audit over again.
+
+CODE: `V19_cpic_counts.py`, and `code/pgx19.py` beside this file.
