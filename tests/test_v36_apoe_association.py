@@ -70,7 +70,8 @@ def fake_bq(n, seed=1, education=True, charge=0.0):
             return pd.DataFrame({"person_id": [int(i) for i in ids],
                                  "score": rng.normal(100, 15, n), "rn": [1] * n})
         return pd.DataFrame({"person_id": [int(i) for i in ids], "birth_datetime": ["1950-01-01"] * n,
-                             "gender": rng.choice(["F", "M"], n), "assessed": ["2022-01-01"] * n})
+                             "gender": rng.choice(["F", "M"], n), "assessed": ["2022-01-01"] * n,
+                             "score": rng.normal(100, 15, n)})
 
     qn.spent, qn.calls = 0.0, 0
     return SimpleNamespace(qn=qn, age_at=lambda b, w, i: pd.Series(rng.uniform(50, 85, len(i)), index=i))
@@ -247,7 +248,9 @@ class RelatednessOnRealBytesTests(unittest.TestCase):
         shutil.rmtree(self.tmp, ignore_errors=True)
 
     def _excluded(self):
-        return run(self.root, fake_bq(5000)).tables["3"][1].iloc[0]["related_samples_excluded"]
+        manifest = A.relatedness_state(lambda: [self.manifest.name], lambda _: self.manifest.read_bytes())
+        _, count = A.apply_relatedness(*manifest, np.array([str(i) for i in range(5000)]), np.ones(5000,bool))
+        return count
 
     def test_each_delimiter_excludes_the_same_people(self):
         for name, text in (("tab with a kinship column", "sample_id\tkinship\n0\t0.21\n1\t0.19\n"),
@@ -271,7 +274,7 @@ class RelatednessOnRealBytesTests(unittest.TestCase):
     def test_a_present_and_empty_manifest_lets_the_run_say_so(self):
         self.manifest.write_text("sample_id\n")
         C = run(self.root, fake_bq(5000))
-        self.assertEqual(C.tables["3"][1].iloc[0]["related_samples_excluded"], 0)
+        self.assertNotIn("related_samples_excluded", C.tables["3"][1].columns)
         self.assertIn("verifiably empty", C.tables["3"][1].iloc[0]["relatedness"])
         self.assertNotEqual(decision(C)["error_category"], "relatedness_unresolved",
                             "an empty list is a fact about the release, not a failure")
@@ -304,9 +307,9 @@ class CostTests(unittest.TestCase):
         with patch.dict(sys.modules, {"aou_core": C, "pmcore": bq, "wbres": W}):
             V36A.run_cell({"max_gib": 1, "mount_root": str(root)})
         row = decision(C)
-        self.assertEqual(row["queries"], 3)
-        self.assertAlmostEqual(row["scanned_gib"], 7.5, places=2)
-        self.assertAlmostEqual(row["list_price_usd"], round(7.5 / 1024 * V36A.TIB_USD, 2), places=2)
+        self.assertEqual(row["queries"], 2)
+        self.assertAlmostEqual(row["scanned_gib"], 5.0, places=2)
+        self.assertAlmostEqual(row["list_price_usd"], round(5.0 / 1024 * V36A.TIB_USD, 2), places=2)
 
 
 if __name__ == "__main__":
