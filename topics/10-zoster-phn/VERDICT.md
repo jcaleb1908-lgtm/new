@@ -1,5 +1,16 @@
 # Verdict: topic 10 - zoster, antivirals and vaccination equity
 
+**Current decision (2026-12-25): GO, conditional, for one narrow question.** Does recorded systemic antiviral treatment from 1
+day before to 3 days after a first zoster code differ by race and ethnicity? Protocol `PROTOCOL.md`, code `code/RUN_Z10.py`, how
+to run `README.md`. Novelty is narrow (`literature/NOVELTY.md`). Not run yet. Postherpetic neuralgia is descriptive only.
+
+**The numbers below from 2026-12-24 must not be cited.** That cell used each person's first antiviral *ever*, so people treated
+years earlier for herpes simplex were counted as untreated. `V10_zoster_phn.py` is retired and now only points here.
+
+---
+
+*Earlier record, kept as written:*
+
 **Verdict: DROP the vaccination half.** A 2023 claims study of 4.12 million people covers recombinant zoster vaccine
 coverage, and All of Us captures only vaccines given inside contributing systems, so any uptake figure is a floor.
 **Binding constraint:** ascertainment of vaccination, and of antiviral timing within 72 hours from prescription records.
