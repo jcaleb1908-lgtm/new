@@ -24,6 +24,9 @@ import pandas as pd
 # The real path in CDR v9, read off the bucket on 2026-12-24. The release nests its own version folder below it.
 REL = ("wgs", "short_read", "snpindel", "aux")
 LAI = "local_ancestry_inference"
+# The v9 phased callset, in the same `aux` folder as the local-ancestry release: full density where FLARE's own
+# output is thinned to its markers, and phased, which is what the five-SNP haplotype needs.
+PHASED = "phasing/{chrom}.aou.v9.phased.filtered.vcf.bgz"
 BLOCK = 4 * 1024 * 1024
 
 # GRCh38, checked against gnomAD v4.1 on 2026-12-24 (position, alleles and protein change). The risk allele is ALT in
@@ -286,37 +289,49 @@ def ancestry_codes(lai, meta):
     return codes, head == codes
 
 
-def calls(record, alt, n_samples):
+def calls(record, alt, n_samples, ancestry=True):
     """One record -> int8 arrays g1, g2 (1 = the wanted ALT on that haplotype, 0 = not, -1 = missing or unphased) and
-    a1, a2 (ancestry index, -1 = none). Few distinct cells exist, so each distinct text is parsed once."""
+    a1, a2 (ancestry index, -1 = none). Few distinct cells exist, so each distinct text is parsed once.
+
+    `ancestry=False` reads a plain phased callset, which carries GT and no ancestry: a1 and a2 come back 0, which
+    classify() reads as one ancestry throughout and therefore never hides a haplotype for an ancestry it never had.
+    Phase is still required - an unphased GT is -1 either way, because a haplotype cannot be built from one."""
     keys = record[8].split(":")
-    miss = [k for k in ("GT", "AN1", "AN2") if k not in keys]
+    miss = [k for k in ("GT", "AN1", "AN2")[:3 if ancestry else 1] if k not in keys]
     if miss:
-        raise ValueError(f"FORMAT is {record[8]}: {', '.join(miss)} absent, so this is not FLARE's documented output")
-    ig, i1, i2 = (keys.index(k) for k in ("GT", "AN1", "AN2"))
+        raise ValueError(f"FORMAT is {record[8]}: {', '.join(miss)} absent, so this is not "
+                         + ("FLARE's documented output" if ancestry else "a callset this cell can read"))
+    ig = keys.index("GT")
+    i1, i2 = (keys.index("AN1"), keys.index("AN2")) if ancestry else (-1, -1)
     want = str(record[4].split(",").index(alt) + 1)
     code, uniq = pd.factorize(np.array(record[9].split(b"\t"), dtype=object))
     if len(code) != n_samples:
         raise ValueError(f"{len(code):,} sample columns against {n_samples:,} names in the header")
-    table = np.full((len(uniq), 4), -1, dtype=np.int8)
+    table = np.full((len(uniq), 4), -1 if ancestry else 0, dtype=np.int8)
+    table[:, :2] = -1
     for j, cell in enumerate(uniq):
         p = cell.decode().rstrip("\r").split(":")
         gt = p[ig].split("|")
         if len(gt) == 2 and "." not in gt:
             table[j, 0], table[j, 1] = int(gt[0] == want), int(gt[1] == want)
         for col, i in ((2, i1), (3, i2)):
-            if i < len(p) and p[i].isdigit():
+            if 0 <= i < len(p) and p[i].isdigit():
                 table[j, col] = int(p[i])
     return table[code].T
 
 
-def read_gene(lai, chrom, snps):
+def read_gene(lai, chrom, snps, vcf=None, ancestry=True):
     """Everything the study needs at one gene: which SNPs the file holds, and per sample the risk allele and the
-    ancestry on each of the two haplotypes at each SNP. Arrays are [SNP, haplotype, sample]."""
-    vcf = f"{lai}/local/{chrom}.anc.vcf.gz"
+    ancestry on each of the two haplotypes at each SNP. Arrays are [SNP, haplotype, sample].
+
+    `vcf` reads some other phased file instead of the release's own, and `ancestry=False` says that file carries no
+    AN1/AN2. That is how this study gets its genotypes: the FLARE release holds only the markers FLARE modelled - in
+    v9 that is 4 sites across SLC16A11's 1.2 kb, with P443T, G340S and rs738409 absent (workspace 37, 2026-12-25) -
+    so the genotypes come from `phased/chrN.aou.v9.phased.filtered.vcf.bgz` and only the ancestry from FLARE."""
+    vcf = vcf or f"{lai}/local/{chrom}.anc.vcf.gz"
     size = object_size(vcf)
     meta, samples = header(vcf, size)
-    codes, agree = ancestry_codes(lai, meta)
+    codes, agree = ancestry_codes(lai, meta) if ancestry else ({}, None)
     pos = {s[1]: s for s in snps}
     found, g, a, sites = {}, [], [], 0
     for r in fetch(vcf, chrom, min(pos), max(pos), size):
@@ -324,7 +339,7 @@ def read_gene(lai, chrom, snps):
         s = pos.get(int(r[1]))
         if s is None or r[3] != s[2] or s[3] not in r[4].split(",") or s[0] in found:
             continue
-        g1, g2, a1, a2 = calls(r, s[3], len(samples))
+        g1, g2, a1, a2 = calls(r, s[3], len(samples), ancestry=ancestry)
         found[s[0]] = len(g)
         g.append((g1, g2))
         a.append((a1, a2))
