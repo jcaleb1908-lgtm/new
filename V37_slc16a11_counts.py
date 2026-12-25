@@ -58,7 +58,8 @@ def p_assets():
         res = W.load()["resources"]
         uris = [u for u in res.get("uri", pd.Series(dtype=str)).astype(str) if u.startswith("gs://")]
     root = C.CFG.get("la_release")
-    rel = {"aux": str(Path(root).parent.parent), "lai": root, "how": "set in the runner"} if root else \
+    # rsplit, not Path: PurePath collapses the "//" of a gs:// URI into "gs:/" and the path stops being readable.
+    rel = {"aux": root.rstrip("/").rsplit("/", 2)[0], "lai": root, "how": "set in the runner"} if root else \
         F.find_aux(uris=uris)
     OUT["rel"] = rel
     C.show("2", "The local-ancestry release this cell will read", pd.DataFrame([{

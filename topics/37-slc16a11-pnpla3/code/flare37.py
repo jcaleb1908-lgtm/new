@@ -87,14 +87,33 @@ def listdir(path):
     return sorted(os.listdir(path))
 
 
+def _bases(mount_root, uris):
+    """Candidate bases, nearest first: every mounted bucket and every gs:// resource, then ONE rung inside each.
+
+    That rung is not hypothetical. A workspace can reference the release as a GCS_BUCKET resource, in which case
+    both its mount and its uri are the BUCKET ROOT and the release sits under a version folder - the v9 release is
+    at `<bucket>/v9/wgs/short_read/snpindel/aux/...`, one rung below where a resource pointing at `v9/` would put
+    it (workspace 37, 2026-12-25: `ls ~/workspace/vwb-aou-datasets-controlled-v9/wgs/...` is No such file or
+    directory while the same path under `gs://vwb-aou-datasets-controlled/v9/` lists the chromosomes).
+
+    One listdir per base and nothing recursive: `~/workspace` holds the data buckets, and walking one takes hours.
+    """
+    root = Path(mount_root).expanduser()
+    bases = [str(p) for p in sorted(root.iterdir()) if p.is_dir()] if root.is_dir() else []
+    bases += [str(u).rstrip("/") for u in uris if str(u).startswith("gs://")]
+    for base in list(bases):
+        try:                                   # a folder name, not a file: the release's rungs carry no extension
+            bases += [f"{base}/{k}" for k in listdir(base) if "." not in k][:25]
+        except (OSError, subprocess.SubprocessError):
+            continue
+    return bases
+
+
 def find_aux(mount_root="~/workspace", uris=()):
     """The release's `aux` folder and its local-ancestry version folder: a mounted path when the bucket is mounted,
-    otherwise a gs:// path. Only exact paths are tried, one per candidate base - a mount is never walked, because
-    `~/workspace` holds the data buckets and walking one takes hours."""
-    root = Path(mount_root).expanduser()
+    otherwise a gs:// path. Only exact paths are tried, one per candidate base - a mount is never walked."""
     tried = []
-    mounts = [p for p in sorted(root.iterdir()) if p.is_dir()] if root.is_dir() else []
-    for base in [str(p) for p in mounts] + [str(u).rstrip("/") for u in uris if str(u).startswith("gs://")]:
+    for base in _bases(mount_root, uris):
         # A resource can point at the release root, at v9/, or deeper, so each remaining tail is tried once.
         for k in range(len(REL) + 1):
             aux = "/".join([base, *REL[k:]])
