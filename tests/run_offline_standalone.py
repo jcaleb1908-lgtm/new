@@ -307,6 +307,15 @@ except SystemExit as _stop:
     assert "LA_RELEASE" in str(_stop), f"the stop message does not name the setting: {_stop}"
 C.CFG["la_release"] = ""
 assert str(LA.find_release()) == str(_found), "the search did not resume once the override was cleared"
+# A mounted bucket is a gcsfuse filesystem over hundreds of thousands of per-participant files, and a recursive
+# search over one walks all of them: a run stopped dead doing exactly that. The lookup is a fixed list of paths,
+# so a release somewhere else must come back as not found - and be given with LA_RELEASE - rather than be hunted.
+_decoy = os.path.join(TMP, "decoy_mount", "some-resource", "nowhere", "deep", "local_ancestry_inference", "v9")
+os.makedirs(_decoy, exist_ok=True)
+open(os.path.join(_decoy, "ancestry_groups.tsv"), "w").write("vcf_ancestry_index\tancestry_code\n0\teas\n")
+C.CFG["mount_root"] = os.path.join(TMP, "decoy_mount")
+assert LA.find_release() is None, "the mount was searched instead of looked up at known paths"
+C.CFG["mount_root"] = LA_ROOT
 assert "on the mount" in str(C.CFG.get("la_release_source")), "the mount was not recorded as the source"
 print("\nlocal ancestry: the release is found on the mount or taken from LA_RELEASE, its codes, header, index and "
       "window are read, and a renamed field, a column mismatch or a wrong path stops the count instead of silently "
