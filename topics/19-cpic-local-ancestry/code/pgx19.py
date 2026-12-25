@@ -23,6 +23,11 @@ The high/low split is a property of the FOLDER, not a column: no file carries a 
 unit it labels - the gene, or the participants within a gene - the file names cannot say, because v8 lists
 cyp2c19 under BOTH folders while v9 lists it only under low. `concordance_shape()` decides it from the data.
 
+RESOLVED, 2026-12-25, by an independent audit citing the release documentation: the split is GENE-LEVEL QC. It
+says nothing about how accurate a given participant's call is, and nothing about accuracy by ancestry. So
+`concordance_shape()` only confirms the release's own shape; no inference about ancestry-specific calling
+accuracy may be drawn from which folder a gene sits in. The repo did draw one, and it is withdrawn.
+
 Participant-level throughout. person_id stays in memory and is never printed or written from here.
 """
 import io
@@ -49,6 +54,10 @@ RX_OF = {g: f"cpic_{s}" for s, g in GENE_OF.items() if s != "2c_cluster"}
 # because the release's spelling is not fixed across genes ("Poor Metabolizer", "poor_metabolizer", "Poor
 # Function"). "Normal", "indeterminate" and an empty string are never actionable; an unrecognised value is
 # counted separately rather than silently folded into either side.
+# NOT a CPIC actionability test (audit, 2026-12-25). It is a loose "is this phenotype non-normal" screen: it
+# matches substrings, lumps poor with intermediate with ultrarapid, and knows nothing about WHICH drug the
+# recommendation attaches to. CPIC acts on a phenotype AND a drug together. Anything that needs real actionability
+# uses the strict exact-match normaliser and the phenotype/activity-score coherence check in V19_cyp2d6_gate.py.
 ACTIONABLE_RX = (r"poor|intermediate|rapid|ultrarapid|ultra-rapid|ultra_rapid|decreased|increased|"
                  r"deficien|possible.?decreased|malignant.?hyperthermia|uncertain.?suscept")
 NEUTRAL_RX = r"normal|extensive|favorable|indeterminate|^n/?a$|^unknown$|^$"

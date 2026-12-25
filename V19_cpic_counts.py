@@ -15,6 +15,30 @@
 #
 # Nothing here is a protocol. Topic 19 has no signed one (STUDY-LIFECYCLE stage 4), so anything this cell fits
 # would be labelled exploratory, and it fits nothing: it counts, and it prints the conditions for walking away.
+#
+# SUPERSEDED IN PART, 2026-12-25, by an independent audit of this cell. Three of its findings land here, and two
+# of them are defects in what this cell asserted:
+#
+#   1. A non-normal phenotype plus any drug in the gene's family is NOT a CPIC mismatch. CPIC recommendations are
+#      specific to a phenotype AND a drug: for CYP2D6 the strong "avoid" recommendations are poor and ultrarapid
+#      metabolisers on codeine and tramadol, whereas an intermediate metaboliser on metoprolol or ondansetron is a
+#      different and weaker case. Tables 8 and 9 lump them and so overcount; they are relabelled a co-occurrence
+#      screen and must not be read, cited or carried into a protocol as a mismatch rate.
+#   2. The high/low concordance split is GENE-LEVEL QC, per the release documentation. It carries no per-
+#      participant, ancestry-specific accuracy information, so the framing this repo built on it - "are low-
+#      concordance calls enriched in participants with African local ancestry" - does not stand, and is withdrawn.
+#      Part 3 still prints what the folders hold, as a description of the release, and infers nothing from it.
+#   3. A star diplotype has no phase: "*1/*2" does not say which chromosome carries *2, and CYP2D6 star alleles
+#      include structural and copy-number events that are not phased SNPs at all. So a star allele cannot be
+#      attributed to an ancestral haplotype, and the note in part 6 of this cell that said FLARE gives "the
+#      ancestry of the chromosome carrying a star allele" was wrong. Local ancestry enters as a LOCUS-LEVEL
+#      DOSAGE covariate - how many of a person's two chromosomes carry a given ancestry at the gene - and never
+#      as the ancestry of a particular allele.
+#
+# The live instrument for topic 19 is `V19_cyp2d6_gate.py` on branch codex/parked-feasibility-gates: a narrow
+# CYP2D6 PM/UM - codeine/tramadol recorded prescribing-opportunity estimand, drugs resolved through RxNorm
+# `concept_ancestor` rather than ingredient-name matching, phenotype required to agree with activity score, and
+# one categorical decision as its only output. This cell does not reimplement it and is not a substitute for it.
 import sys
 from pathlib import Path
 
@@ -174,17 +198,20 @@ def p_mismatch():
         rows.append({"gene": g, "actionable_phenotype": len(act), "exposed": len(exposed), "both": len(both)})
     t = pd.DataFrame(rows)
     OUT["mismatch"] = int(len(anyone))
-    C.show("8", "Actionable phenotype and an exposure to a drug that gene acts on", t,
+    C.show("8", "Co-occurrence screen: a non-normal phenotype and an exposure to a drug in that gene's family", t,
            counts=["actionable_phenotype", "exposed", "both"],
-           note="'both' is a drug-gene MISMATCH in the CPIC sense: guidance exists, the phenotype triggers it, and "
-                "a prescription was written. It is a process measure and not an outcome - CPIC covers drug-gene "
-                "pairs, not what happened to the patient - and it is not evidence that any prescription was wrong, "
-                "because the cell cannot see what the prescriber knew, considered or monitored.")
-    C.show("9", "People with at least one mismatch across the five genes", pd.DataFrame(
-        [{"people_with_any_mismatch": OUT["mismatch"]}]), counts=["people_with_any_mismatch"],
-        note="The published All of Us audit put the comparable figure at 24.4% of 98,590 across 16 genes. A number "
-             "near that is a replication, not a finding, and is the reason this topic needs the ancestry layer to "
-             "be worth running at all.")
+           note="'both' is NOT a CPIC mismatch, and was wrongly described as one here until an audit on "
+                "2026-12-25. CPIC recommendations are specific to a phenotype AND a drug - for CYP2D6 the strong "
+                "'avoid' recommendations are poor and ultrarapid metabolisers on codeine and tramadol - while this "
+                "column lumps every non-normal phenotype with every drug in the family, so it overcounts. Read it "
+                "as a crude feasibility denominator only. A row in drug_exposure is also a prescription and not a "
+                "taken dose, and nothing here is evidence that any prescription was wrong: the cell cannot see "
+                "what the prescriber knew, considered or monitored. The narrow estimand is in V19_cyp2d6_gate.py.")
+    C.show("9", "People with at least one phenotype-drug co-occurrence across the five genes", pd.DataFrame(
+        [{"people_with_any_co_occurrence": OUT["mismatch"]}]), counts=["people_with_any_co_occurrence"],
+        note="Not a mismatch rate - see table 8. The published All of Us audit put a properly defined figure at "
+             "24.4% of 98,590 across 16 genes; this number is NOT comparable to it, because the definition is "
+             "looser. It is here as a denominator for deciding whether anything is worth running, nothing more.")
 
 
 def p_ancestry():
@@ -202,8 +229,12 @@ def p_ancestry():
                      "file": f"{GENE_CHROM[g]}.anc.vcf.gz", "indexed": "yes (.tbi beside it)",
                      "read": "range read of a few MB through flare37"})
     C.show("10", "Local ancestry at the named pharmacogenes: what each costs to read", pd.DataFrame(rows), counts=[],
-           note="FLARE writes the phased genotype and the ancestry of each haplotype in the same record (GT, AN1, "
-                "AN2), so the ancestry of the chromosome carrying a star allele is available without phasing work. "
+           note="WITHDRAWN 2026-12-25: an earlier version of this note said FLARE gives the ancestry of the "
+                "chromosome carrying a star allele. It does not, and cannot. A star diplotype has no phase - "
+                "'*1/*2' does not say which chromosome carries *2 - and CYP2D6 star alleles include structural "
+                "and copy-number events that are not phased SNPs at all, so FLARE's AN1/AN2 cannot be aligned to "
+                "them. Local ancestry enters only as a LOCUS-LEVEL DOSAGE: how many of a person's two chromosomes "
+                "carry a given ancestry at the gene. "
                 "The gene windows themselves are NOT in genocore.LOCI yet, and this cell deliberately does not "
                 "invent them: a pharmacogene window has to be taken from the release's own annotation and checked, "
                 "the way topic 37 checks its SNPs by reading their identity back out of the file.")
@@ -224,7 +255,8 @@ def p_abandon():
          "value": float(not (OUT.get("rel") or {}).get("lai")), "abandon_if": lambda v: v > 0},
         {"condition": "fewer than three of the five named genes are called at all",
          "value": float(n_named), "abandon_if": lambda v: v < 3},
-        {"condition": f"fewer than {MIN_MISMATCH:,} people with an actionable phenotype and a matching exposure",
+        {"condition": f"fewer than {MIN_MISMATCH:,} people with a non-normal phenotype and an exposure in that "
+                      "gene's family (a co-occurrence screen, NOT a CPIC mismatch rate - see table 8)",
          "value": None if mism is None else float(mism), "abandon_if": lambda v: v < MIN_MISMATCH},
         {"condition": "the ancestry layer was not read, so only the published audit would be repeated",
          "value": float(True), "abandon_if": lambda v: v > 0},

@@ -134,6 +134,12 @@ RX = {
     # network allowlist, so no list below was checked against the published tables. Before any protocol, whoever
     # runs this checks each family against CPIC's current drug-gene pair list, which is versioned and does change.
     # V19 prints that warning beside its own counts so it cannot be read past.
+    #
+    # And a family here is NOT an actionability test. CPIC acts on a phenotype AND a drug together, so pairing
+    # "any non-normal phenotype in gene G" with "any member of cpic_g" overcounts, which is what V19 tables 8 and
+    # 9 did until an audit on 2026-12-25 relabelled them a co-occurrence screen. Matching ingredient NAMES is also
+    # the weaker route: V19_cyp2d6_gate.py resolves codeine and tramadol through the CDR's own RxNorm
+    # `concept_ancestor`, which picks up combination products a name list misses. Prefer that for anything narrow.
     "cpic_cyp2c19": ["clopidogrel", "voriconazole", "omeprazole", "esomeprazole", "lansoprazole", "dexlansoprazole",
                      "pantoprazole", "rabeprazole", "citalopram", "escitalopram", "sertraline", "amitriptyline",
                      "clomipramine", "doxepin", "imipramine", "trimipramine"],
