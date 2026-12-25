@@ -70,6 +70,7 @@ def run_cell(run_control):
     C.CFG["scan_queries"] = 0
     out = {"decision": "INCONCLUSIVE", "error_category": "", "error_detail": "", "stopped_at": ""}
     gates, assoc, prov, vat, rel_note, read_note, n_related = [], None, None, None, "", "", 0
+    sensitivities = None
     try:
         # ---------------------------------------------------------------- 1. the release, and the exact variants
         uris = [u for u in W.load()["resources"].get("uri", pd.Series(dtype=str)).astype(str)
@@ -153,6 +154,7 @@ def run_cell(run_control):
         aux = rel["aux"].rstrip("/")
         state, rel_ids = A.relatedness_state(lambda: F.listdir(f"{aux}/relatedness"),
                                             lambda name: F.read_all(f"{aux}/relatedness/{name}"))
+        pre_related = valid.copy()
         valid, n_related = A.apply_relatedness(state, rel_ids, who, valid)
         rel_note = {"empty": "the release's relatedness list is present and verifiably empty: nobody to exclude",
                     "resolved": "flagged related samples excluded"}[state]
@@ -166,17 +168,29 @@ def run_cell(run_control):
             raise
         except Exception:
             raise A.GateStop("cohort_query_failed") from None
-        pcs = A.principal_components(lambda: F.read_all(f"{aux}/ancestry/ancestry_preds.tsv"))
+        pc_raw = F.read_all(f"{aux}/ancestry/ancestry_preds.tsv")
+        pcs = A.principal_components(lambda: pc_raw)
+        pcs20_available = False
+        try:
+            # Preserve primary PC completeness; additional-PC absence must not change it.
+            pcs20 = A.principal_components(lambda: pc_raw, k=20, drop_missing=False)
+            pcs = pcs.merge(pcs20[["person_id"]+[f"pc{i}" for i in range(11,21)]], on="person_id",
+                            how="left", validate="one_to_one")
+            pcs20_available = True
+        except A.GateStop:
+            pass
         edu = A.education_levels(edu)
         edu["person_id"] = edu["person_id"].astype(str)
 
-        frame = pd.DataFrame({"person_id": who[valid], "e2": e2[:, valid].sum(axis=0)})
+        frame = pd.DataFrame({"person_id": who[pre_related], "e2": e2[:, pre_related].sum(axis=0),
+                              "related_flag": ~valid[pre_related]})
         for i, g in codes.items():
-            frame["la_" + g] = (anc[:, valid] == i).sum(axis=0)
-            frame["e4_" + g] = ((anc[:, valid] == i) & e4[:, valid]).sum(axis=0)
-        d = (cohort.merge(frame, on="person_id", validate="one_to_one")
+            frame["la_" + g] = (anc[:, pre_related] == i).sum(axis=0)
+            frame["e4_" + g] = ((anc[:, pre_related] == i) & e4[:, pre_related]).sum(axis=0)
+        all_rows = (cohort.merge(frame, on="person_id", validate="one_to_one")
                    .merge(edu, on="person_id", how="left", validate="one_to_one")
                    .merge(pcs, on="person_id", how="left", validate="one_to_one"))
+        d = all_rows.loc[~all_rows.related_flag].copy()
 
         ok_end, t_end = A.endpoint_qc(d["score"])
         gates.append(("endpoint", ok_end, t_end))
@@ -203,6 +217,7 @@ def run_cell(run_control):
         # ---------------------------------------------- 5. the association, reached only with every gate passed
         assoc, se = A.fit(d, d["score"].to_numpy(float))
         out["decision"] = "FITTED: every prespecified gate passed and the primary contrast was estimated"
+        sensitivities = A.sensitivity_results(d, all_rows, pcs20_available)
     except A.GateStop as stop:
         out["error_category"], out["error_detail"] = A.classify_error(stop)
         out["stopped_at"] = out["error_category"]
@@ -253,6 +268,11 @@ def run_cell(run_control):
         C.show("8", "The primary contrast", pd.DataFrame([{"result": "not fitted", "because": out["stopped_at"]}]),
                counts=[], note="No association was fitted, by design: a gate failed and this cell has no path "
                                "from a failed gate to an estimate.")
+    if sensitivities is not None:
+        C.show("10", "Prespecified primary-contrast sensitivity analyses", sensitivities, counts=[],
+               note="Each sensitivity independently clears its endpoint, covariate, design and power checks; "
+                    "small sample changes suppress the whole sensitivity. Effects are SD units in each analytic "
+                    "sample. Relatedness-retained HC3 is descriptive, not kinship-adjusted; none changes primary.")
     gib = float(C.CFG.get("scan_gib", 0.0))
     C.show("9", "What this run scanned, and what it decided", pd.DataFrame([{
         "queries": int(C.CFG.get("scan_queries", 0)),
