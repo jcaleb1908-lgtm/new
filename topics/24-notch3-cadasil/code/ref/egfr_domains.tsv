@@ -1,0 +1,43 @@
+# The 34 EGF-like repeats (EGFr) of human NOTCH3, on Q9UM47-1 = ENSP00000263388 = NP_000426.2 (2321 aa).
+# start_aa, end_aa: UniProtKB/Swiss-Prot Q9UM47, entry version 238, "Domain" features named "EGF-like" (CC BY 4.0).
+#   The coordinates equal reference/NOTCH3_EGFr.tsv; test_synthetic.py fails if the two files ever differ.
+# risk_tier: Hack et al., Brain 2023;146:2913-2927, doi 10.1093/brain/awac486 (PMID 36535904). high = EGFr 1-6, 8,
+#   11, 26; medium = 9, 10, 12-15, 17, 25, 27, 32; low = 16, 18-20, 23, 24, 28-31, 33; the other four (7, 21, 22,
+#   34) had too few variants to rank and are "unranked". The high tier is in the abstract. The medium and low lists
+#   were read from secondary pages quoting the paper, not from its own table: check them before a manuscript. The
+#   runner uses high against everything else, so only the high tier can move a result.
+egfr	start_aa	end_aa	risk_tier
+1	40	77	high
+2	78	118	high
+3	119	156	high
+4	158	195	high
+5	197	234	high
+6	236	272	high
+7	274	312	unranked
+8	314	350	high
+9	351	389	medium
+10	391	429	medium
+11	431	467	high
+12	469	505	medium
+13	507	543	medium
+14	545	580	medium
+15	582	618	medium
+16	620	655	low
+17	657	693	medium
+18	695	730	low
+19	734	770	low
+20	771	808	low
+21	810	847	unranked
+22	849	885	unranked
+23	887	922	low
+24	924	960	low
+25	962	998	medium
+26	1000	1034	high
+27	1036	1082	medium
+28	1084	1120	low
+29	1122	1158	low
+30	1160	1203	low
+31	1205	1244	low
+32	1246	1287	medium
+33	1289	1325	low
+34	1335	1373	unranked

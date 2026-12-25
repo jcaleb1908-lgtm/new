@@ -240,7 +240,7 @@ also need `genocore.py` and `wbres.py`.
 | 37 SLC16A11 \| PNPLA3 | `V37_slc16a11_counts.py` | `topics/37-slc16a11-pnpla3/` | The v9 local-ancestry release attached to the workspace. Phase is solved: `code/flare37.py` reads the FLARE VCFs, which carry phased GT and per-haplotype ancestry in the same record |
 | 19 CPIC mismatch audit | `V19_cpic_counts.py` | `topics/19-cpic-local-ancestry/` | **Nothing: both assets confirmed loaded 2026-12-25.** Star alleles ship already called, one flat TSV per gene under `snpindel/aux/pgx/{high,low}_concordance/`; local ancestry is `local/chrN.anc.vcf.gz` with tabix indexes. No Hail. What is left is scientific and is in its VERDICT.md |
 | 20 mtDNA and microvascular disease | `V20_mtdna_counts.py` | `topics/20-mtdna-microvascular/` | **DROPPED on novelty 2026-12-25; do not rerun or model.** The data is there, but the Million Veteran Program already published the answer (null). A copy-number replacement is drafted (`V20B_mtcn_counts.py`), **not approved**, and the runner refuses both cells |
-| 24 NOTCH3 (CADASIL) | `V24_notch3_counts.py` | `topics/24-notch3-cadasil/` | Nothing new to load: the same two tables topic 23 reads |
+| 24 NOTCH3 (CADASIL) | `topics/24-notch3-cadasil/code/RUN24.py` | `topics/24-notch3-cadasil/` | Nothing new to load. Its own one-cell run: see `RUN-GUIDE.md` there. `V24_notch3_counts.py` is **withdrawn** and refuses to run |
 
 Shared across all of them: `RUN_PM_IN_WORKBENCH.py` (the only cell pasted into a notebook), `P00_probe.py`,
 `P00R_resources.py`, `P00C_capability.py`, `P00G_parked_gate.py`, `P01_extract.py`, `P02_counts.py`, and the masked
@@ -288,7 +288,7 @@ named asset, or data-is-here-but-the-exposure-needs-more-than-BigQuery. It is th
 | --- | --- |
 | 19 CPIC mismatch by local ancestry | **Nothing. Confirmed loaded 2026-12-25**, both as flat files: the release already called the star alleles (CYP2D6 included) and local ancestry is tabix-indexed per chromosome. No cell yet, and one header read comes before one |
 | 20 mtDNA and microvascular disease | Nothing to load. The haplogroup study is dropped on novelty; a copy-number study is a possible replacement, not approved. See its `VERDICT.md` |
-| 24 NOTCH3 (CADASIL) penetrance | Nothing new to load: it needs V23's fixed carrier query to come back, then curated cysteine-altering EGFr-domain variants |
+| 24 NOTCH3 (CADASIL), recorded recognition only | Nothing. The protocol and one-pass runner are written; `topics/24-notch3-cadasil/RUN-GUIDE.md` |
 | 36 APOE ε4 × local ancestry | The local-ancestry call per haplotype, phased with rs429358 and rs7412. `V36_apoe_counts.py` prints the coverage and the smallest detectable difference before anything is fitted |
 | 37 SLC16A11 conditional on PNPLA3 | The same local-ancestry asset. Phase no longer blocks it: the FLARE VCFs carry phased GT with the per-haplotype ancestry call, so `V37_slc16a11_counts.py` now counts the liver cases, calls the haplotype and reads the ancestry of the risk haplotype itself |
 
