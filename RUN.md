@@ -238,7 +238,7 @@ also need `genocore.py` and `wbres.py`.
 | --- | --- | --- | --- |
 | 15 sickle cell trait | `V15_sickle_trait_counts.py` | `topics/15-sickle-cell-trait/` | Zygosity at rs334: the annotation table counts carriers, it does not say who is homozygous |
 | 36 APOE ε4 × local ancestry | `V36_apoe_counts.py` | `topics/36-apoe-local-ancestry/` | The local-ancestry call per haplotype, phased with rs429358 and rs7412 |
-| 37 SLC16A11 \| PNPLA3 | `V37_slc16a11_counts.py` | `topics/37-slc16a11-pnpla3/` | Local ancestry, and phase across the five-SNP haplotype |
+| 37 SLC16A11 \| PNPLA3 | `V37_slc16a11_counts.py` | `topics/37-slc16a11-pnpla3/` | The v9 local-ancestry release attached to the workspace. Phase is solved: `code/flare37.py` reads the FLARE VCFs, which carry phased GT and per-haplotype ancestry in the same record |
 | 19 CPIC mismatch audit | none yet | `topics/19-cpic-local-ancestry/` | Star alleles (CYP2D6 needs copy number) and local ancestry |
 | 20 mtDNA and microvascular disease | none yet | `topics/20-mtdna-microvascular/` | An mtDNA or heteroplasmy table; heteroplasmy itself needs Hail |
 | 24 NOTCH3 (CADASIL) | `V24_notch3_counts.py` | `topics/24-notch3-cadasil/` | Nothing new to load: the same two tables topic 23 reads |
@@ -292,7 +292,7 @@ named asset, or data-is-here-but-the-exposure-needs-more-than-BigQuery. It is th
 | 20 mtDNA and microvascular disease | An mtDNA or heteroplasmy table; heteroplasmy itself needs Hail. No cell yet |
 | 24 NOTCH3 (CADASIL) penetrance | Nothing new to load: it needs V23's fixed carrier query to come back, then curated cysteine-altering EGFr-domain variants |
 | 36 APOE ε4 × local ancestry | The local-ancestry call per haplotype, phased with rs429358 and rs7412. `V36_apoe_counts.py` prints the coverage and the smallest detectable difference before anything is fitted |
-| 37 SLC16A11 conditional on PNPLA3 | The same local-ancestry asset, plus phase for the five-SNP haplotype, which `cb_variant_to_person` does not carry. `V37_slc16a11_counts.py` counts the liver cases and the ancestry coverage |
+| 37 SLC16A11 conditional on PNPLA3 | The same local-ancestry asset. Phase no longer blocks it: the FLARE VCFs carry phased GT with the per-haplotype ancestry call, so `V37_slc16a11_counts.py` now counts the liver cases, calls the haplotype and reads the ancestry of the risk haplotype itself |
 
 Each of the six has a folder under `topics/`, and four of them (15, 23's sibling 24 aside, 36, 37) already have a
 counting cell written. Run `STAGE = "capability"` first in each workspace: it says which of them that workspace can
@@ -327,7 +327,7 @@ A diagnosis fetch is three tables, not one, because a condition code can sit in 
 | 34 | `V34_biospecimen.py` | Whether demographic representation holds from an EHR disease cohort to the subset with usable plasma. If Stage C is roughly Stage A, this is an operations check, not a study, and it dies |
 
 Topic 34 was the lead and has reported: a null, with the pre-diagnostic specimens as what is left to write.
-Topics 36 and 37, the other two go-or-no-go cells, answered for RUTI only: no local-ancestry asset here, so both printed ABANDON. They are parked for their own workspace, where that data is loaded.
+Topics 36 and 37, the other two go-or-no-go cells, answered for RUTI only: no local-ancestry asset here, so both printed ABANDON. They are parked for their own workspace, where that data is loaded. 37's cell reads that release as files, through its tabix index, so for 37 alone a files-only listing is GO and not INDEX (`topicmap.READS_FILES`).
 
 ### The full analyses
 
