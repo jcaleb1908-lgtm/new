@@ -211,14 +211,14 @@ def _fake_bq(sql, params, label):
 
 RUN_CONTROL = {"new_run": False, "pm_src_rx": r"^PPI", "ehr_src_rx": r"^EHR site", "max_gib": 1}
 CELLS = ("V01_cholecystectomy", "V02_postop_opioid_counts", "V03_fnd_counts", "V05_ms_cardiometabolic",
-         "V09_fib4_gap", "V10_zoster_phn", "V11_derm_neuropathy", "V15_sickle_trait_counts",
+         "V09_fib4_gap", "V10_zoster_phn", "V11_derm_neuropathy",
          "P00C_capability", "V17_prodromal_counts", "V21_glp1_vs_sglt2",
          "V23_penetrance_counts", "V24_notch3_counts", "V25_ibd_delay", "V26_sglt2_vs_dpp4", "V27_discrimination", "V29_central_obesity",
          "V34_biospecimen", "V36_apoe_counts", "V37_slc16a11_counts")
 
 # Cells whose topic needs no laboratory value and no physical measurement must never query `measurement`.
 NO_MEASUREMENT = {"V01_cholecystectomy", "V02_postop_opioid_counts", "V03_fnd_counts", "V05_ms_cardiometabolic",
-                  "V10_zoster_phn", "V11_derm_neuropathy", "V15_sickle_trait_counts", "V17_prodromal_counts",
+                  "V10_zoster_phn", "V11_derm_neuropathy", "V17_prodromal_counts",
                   "P00C_capability", "V21_glp1_vs_sglt2", "V25_ibd_delay", "V26_sglt2_vs_dpp4",
                   "V34_biospecimen", "V36_apoe_counts", "V37_slc16a11_counts"}
 MEASUREMENT_LABELS = tuple(f"{k} values" for k in P.LABS) + ("enrolment physical measurements",

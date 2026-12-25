@@ -236,7 +236,6 @@ also need `genocore.py` and `wbres.py`.
 
 | Topic | Cell | Folder | What its own workspace must have |
 | --- | --- | --- | --- |
-| 15 sickle cell trait | `V15_sickle_trait_counts.py` | `topics/15-sickle-cell-trait/` | Zygosity at rs334: the annotation table counts carriers, it does not say who is homozygous |
 | 36 APOE ε4 × local ancestry | `V36_apoe_counts.py` | `topics/36-apoe-local-ancestry/` | The local-ancestry call per haplotype, phased with rs429358 and rs7412 |
 | 37 SLC16A11 \| PNPLA3 | `V37_slc16a11_counts.py` | `topics/37-slc16a11-pnpla3/` | Local ancestry, and phase across the five-SNP haplotype |
 | 19 CPIC mismatch audit | none yet | `topics/19-cpic-local-ancestry/` | Star alleles (CYP2D6 needs copy number) and local ancestry |
@@ -287,14 +286,13 @@ named asset, or data-is-here-but-the-exposure-needs-more-than-BigQuery. It is th
 
 | Topic | What it is waiting for |
 | --- | --- |
-| 15 sickle cell trait | Zygosity at rs334 - the annotation table counts carriers, it does not say who is homozygous. Outcome side already counted and large |
 | 19 CPIC mismatch by local ancestry | Star alleles (CYP2D6 needs copy number) **and** local ancestry. No cell yet |
 | 20 mtDNA and microvascular disease | An mtDNA or heteroplasmy table; heteroplasmy itself needs Hail. No cell yet |
 | 24 NOTCH3 (CADASIL) penetrance | Nothing new to load: it needs V23's fixed carrier query to come back, then curated cysteine-altering EGFr-domain variants |
 | 36 APOE ε4 × local ancestry | The local-ancestry call per haplotype, phased with rs429358 and rs7412. `V36_apoe_counts.py` prints the coverage and the smallest detectable difference before anything is fitted |
 | 37 SLC16A11 conditional on PNPLA3 | The same local-ancestry asset, plus phase for the five-SNP haplotype, which `cb_variant_to_person` does not carry. `V37_slc16a11_counts.py` counts the liver cases and the ancestry coverage |
 
-Each of the six has a folder under `topics/`, and four of them (15, 23's sibling 24 aside, 36, 37) already have a
+Each of the five has a folder under `topics/`, and three of them (24, 36, 37) already have a
 counting cell written. Run `STAGE = "capability"` first in each workspace: it says which of them that workspace can
 actually answer before any query is paid for.
 
@@ -307,7 +305,7 @@ is the expensive one.
 
 | Needs beyond the person and visit tables | Topics | CDR tables its extraction scans |
 | --- | --- | --- |
-| Diagnoses only (17 adds the daily wearable tables) | 3, 5, 15, 17, 25 | condition_occurrence, observation, procedure_occurrence |
+| Diagnoses only (17 adds the daily wearable tables) | 3, 5, 17, 25 | condition_occurrence, observation, procedure_occurrence |
 | Diagnoses and one procedure set | 1 | the three above, and nothing more |
 | Diagnoses and a drug class | 10, 11, 21, 26 | the three above, plus drug_exposure and concept_ancestor |
 | Procedures and a drug class | 2 | procedure_occurrence, drug_exposure, concept_ancestor |
@@ -350,7 +348,6 @@ Topics 36 and 37, the other two go-or-no-go cells, answered for RUTI only: no lo
 | --- | --- | --- |
 | 02 | `V02_postop_opioid_counts.py` | Persistence needs per-fill dates; the extraction holds a first and a last date. Names the one small query that would fix it |
 | 03 | `V03_fnd_counts.py` | The pre-diagnostic window needs visits dated against each person's own diagnosis, not a fixed reference year |
-| 15 | `V15_sickle_trait_counts.py` | Needs short-read WGS and zygosity at rs334; counts the outcome side for free |
 | 17 | `V17_prodromal_counts.py` | Days of Fitbit and HealthKit data in the years before a first Parkinson's or dementia code |
 | 23 | `V23_penetrance_counts.py` | Carriers of pathogenic TTR, LDLR and APOB variants, and their diagnoses if the CDR links variants to people |
 
