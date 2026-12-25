@@ -217,3 +217,7 @@ assert v == "ABANDON", v
 *_, txt, _ = run("gt_only", release("gt_only"), fmt="GT:DP")
 assert "carries no heteroplasmy fraction" in txt, "a genotype without a level was read as a level"
 print("TOPIC 20 TEST PASSED (synthetic data only)")
+
+# The replacement study's counting cell (V20B) has its own test file; run here so that this one command covers the topic.
+import runpy  # noqa: E402
+runpy.run_path(os.path.join(os.path.dirname(os.path.abspath(__file__)), "test_mtcn.py"), run_name="__main__")

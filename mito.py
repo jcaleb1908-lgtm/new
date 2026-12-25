@@ -82,11 +82,19 @@ def docs(folder, files, max_lines=200):
     return out[:max_lines]
 
 
+def _first_line(path):
+    with (gzip.open(path, "rt", errors="ignore") if re.search(r"\.(gz|bgz)$", str(path)) else
+          open(path, errors="ignore")) as fh:
+        return fh.readline().rstrip("\r\n")
+
+
+def _sep(line):
+    return "\t" if "\t" in line or "," not in line else ","
+
+
 def _read(path, **kw):
-    path = str(path)
-    comp = "gzip" if re.search(r"\.(gz|bgz)$", path) else None
-    sep = "," if ".csv" in path else "\t"
-    return pd.read_csv(path, sep=sep, compression=comp, dtype=str, **kw)
+    comp = "gzip" if re.search(r"\.(gz|bgz)$", str(path)) else None
+    return pd.read_csv(str(path), sep=_sep(_first_line(path)), compression=comp, dtype=str, **kw)
 
 
 def headers(folder, files):
@@ -95,15 +103,12 @@ def headers(folder, files):
     for rel, kind, _ in files:
         if kind != "file" or not re.search(TABLE_RX, rel, re.I) or re.search(r"readme", rel, re.I):
             continue
-        p = str(Path(folder) / rel)
         try:
-            with (gzip.open(p, "rt", errors="ignore") if re.search(r"\.(gz|bgz)$", p) else
-                  open(p, errors="ignore")) as fh:
-                line = fh.readline().rstrip("\n")
+            line = _first_line(Path(folder) / rel)
         except OSError as exc:
             out.append((rel, [f"(not readable: {type(exc).__name__})"]))
             continue
-        out.append((rel, line.split("," if ".csv" in rel else "\t")))
+        out.append((rel, line.split(_sep(line))))
     return out
 
 
@@ -130,15 +135,47 @@ def read_people(folder, rel, id_col, columns):
     return d.reset_index(drop=True), n_rows
 
 
-def small_table(folder, value_rx, name, file_rx=""):
-    """person_id and one value column out of the first table in `folder` that has both (ancestry, extraction method)."""
+def small_table(folder, value_rx, name):
+    """person_id and one value column out of the first table in `folder` that has both (ancestry)."""
     if folder is None:
         return None
-    for rel, cols in headers(folder, [f for f in listing(folder, depth=2) if re.search(file_rx, f[0], re.I)]):
+    for rel, cols in headers(folder, listing(folder, depth=2)):
         i, v = pick(cols, ID_RX), pick(cols, value_rx)
         if i and v and i != v:
             return read_people(folder, rel, i, {name: v})[0]
     return None
+
+
+KIT_RX = r"(auto-?gen|chem[aeo]-?gen)"
+
+
+def extraction_method(qc):
+    """(person_id and method, [what each column of the file looked like]). The first real run picked a column by its
+    name and got one with too many values to be a label, so this looks at the values: a column that names a kit wins,
+    then one with 2 to 12 distinct values and a likely name. The method is None when no column qualifies."""
+    seen, best = [], None
+    for rel, cols in headers(qc, listing(qc, depth=2)) if qc is not None else []:
+        if not re.search(r"extraction", rel, re.I):
+            continue
+        i = pick(cols, ID_RX)
+        bare = i is None and str(cols[0]).strip().isdigit()          # a file with no header line
+        if i is None and not bare:
+            seen.append({"file": rel, "column": "(no column recognised as the sample ID)", "distinct_values": None})
+            continue
+        d = _read(Path(qc) / rel, **({"header": None} if bare else {}))
+        d.columns = [str(c) for c in d.columns]
+        i = "0" if bare else i
+        d["person_id"] = pd.to_numeric(d[i], errors="coerce")
+        d = d.dropna(subset=["person_id"]).astype({"person_id": "int64"}).drop_duplicates("person_id")
+        for c in [c for c in d.columns if c not in (i, "person_id")]:
+            kit = d[c].astype(str).str.extract(KIT_RX, flags=re.I)[0].str.capitalize()
+            n = int(d[c].nunique())
+            score = 3 if kit.notna().mean() > 0.5 else 0 if not 2 <= n <= 12 else \
+                2 if re.search(r"method|extract|chemistry|kit|protocol", c, re.I) else 0
+            seen.append({"file": rel, "column": c, "distinct_values": n})
+            if score and (best is None or score > best[0]):
+                best = (score, d[["person_id"]].assign(method=kit if score == 3 else d[c]))
+    return (None if best is None else best[1]), seen
 
 
 def major(h):

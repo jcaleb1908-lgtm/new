@@ -273,12 +273,12 @@ def p_quality():
                note="As labelled by the release. Everyone with a haplogroup, relatives included.")
     if "cn" not in d:
         return
-    meth = M.small_table(REL["dirs"].get("qc"), r"extraction|method|chemistry", "method", file_rx=r"extraction")
+    meth, seen = M.extraction_method(REL["dirs"].get("qc"))
+    if meth is None:
+        print("WARNING: no column of the extraction-method file reads as a label:", [
+            (W.safe_name(r["column"]), r["distinct_values"]) for r in seen])
     d = d.merge(meth, on="person_id", how="left") if meth is not None else d.assign(method=np.nan)
     d["method"] = d["method"].fillna("not in the file" if meth is not None else "no extraction-method file read")
-    if d["method"].nunique() > 12:
-        print("WARNING: the extraction-method column has more than 12 values, so it was not read as a label.")
-        return
     t = pd.DataFrame([{"dna_extraction_method": W.safe_name(str(k)), "people": len(g),
                        "with_diabetes": int(g["dm"].sum()),
                        "copy_number_p25_p50_p75": C.pctl(g["cn"])} for k, g in d.groupby("method")])
