@@ -33,14 +33,15 @@ import wbres as W
 sys.path.insert(0, str(Path(C.CFG.get("record_root") or Path(C.__file__).resolve().parent)
                        / "topics" / TM.FOLDERS["37"] / "code"))
 import flare37 as F  # noqa: E402
+import design37 as D37  # noqa: E402
 
 C.begin("V37", "SLC16A11 and PNPLA3 on liver disease: counting cell")
 # What this topic needs from the CDR, and nothing more. ensure() reuses whatever a previous run in
 # this workspace already saved and queries only the gap, so the same cell works after P01 in the
 # screening workspace (querying nothing) and alone in a workspace of its own.
-NEEDS = X.needs(dx=["liver_dx", "cirrhosis", "dm"])
+NEEDS = X.needs()
 STATE = X.ensure(NEEDS, globals().get("RUN_CONTROL", {}), label="topic 37, SLC16A11")
-DX, VIS = STATE["dx"], STATE["visits"]
+VIS = STATE["visits"]
 MG = globals().get("RUN_CONTROL", {}).get("max_gib", 120)
 MIN_CARRIER_CASES = 50
 MIN_CASES = 1000          # documented liver-disease cases with an ancestry call, below which there is no study
@@ -58,8 +59,7 @@ FOUND, OUT = {}, {}
 POPULATION = (
     "Participants in the v9 phased callset AND the FLARE local-ancestry release (the putatively admixed subset), "
     "with both SLC16A11 haplotypes called at all five SNPs, PNPLA3 rs738409 called, per-sample phase continuity on "
-    "both flanks, a complete genome-wide ancestry record, age at cutoff, and at least one EHR visit. One participant per relatedness "
-    "cluster. No ancestry group is excluded: local ancestry is a covariate, not a filter.")
+    "both flanks, a complete genome-wide ancestry record, age at cutoff, and at least one EHR visit. Excluding release-flagged related samples. No ancestry group is excluded: local ancestry is a covariate, not a filter.")
 PLAN = (
     {"key": "primary", "outcome": "liver", "exposure": "five_snp", "subset": "all", "family": "primary",
      "label": "PRIMARY: documented liver disease per SLC16A11 risk haplotype, conditional on PNPLA3"},
@@ -144,10 +144,10 @@ def p_plan():
                 "definition in numbers. A participant failing any one of them is outside the study, not a missing "
                 "value inside it.")
     C.show("A2", "Prespecified outcomes, with their timing and event requirement", pd.DataFrame([
-        {"outcome": "documented liver disease (MASLD proxy)", "role": "primary",
-         "definition": "two or more qualifying codes at least 30 days apart, from the liver-disease or cirrhosis "
-                       "concept sets, before the CDR cutoff",
-         "timing": "ascertained over the whole observation period; exposure is germline, so no landmark applies",
+        {"outcome": "broad documented liver disease", "role": "primary",
+         "definition": "two or more distinct qualifying code dates at least 30 days apart, from the liver-disease or cirrhosis "
+                       "concept sets, through the fixed CDR reference cutoff",
+         "timing": "recorded through the fixed CDR reference cutoff; germline exposure, no landmark",
          "event_requirement": f"at least {MIN_CASES:,} cases in the analysed population, and at least "
                               f"{MIN_EVENTS_PER_PARAM} events per fitted parameter"},
         {"outcome": "cirrhosis and its complications", "role": "sensitivity",
@@ -156,15 +156,13 @@ def p_plan():
         {"outcome": "type 2 diabetes", "role": "sensitivity (positive control)",
          "definition": "the same rule, type 2 diabetes concept set",
          "timing": "as above", "event_requirement": "as above"}]), counts=[],
-        note="One rule for every outcome, so ascertainment cannot differ between them. These are EHR-documented "
-             "diagnoses, not biopsy or imaging confirmation: the primary outcome is a MASLD PROXY and is named as "
-             "one wherever it appears. The exposure is germline and fixed at conception, so there is no "
+        note="One rule for every outcome, so ascertainment cannot differ between them. These are EHR-documented diagnoses, not biopsy or imaging confirmation; the primary outcome is broad liver disease, not a validated MASLD phenotype. The exposure is germline and fixed at conception, so there is no "
              "exposure-time window to define and no immortal-time bias to avoid; the only timing requirement is "
              "that the outcome is ascertained in a period the participant was observed, which the EHR-visit "
              "criterion enforces.")
     C.show("A3", "Prespecified covariates", pd.DataFrame([
         {"covariate": "age at CDR cutoff", "why": "liver disease accumulates with age"},
-        {"covariate": "sex", "why": "prevalence and ascertainment both differ"},
+        {"covariate": "recorded gender (person.gender_concept_id)", "why": "prevalence and ascertainment both differ"},
         {"covariate": "PNPLA3 rs738409 dosage", "why": "the conditioning variable: the question is what the "
                                                        "haplotype adds once this is held fixed"},
         {"covariate": "local ancestry of the two SLC16A11 haplotypes", "why": "the risk haplotype is carried on one "
@@ -191,8 +189,10 @@ C.part("2 the prespecified analysis plan", p_plan)
 
 
 def p_cases():
-    """The outcome side, from the extraction P01 already made: no new query. Liver disease is the primary outcome and
-    diabetes the secondary replication one."""
+    """Topic-specific condition-only-ascertainment; never reuse the broad shared DX cache."""
+    if not OUT.get("genes"):
+        return
+    DX = D37.strict_dx(C, P, MG)
     def people(key):
         g = DX.loc[DX["set_key"].eq(key)]
         if g.empty:
@@ -205,7 +205,7 @@ def p_cases():
     cirr = people("cirrhosis")
     dm = people("dm")
     OUT["liver"], OUT["cirr"], OUT["dm"] = liver, cirr, dm
-    rows = [{"outcome": "any documented liver disease (two codes 30+ days apart)", "cases": int(len(liver))},
+    rows = [{"outcome": "any documented liver disease (distinct code dates 30+ days apart)", "cases": int(len(liver))},
             {"outcome": "cirrhosis or its complications", "cases": int(len(cirr))},
             {"outcome": "type 2 diabetes (secondary, replication)", "cases": int(len(dm))},
             {"outcome": "liver disease and diabetes together", "cases": int(len(liver.intersection(dm)))}]
@@ -213,7 +213,6 @@ def p_cases():
            note="These are EHR-documented cases, not biopsy-confirmed disease. The same two-codes rule is used for "
                 "every outcome so that ascertainment does not differ between them.")
     C.save_state(pd.DataFrame([{"liver": len(liver), "cirrhosis": len(cirr), "dm": len(dm)}]), "v37_counts")
-C.part("3 the cases", p_cases)
 
 
 def p_read():
@@ -421,8 +420,8 @@ def p_read():
         keep = np.full(len(who), -1, dtype=np.int64)
         keep[j_who] = j_p
         take = np.where(keep >= 0, keep, 0)
-        d = p22["g"][0][:, take].sum(axis=0).astype(np.int16)  # rs738409 dosage, 0-2
-        bad = (p22["g"][0][:, take] < 0).any(axis=0) | (keep < 0)
+        d = D37.pnpla3_dosage(p22["g"][0][:, take])
+        bad = (d < 0) | (keep < 0)
         OUT["genes"]["PNPLA3"] = {"samples": who, "dosage": np.where(bad, -1, d).astype(np.int8),
                                   "snps": p22["snps"]}
     C.show("6c", "Where each side of the exposure was read", pd.DataFrame([
@@ -437,7 +436,8 @@ def p_read():
         note="The phased callset is all of v9; FLARE covers the putatively admixed subset only. The last row is the "
              "intersection, and it is the denominator of every table below: a person with no local-ancestry call "
              "cannot enter an analysis whose whole point is the ancestry of the risk haplotype.")
-C.part("4 reading the loci", p_read)
+C.part("3 reading the loci", p_read)
+C.part("4 the cases", p_cases)
 
 
 def read_relatedness_manifest(aux):
@@ -510,7 +510,7 @@ def p_frame():
     their outcomes. The join from the release's sample IDs to `person_id` is proved here, not assumed: the release
     calls them sample IDs and says nothing about the CDR's person table."""
     genes = OUT.get("genes")
-    if not genes:
+    if not genes or not all(k in OUT for k in ("liver", "cirr", "dm")):
         return
     a, p = genes["SLC16A11"], genes["PNPLA3"]
     # classify refuses a partial haplotype rather than labelling one, so this is a stop, not a crash: a count
@@ -609,7 +609,9 @@ def p_frame():
     d["sample_id"] = ids[joined].values            # the release's own ID, for the relatedness list below
     d["person_id"] = d["person_id"].astype("int64")
     per = STATE["persons"].drop_duplicates("person_id").set_index("person_id")
-    d["sex"] = per["gender"].reindex(d["person_id"]).fillna("Not reported").values
+    d["recorded_gender"] = per["gender"].reindex(d["person_id"]).fillna("Not reported").values
+    for label, vec in D37.gender_terms(d["recorded_gender"]).items():
+        d[label] = vec
     d["age"] = P.age_at(per["birth_datetime"].reindex(d["person_id"]).values,
                         np.repeat(np.datetime64(P.CDR_CUTOFF), len(d)), d.index)
     v = VIS.drop_duplicates("person_id").set_index("person_id")
@@ -646,6 +648,10 @@ def p_frame():
                                     index=d.index)
     # A genuine release flag list is an eligibility condition, not an optional filter.
     rel_ids = read_relatedness_manifest(OUT["rel"]["aux"])
+    # A nonempty list wholly foreign to the dense release is not valid relatedness evidence.
+    release_ids = set(map(str, OUT.get("phased", {}).get("SLC16A11", {}).get("samples", ())))
+    if rel_ids and not (rel_ids & release_ids):
+        rel_ids = None
     OUT["relatedness_read"] = rel_ids is not None
     d["unrelated"] = False if rel_ids is None else ~d["sample_id"].astype(str).isin(rel_ids)
     C.show("9a", "Selection and relatedness QC", pd.DataFrame([
@@ -764,9 +770,9 @@ def prefit_gates():
     n_five = len({x[0] for x in snps_p.get("snps", ())} & {y[0] for y in F.SLC16A11})
     anc, _ = ancestry_terms(a) if counted else ([], {})
     if counted:
-        numeric = [c for c in ["age", "pnpla3"] + anc if a[c].nunique() > 1]
+        numeric = [c for c in ["age", "pnpla3"] + anc + D37.gender_design_terms(a) if a[c].nunique() > 1]
         enough_params = P.feasibility_gate(a, "liver", "five_snp",
-                                           n_params=len(numeric) + 3) == "ok"
+                                           n_params=len(numeric) + 2) == "ok"
     else:
         enough_params = False
     return [
@@ -805,7 +811,7 @@ def p_fit():
              note="No model was called. See table 15; failure or missing information is a stop, not a model result.")
         return
     a = OUT["a"]
-    covs = ["sex"]
+    covs = []  # numeric, outcome-independent gender indicators are included in nn below
     rows = []
     for spec in PLAN:                       # the prespecified table, in its prespecified order
         sub = a if spec["subset"] == "all" else a.query(spec["subset"])
@@ -813,7 +819,7 @@ def p_fit():
         alpha = ALPHA if spec["family"] == "primary" else ALPHA / N_CORRECTED
         # Inside a PNPLA3 stratum the dosage is constant or near it, so it cannot also be a covariate there.
         anc, refs = ancestry_terms(sub)
-        nn = [c for c in ["age", "pnpla3"] + anc if sub[c].nunique() > 1
+        nn = [c for c in ["age", "pnpla3"] + anc + D37.gender_design_terms(sub) if sub[c].nunique() > 1
               and not (spec["subset"].startswith("pnpla3") and c == "pnpla3")]
         # Prevent an absent exposure from being reported as the intercept by fit_poisson_pr.
         # The PNPLA3 carrier stratum has variable dosage (1 or 2); keep dosage there as planned.
@@ -821,7 +827,7 @@ def p_fit():
             nn.append("pnpla3")
         row = {"analysis": spec["label"], "outcome": out, "family": spec["family"], "alpha": round(alpha, 5)}
         # `family` is carried through to table 15, which has to find the primary row without matching on its label.
-        why = (P.feasibility_gate(sub, out, x, n_params=len(nn) + 3) if len(sub) and sub[x].nunique() > 1
+        why = (P.feasibility_gate(sub, out, x, n_params=len(nn) + 2) if len(sub) and sub[x].nunique() > 1
                else "no exposure variation or empty population")
         if why != "ok":
             rows.append({**row, "n": len(sub), "events": int(sub[out].sum()) if len(sub) else 0,
@@ -867,7 +873,7 @@ def p_fit():
                      "unexposed_events", "unexposed_nonevents"]
                  for k in ("PR_crude", "PR_adjusted", "lo", "hi", "p", "passes_its_alpha")},
            cross=True,
-           note="Modified Poisson with robust variance (M20), adjusted for sex, age, PNPLA3 dosage, the local "
+           note="Modified Poisson with robust variance (M20), adjusted for recorded gender, age, PNPLA3 dosage, the local "
                 "ancestry of the SLC16A11 haplotypes and genome-wide ancestry"
                 ", with separate varying references for local and ADMIX compositions"
                 + f". `alpha` is this row's prespecified threshold: {ALPHA} for the primary question and "

@@ -39,6 +39,42 @@ CHROM = "chr17"
 
 
 # ------------------------------------------------------------------------------------------------- the fixture
+def check_strict_design():
+    import duckdb
+    import pandas as pd
+    import design37 as D
+    assert D.pnpla3_dosage(np.array([[0,1,1,2,0,-1],[0,0,1,0,2,1]])).tolist() == [0,1,2,-1,-1,-1]
+    vals = pd.Series(["Female", "Male", "Nonbinary", "Not reported"])
+    frame = pd.DataFrame(D.gender_terms(vals))
+    assert frame.sum(axis=1).eq(1).all()
+    assert D.gender_design_terms(frame) == D.GENDER_TERMS[1:]
+    # Execute the actual query on an invented OMOP fixture; translate identifier/regex spelling only.
+    con = duckdb.connect()
+    con.execute("CREATE TABLE concept(concept_id INTEGER, concept_code VARCHAR, vocabulary_id VARCHAR, domain_id VARCHAR)")
+    con.executemany("INSERT INTO concept VALUES (?,?,?,?)", [
+        (1,"E11.9","ICD10CM","Condition"), (2,"E10.9","ICD10CM","Condition"),
+        (3,"250.02","ICD9CM","Condition"), (4,"250.03","ICD9CM","Condition"),
+        (5,"K70.3","ICD10CM","Condition"), (6,"K76.0","ICD10CM","Condition"),
+        (7,"E11.9","ICD10CM","Observation")])
+    con.execute("CREATE TABLE condition_occurrence(person_id INTEGER,condition_source_concept_id INTEGER,condition_start_date DATE)")
+    rows = [(i,i,"2020-01-01") for i in range(1,8)] + [(i,i,"2020-03-01") for i in range(1,8)]
+    rows += [(8,1,"2024-12-01"),(8,1,"2025-03-01"),(9,1,"2020-01-01"),(9,1,"2020-01-01")]
+    con.executemany("INSERT INTO condition_occurrence VALUES (?,?,?)", rows)
+    sql = D.STRICT_SQL.replace("`{CDR}.", "").replace("`","").replace("REGEXP_CONTAINS","regexp_matches")
+    for key, val in {"liver":D.LIVER,"cirrhosis":D.CIRRHOSIS,"t2d":D.T2D}.items():
+        sql = sql.replace("@"+key,"'"+val+"'")
+    sql = sql.replace("@cutoff","DATE '2025-01-01'")
+    d = con.execute(sql).df()
+    cases = d.loc[(d.n_records>=2) & ((d.last_date-d.first_date).dt.days>=30)]
+    assert set(cases.loc[cases.set_key=="dm","person_id"]) == {1,3}
+    assert set(cases.loc[cases.set_key=="liver_dx","person_id"]) == {5,6}
+    assert set(cases.loc[cases.set_key=="cirrhosis","person_id"]) == {5}
+    assert not set(cases.person_id) & {2,4,7,8,9}
+    print("strict phenotype, cutoff, duplicate-day, alternative-ALT and gender grouping checks passed")
+
+
+check_strict_design()
+
 def bgzf(blocks):
     """Concatenated BGZF members, and the virtual offset of each block."""
     out, offsets = bytearray(), []
@@ -499,7 +535,7 @@ def cell(release, haps, swap=False, overlap=None, sufficient=False, ancestry="pc
     run = tempfile.mkdtemp(prefix="v37_cell_")
     C.CFG.update(project="TOPIC37", version="test", run_dir=run, hide_max=20, cdr="testproject.C2025Q4R6",
                  la_release=release, record_root=root, wb_override=fake_wb.workspace("flags"),
-                 q_override=bqcheck.checked(lambda sql, params, label: fake_wb.answer(label, params, pid, t0, rng)))
+                 q_override=bqcheck.checked(lambda sql, params, label: dx.copy() if label == "topic37 strict condition dates" else fake_wb.answer(label, params, pid, t0, rng)))
     C.STATE["run"], C.STATE["failed"] = None, []
     for name, df in (("persons", persons), ("dx", dx), ("visits", visits),
                      ("enroll", pd.DataFrame({"person_id": pid, "primary_consent_date": t0})),
