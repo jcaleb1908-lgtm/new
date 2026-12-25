@@ -101,7 +101,7 @@ its own protocol written before its own data is seen.
 
 ## 6. Prespecified sensitivity analyses
 
-These checks are planned but not implemented in the present V36A entrypoint; a fitted primary result is not a final manuscript-ready analysis until they are implemented and audited. They are to be reported if and only if the primary model is fitted. None can change the primary result; each is a check on its
+The V36A entrypoint evaluates each sensitivity only if the primary model is fitted, with its own endpoint, covariate, contrast, power and disclosure gates. A sensitivity with a small difference in membership from the primary sample is suppressed; missing twenty-PC coverage does not alter the ten-PC primary sample. Effects are standardized within each analytic sample; the retained-relatedness result is descriptive (HC3, not adjusted for kinship). None can change the primary result; each is a check on its
 robustness, and a disagreement is reported as such rather than resolved in favour of the more attractive number.
 
 1. Related samples retained rather than excluded.
