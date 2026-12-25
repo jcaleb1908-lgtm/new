@@ -75,6 +75,13 @@ if STAGE == "topic":
     if not _cell:
         raise SystemExit("Set TOPIC to a topic number such as \"34\", or to a cell name such as "
                          "\"V34_biospecimen\". The numbers are the keys of topicmap.TOPIC_CELLS.")
+    # A topic this repo has no cell for must say so, by name, instead of failing later on a missing file called
+    # after the topic number. A parked topic is the usual reason to be here, and its gate is the cell to run.
+    if not (REPO / f"{_cell}.py").exists():
+        _parked = f' Topic {TOPIC} is parked, so run STAGE = "parked" with TOPIC = "{TOPIC}": the gate checks ' \
+                  "whether this workspace holds what that topic was waiting for." if TOPIC in TM.PARKED else ""
+        raise SystemExit(f"STOPPED: this repo has no cell for topic {TOPIC}. Topics with a cell: "
+                         + ", ".join(sorted(k for k, v in TOPIC_CELLS.items() if v)) + "." + _parked)
     # The resource probe comes first and is free: a topic cell asks what this workspace holds, and in a workspace
     # whose listing was never saved it would otherwise ask an empty table and conclude the asset is absent.
     CELLS = ["P00R_resources", _cell]
