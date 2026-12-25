@@ -70,7 +70,9 @@ if STAGE == "topic":
     if not _cell:
         raise SystemExit("Set TOPIC to a topic number such as \"34\", or to a cell name such as "
                          "\"V34_biospecimen\". The numbers are the keys of topicmap.TOPIC_CELLS.")
-    CELLS = [_cell]
+    # The resource probe comes first and is free: a topic cell asks what this workspace holds, and in a workspace
+    # whose listing was never saved it would otherwise ask an empty table and conclude the asset is absent.
+    CELLS = ["P00R_resources", _cell]
 elif STAGE == "parked":
     # One cell decides for a parked topic: it checks whether this workspace holds what that topic was waiting
     # for, then queues the topic's own cell (GO), prints an index of what is here instead (INDEX), or writes the
