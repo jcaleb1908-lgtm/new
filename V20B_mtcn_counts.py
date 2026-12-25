@@ -26,6 +26,8 @@ REL, OUT = {}, {}
 # Kidney disease is the known-answer check: ARIC, CRIC and UK Biobank already link it to low copy number.
 OUTCOMES = {"neuropathy": "dm_neuro", "retinopathy": "dm_retina", "nephropathy": "dm_renal"}
 MAIN = ("neuropathy", "retinopathy")
+# Defined here and not in pmcore.LABS, where every topic's extraction would pay for the scan.
+P.LABS.setdefault("wbc", dict(loinc=["6690-2", "26464-8", "804-5"], name_rx=r"leukocytes", lo=0.5, hi=100.0))
 LAG = 180               # days: a code this soon after the blood draw was probably there already
 CBC_BEFORE, CBC_AFTER = 365, 30     # days around the blood draw in which a blood count is usable
 R2 = 0.30               # share of copy-number variance the covariates explain, an assumption: it widens the interval
