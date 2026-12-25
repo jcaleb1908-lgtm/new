@@ -48,7 +48,10 @@ def p_check():
     # Local ancestry ships as per-chromosome files, so this distinction decides whether the cell can run at all.
     as_table = set(assets.loc[assets["kind"].eq("table"), "asset"]) if len(assets) else set()
     rows = [{"asset": a, "present_here": "yes" if a in present else "no",
-             "readable_in_bigquery": "yes" if a in as_table else ("files only" if a in present else ""),
+             "readable_in_bigquery": "yes" if a in as_table else
+                                     ("files only, and this topic's cell reads files"
+                                      if a in present and a in T.READS_FILES.get(TOPIC, ()) else
+                                      "files only" if a in present else ""),
              "where": ", ".join(sorted(set(assets.loc[assets["asset"].eq(a), "where"].astype(str)))[:3])
                       if a in present else ""}
             for a in NEEDS] or [{"asset": "(the CDR's clinical tables only)", "present_here": "yes",
@@ -59,7 +62,9 @@ def p_check():
                 (T.BEYOND_BIGQUERY[TOPIC] + " is needed on top of these, whatever this table says."
                  if TOPIC in T.BEYOND_BIGQUERY else ""))
     OUT["missing"] = [a for a in NEEDS if a not in present]
-    OUT["files_only"] = [a for a in NEEDS if a in present and a not in as_table]
+    # An asset this topic's own cell reads as files is not a blocker for it, however it ships.
+    reads_files = T.READS_FILES.get(TOPIC, ())
+    OUT["files_only"] = [a for a in NEEDS if a in present and a not in as_table and a not in reads_files]
 C.part("1 what it needs", p_check)
 
 

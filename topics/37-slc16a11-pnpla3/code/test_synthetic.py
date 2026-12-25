@@ -1,0 +1,308 @@
+"""Offline test for topic 37: the local-ancestry reader and the haplotype caller, on synthetic files.
+
+No All of Us data, and no network. The fixture is a bgzipped VCF with a real tabix index, both written here by
+hand, because the point is that `flare37` reads the real formats rather than a mock of them. What the suite checks:
+
+  * the index finds a window, and only the records inside it (every window of the fixture, against a plain scan);
+  * a record's FORMAT is read by name, so AN1/AN2 in an unusual column order still give the right ancestry;
+  * the five-SNP risk haplotype is told apart from the African two-SNP haplotype, which shares two of its alleles;
+  * missing, unphased and ancestry-switching haplotypes are counted out rather than counted as reference;
+  * the frequencies the caller reports on a panel of known composition are the ones that panel was built with;
+  * and then the whole V37 cell, run against that release with a synthetic CDR behind it, so that every part of
+    it has executed at least once before it is pasted into a Workbench - the join to `person_id`, the conditional
+    tables and the exploratory fit included - and no table it writes holds a count of 1 to 20.
+
+The real reader was also checked against pysam on gnomAD v4.1 (a 17 GB bgzipped VCF, public, no participant data):
+the same records for the SLC16A11 window, the PNPLA3 site, an empty window and the end of chr17. That comparison
+needs the network and pysam, so it is not part of this suite; `tests/real_pysam_check.py` holds it.
+
+Usage: python topics/37-slc16a11-pnpla3/code/test_synthetic.py
+"""
+import io
+import os
+import struct
+import sys
+import tempfile
+import zlib
+
+import numpy as np
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import flare37 as F  # noqa: E402
+
+# Numeric, because the release's sample IDs have to reach `person_id`, and the cell proves that join.
+SAMPLES = [str(1_000_000 + i) for i in range(600)]
+CHROM = "chr17"
+
+
+# ------------------------------------------------------------------------------------------------- the fixture
+def bgzf(blocks):
+    """Concatenated BGZF members, and the virtual offset of each block."""
+    out, offsets = bytearray(), []
+    for payload in blocks:
+        offsets.append(len(out) << 16)
+        body = zlib.compressobj(6, zlib.DEFLATED, -15).compress(payload)
+        body += zlib.compressobj(6, zlib.DEFLATED, -15).flush()
+        d = zlib.compressobj(6, zlib.DEFLATED, -15)
+        body = d.compress(payload) + d.flush()
+        size = len(body) + 25 + 1
+        out += (b"\x1f\x8b\x08\x04\0\0\0\0\0\xff\x06\0BC\x02\0" + struct.pack("<H", size - 1) + body
+                + struct.pack("<II", zlib.crc32(payload), len(payload)))
+    out += bytes.fromhex("1f8b08040000000000ff0600424302001b0003000000000000000000")   # the EOF marker
+    return bytes(out), offsets
+
+
+def reg2bin(beg, end):
+    """The smallest bin that fully contains a 0-based half-open interval (the SAM/tabix formula)."""
+    end -= 1
+    for first, shift in ((4681, 14), (585, 17), (73, 20), (9, 23), (1, 26)):
+        if beg >> shift == end >> shift:
+            return first + (beg >> shift)
+    return 0
+
+
+def tbi(name, records):
+    """A tabix index for one chromosome: records is [(pos, virtual offset of its block)]."""
+    bins, lin = {}, []
+    for pos, voff in records:
+        bins.setdefault(reg2bin(pos - 1, pos), []).append(voff)
+        k = (pos - 1) >> 14
+        while len(lin) <= k:
+            lin.append(voff)
+    body = struct.pack("<8i", 1, 2, 1, 2, 0, ord("#"), 0, len(name) + 1) + name.encode() + b"\0"
+    body += struct.pack("<i", len(bins))
+    for b, chunks in bins.items():
+        body += struct.pack("<Ii", b, len(chunks))
+        for c in chunks:
+            body += struct.pack("<QQ", c, c + (1 << 16))
+    body += struct.pack("<i", len(lin)) + b"".join(struct.pack("<Q", v) for v in lin)
+    gz = zlib.compressobj(6, zlib.DEFLATED, 31)
+    return b"TBI\x01", gz.compress(b"TBI\x01" + body) + gz.flush()
+
+
+# ------------------------------------------------------------------------------------------------- truth
+def panel():
+    """Haplotypes of known composition, two per sample: the pattern at the five SNPs and its ancestry index.
+
+    Patterns are in the file's own order, which is by position: P443T, G340S, L187L, D127G, V113I.
+    five_snp   1,1,1,1,1   the diabetes risk haplotype
+    two_snp    0,0,1,1,0   the common African haplotype: L187L and D127G, which it shares with the risk one
+    other      0,0,1,0,0   L187L alone
+    """
+    want = {"five_snp": (1, 1, 1, 1, 1), "two_snp": (0, 0, 1, 1, 0), "reference": (0, 0, 0, 0, 0),
+            "other": (0, 0, 1, 0, 0)}
+    rng = np.random.default_rng(37)
+    kinds = (["five_snp"] * 150 + ["two_snp"] * 240 + ["reference"] * 760 + ["other"] * 30
+             + ["missing_gt"] * 8 + ["unphased"] * 4 + ["switch"] * 8)
+    anc = {"five_snp": 1, "two_snp": 3}            # 1 = amr, 3 = afr in the fixture's ancestry_groups.tsv
+    out = []
+    for k in kinds:
+        out.append((k, want.get(k, (0, 0, 0, 0, 0)), anc.get(k, int(rng.integers(0, 5)))))
+    rng.shuffle(out)
+    return out[:2 * len(SAMPLES)]
+
+
+def write_global(d, chroms=(17, 22)):
+    """The release's global-ancestry files: one gzipped TSV per chromosome, one row per sample."""
+    import gzip
+    rng = np.random.default_rng(11)
+    os.makedirs(os.path.join(d, "global"), exist_ok=True)
+    for c in chroms:
+        w = rng.dirichlet([0.4, 2.0, 1.2, 1.0, 0.3], len(SAMPLES))
+        with gzip.open(os.path.join(d, "global", f"chr{c}.global.anc.gz"), "wt") as fh:
+            fh.write("SAMPLE\teas\tamr\teur\tafr\tsas\n")
+            for s, row in zip(SAMPLES, w):
+                fh.write(s + "\t" + "\t".join(f"{x:.4f}" for x in row) + "\n")
+
+
+def write_fixture(d, haps, snps, extra_sites=(7041000, 7042500, 7043500)):
+    """A FLARE-shaped VCF: the five SLC16A11 sites, some neighbours, and a record whose FORMAT is in another order."""
+    meta = ["##fileformat=VCFv4.2", '##ANCESTRY=<eas=0,amr=1,eur=2,afr=3,sas=4>',
+            '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">',
+            '##FORMAT=<ID=AN1,Number=1,Type=Integer,Description="ancestry of haplotype 1">',
+            '##FORMAT=<ID=AN2,Number=1,Type=Integer,Description="ancestry of haplotype 2">']
+    head = "\t".join(["#CHROM", "POS", "ID", "REF", "ALT", "QUAL", "FILTER", "INFO", "FORMAT"] + SAMPLES)
+    rows = []
+    for i, (rs, pos, ref, alt, _p, _s) in enumerate(snps):
+        cells = []
+        for j in range(len(SAMPLES)):
+            (k1, g1, a1), (k2, g2, a2) = haps[2 * j], haps[2 * j + 1]
+            g1, g2 = g1[i], g2[i]
+            a1 = (a1 + 1) % 5 if k1 == "switch" and i >= 2 else a1
+            a2 = (a2 + 1) % 5 if k2 == "switch" and i >= 2 else a2
+            gt = (".|." if "missing_gt" in (k1, k2) else f"{g1}/{g2}" if "unphased" in (k1, k2) else f"{g1}|{g2}")
+            # Every other record writes AN1 and AN2 before GT: the reader reads FORMAT by name, not by position.
+            cells.append(f"{gt}:{a1}:{a2}" if i % 2 == 0 else f"{a1}:{a2}:{gt}")
+        fmt = "GT:AN1:AN2" if i % 2 == 0 else "AN1:AN2:GT"
+        rows.append((pos, "\t".join([CHROM, str(pos), rs, ref, alt, ".", "PASS", ".", fmt] + cells)))
+    for pos in extra_sites:
+        rows.append((pos, "\t".join([CHROM, str(pos), f"x{pos}", "A", "C", ".", "PASS", ".", "GT:AN1:AN2"]
+                                    + ["0|0:2:2"] * len(SAMPLES))))
+    rows.sort()
+    # One writer for both chromosomes: which one follows from the SNP list it was given.
+    chrom = CHROM if snps is F.SLC16A11 else "chr22"
+    rows = [(q, ln.replace(CHROM + "\t", chrom + "\t", 1)) for q, ln in rows]
+    blocks = [("\n".join(meta + [head]) + "\n").encode()] + [(r[1] + "\n").encode() for r in rows]
+    data, offs = bgzf(blocks)
+    path = os.path.join(d, "local", f"{chrom}.anc.vcf.gz")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "wb") as fh:
+        fh.write(data)
+    _magic, idx = tbi(chrom, [(r[0], o) for r, o in zip(rows, offs[1:])])
+    with open(path + ".tbi", "wb") as fh:
+        fh.write(idx)
+    with open(os.path.join(d, "ancestry_groups.tsv"), "w") as fh:
+        fh.write("vcf_ancestry_index\tancestry_code\tname\n0\teas\tEast Asian\n1\tamr\tAdmixed American\n"
+                 "2\teur\tEuropean\n3\tafr\tAfrican\n4\tsas\tSouth Asian\n")
+    with open(os.path.join(d, "sample_ids.txt"), "w") as fh:
+        fh.write("\n".join(SAMPLES) + "\n")
+    return path, [r[0] for r in rows]
+
+
+# ------------------------------------------------------------------------------------------------- the checks
+def cell(release, haps):
+    """The V37 cell itself, against that release and a synthetic CDR. BigQuery is mocked; nothing here is real."""
+    root = os.path.dirname(os.path.dirname(os.path.dirname(HERE)))     # the repo
+    sys.path[:0] = [root, os.path.join(root, "tests")]
+    import aou_core as C
+    import bqcheck
+    import fake_wb
+    import pandas as pd
+
+    # PNPLA3 on chr22, and the global-ancestry files, so every part of the cell has something to read.
+    write_fixture(release, haps, F.PNPLA3, extra_sites=())
+    write_global(release)
+
+    n = len(SAMPLES)
+    pid = np.array([int(s) for s in SAMPLES])
+    rng = np.random.default_rng(3)
+    t0 = pd.Timestamp("2018-01-01") + pd.to_timedelta(rng.integers(0, 900, n), "D")
+    persons = pd.DataFrame({"person_id": pid, "birth_datetime": pd.Timestamp("1965-01-01"),
+                            "gender": rng.choice(["Female", "Male"], n),
+                            "race_omop": "White", "ethnicity_omop": "Hispanic or Latino"})
+    # Liver disease in a third of them, with two codes far enough apart to meet the cell's rule.
+    liver = rng.random(n) < 0.33
+    dx = pd.concat([pd.DataFrame({"person_id": pid[liver], "set_key": "liver_dx", "first_date": t0[liver],
+                                  "last_date": t0[liver] + pd.Timedelta(days=200), "n_records": 4}),
+                    pd.DataFrame({"person_id": pid[rng.random(n) < 0.08], "set_key": "cirrhosis",
+                                  "first_date": pd.Timestamp("2019-01-01"),
+                                  "last_date": pd.Timestamp("2020-01-01"), "n_records": 3}),
+                    pd.DataFrame({"person_id": pid[rng.random(n) < 0.25], "set_key": "dm",
+                                  "first_date": pd.Timestamp("2019-01-01"),
+                                  "last_date": pd.Timestamp("2020-06-01"), "n_records": 5})], ignore_index=True)
+    visits = pd.DataFrame({"person_id": pid, "first_visit": t0 - pd.Timedelta(days=900), "last_visit": t0,
+                           "n_visits": rng.integers(1, 40, n), "n_visits_ref_year": 2})
+    run = tempfile.mkdtemp(prefix="v37_cell_")
+    C.CFG.update(project="TOPIC37", version="test", run_dir=run, hide_max=20, cdr="testproject.C2025Q4R6",
+                 la_release=release, record_root=root, wb_override=fake_wb.workspace("flags"),
+                 q_override=bqcheck.checked(lambda sql, params, label: fake_wb.answer(label, params, pid, t0, rng)))
+    C.STATE["run"], C.STATE["failed"] = None, []
+    for name, df in (("persons", persons), ("dx", dx), ("visits", visits),
+                     ("enroll", pd.DataFrame({"person_id": pid, "primary_consent_date": t0})),
+                     ("death", pd.DataFrame(columns=["person_id", "death_date"]))):
+        C.save_state(df, name)
+    C.save_state(pd.DataFrame({"set_key": ["liver_dx", "cirrhosis", "dm"]}), "dx_keys", internal=False)
+    exec(compile(open(os.path.join(root, "V37_slc16a11_counts.py")).read(), "V37", "exec"),
+         {"RUN_CONTROL": {"new_run": False, "max_gib": 1}, "CODE_HASH": "test", "__name__": "__main__"})
+    assert not C.STATE["failed"], f"the cell failed a part: {C.STATE['failed']}"
+    tables = os.path.join(run, "tables")
+    got = sorted(f for f in os.listdir(tables) if f.startswith("V37_"))
+    for t in ("V37_5.csv", "V37_6.csv", "V37_7.csv", "V37_8.csv", "V37_9.csv", "V37_10.csv", "V37_11.csv",
+              "V37_13.csv", "V37_14.csv"):
+        assert t in got, f"{t} was not written: the cell stopped before it ({got})"
+    # The join, the conditional table and the fit all have to have run on numbers, not on an empty frame.
+    nine = pd.read_csv(os.path.join(tables, "V37_9.csv"))
+    assert int(str(nine.iloc[0]["people_joined_to_the_CDR"]).replace("<=20", "0")) == n, nine.to_dict("records")
+    ten = pd.read_csv(os.path.join(tables, "V37_10.csv"))
+    assert len(ten) == 9 and ten["liver_disease"].astype(str).ne("").all(), ten.to_dict("records")
+    thirteen = pd.read_csv(os.path.join(tables, "V37_13.csv"))
+    assert "status" in thirteen.columns and thirteen["status"].eq("estimated").any(), \
+        f"no model was estimated on 600 people with a third of them cases: {thirteen.to_dict('records')}"
+    bqcheck.assert_masked(tables)
+    frame = C.load_state("v37_frame")
+    assert {"five_snp", "two_snp", "pnpla3", "risk_haplotype_ancestry", "liver"} <= set(frame.columns), frame.columns
+    assert frame["pnpla3"].notna().any(), "PNPLA3 was read as missing for everyone"
+    print(f"topic 37 cell: {len(got)} tables written, join {int(nine.iloc[0]['people_joined_to_the_CDR']):,} people, "
+          f"{len(thirteen)} exploratory models, none of them on a hidden count")
+
+
+def main():
+    d = tempfile.mkdtemp(prefix="flare37_")
+    haps = panel()
+    vcf, positions = write_fixture(d, haps, F.SLC16A11)
+    size = F.object_size(vcf)
+
+    meta, samples = F.header(vcf, size)
+    assert samples == SAMPLES, "the sample columns are not the ones the header names"
+    codes, agree = F.ancestry_codes(d, meta)
+    assert codes[1] == "amr" and codes[3] == "afr", codes
+    assert agree is True, "the VCF's own ##ANCESTRY line disagrees with ancestry_groups.tsv and was not flagged"
+
+    # Every window of the fixture, against a plain scan of it: the index must find exactly the records inside.
+    scan = sorted(positions)
+    for beg in range(min(scan) - 2000, max(scan) + 2000, 137):
+        for width in (0, 350, 4000):
+            got = [int(r[1]) for r in F.fetch(vcf, CHROM, beg, beg + width, size, max_records=50)]
+            want = [p for p in scan if beg <= p <= beg + width]
+            assert got == want, f"window {beg}-{beg + width}: {got} is not {want}"
+    # The index spells the chromosome one way; a caller may spell it the other. Both must find the same records.
+    assert ([int(r[1]) for r in F.fetch(vcf, "17", min(positions), max(positions), size, max_records=50)]
+            == [int(r[1]) for r in F.fetch(vcf, CHROM, min(positions), max(positions), size, max_records=50)])
+
+    gene = F.read_gene(d, CHROM, F.SLC16A11)
+    assert [s[0] for s in gene["snps"]] == [s[0] for s in F.SLC16A11], \
+        f"the window did not hold all five SNPs: {[s[0] for s in gene['snps']]}"
+    assert gene["sites_in_window"] > len(F.SLC16A11), "the neighbouring sites were not read at all"
+
+    kind, anc, diag = F.classify(gene)
+    k = kind.reshape(-1)
+    # What the panel says each haplotype is, under the rules the caller follows: a missing or unphased GT is one
+    # cell of the VCF and hides BOTH haplotypes of that person; an ancestry that changes inside the gene hides the
+    # one haplotype it changed on.
+    truth = np.array([h[0] for h in haps])
+    hidden = np.isin(truth, ["missing_gt", "unphased"]).reshape(-1, 2).any(axis=1).repeat(2)
+    expect = np.where(hidden | np.isin(truth, ["switch"]), "missing", truth)
+    for name in ("five_snp", "two_snp", "reference", "other", "missing"):
+        want, got = int((expect == name).sum()), int((k == name).sum())
+        assert got == want, f"{name}: {got} haplotypes called, {want} built into the panel"
+    assert diag["missing_or_unphased"] == int(hidden.sum()), diag
+    assert diag["ancestry_switch_inside_gene"] == int(((truth == "switch") & ~hidden).sum()), diag
+    amr = anc.reshape(-1)[k == "five_snp"]
+    assert (amr == 1).all(), "the risk haplotype's ancestry was not read from the same haplotype as its alleles"
+
+    # The two-SNP haplotype shares D127G and L187L with the risk haplotype: a caller that ignored the three
+    # haplotype-specific SNPs would report every one of them as a carrier haplotype. In real phased data (HGDP and
+    # 1000 Genomes, gnomAD's panel, read on 2026-12-24) that pattern is 40 percent of African haplotypes against
+    # 0.15 percent five-SNP, so the two are not a detail: confusing them would invent the whole exposure.
+    shared = int((k == "five_snp").sum()) + int((k == "two_snp").sum())
+    assert int((k == "five_snp").sum()) < shared / 2, "the shared-allele haplotype is being called as risk"
+
+    # Without the haplotype-specific SNPs the caller must refuse rather than guess.
+    thin = dict(gene)
+    keep = [i for i, s in enumerate(gene["snps"]) if not s[5]]
+    thin["snps"] = [gene["snps"][i] for i in keep]
+    thin["g"], thin["a"] = gene["g"][keep], gene["a"][keep]
+    try:
+        F.classify(thin)
+        raise AssertionError("classify() called haplotypes with only the two shared SNPs in the file")
+    except ValueError as exc:
+        assert "African" in str(exc), exc
+
+    # A FORMAT without AN1/AN2 is not FLARE output, and saying so beats reading some other field as ancestry.
+    try:
+        F.calls(["chr17", "7041768", "x", "G", "T", ".", ".", ".", "GT:DS"], "T", 1)
+        raise AssertionError("a FORMAT with no ancestry fields was accepted")
+    except ValueError as exc:
+        assert "AN1" in str(exc), exc
+
+    cell(d, haps)
+    print(f"topic 37 reader: {len(scan)} records, {len(SAMPLES)} samples, "
+          f"{int((k == 'five_snp').sum())} risk haplotypes, {int((k == 'two_snp').sum())} African two-SNP, "
+          f"{diag['missing_or_unphased']} missing or unphased, "
+          f"{diag['ancestry_switch_inside_gene']} ancestry switches - all as built")
+    print("OK")
+
+
+if __name__ == "__main__":
+    main()

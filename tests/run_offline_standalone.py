@@ -211,14 +211,14 @@ def _fake_bq(sql, params, label):
 
 RUN_CONTROL = {"new_run": False, "pm_src_rx": r"^PPI", "ehr_src_rx": r"^EHR site", "max_gib": 1}
 CELLS = ("V01_cholecystectomy", "V02_postop_opioid_counts", "V03_fnd_counts", "V05_ms_cardiometabolic",
-         "V09_fib4_gap", "V10_zoster_phn", "V11_derm_neuropathy", "V15_sickle_trait_counts",
+         "V09_fib4_gap", "V10_zoster_phn", "V11_derm_neuropathy",
          "P00C_capability", "V17_prodromal_counts", "V20_mtdna_counts", "V21_glp1_vs_sglt2",
          "V23_penetrance_counts", "V24_notch3_counts", "V25_ibd_delay", "V26_sglt2_vs_dpp4", "V27_discrimination", "V29_central_obesity",
          "V34_biospecimen", "V36_apoe_counts", "V37_slc16a11_counts")
 
 # Cells whose topic needs no laboratory value and no physical measurement must never query `measurement`.
 NO_MEASUREMENT = {"V01_cholecystectomy", "V02_postop_opioid_counts", "V03_fnd_counts", "V05_ms_cardiometabolic",
-                  "V10_zoster_phn", "V11_derm_neuropathy", "V15_sickle_trait_counts", "V17_prodromal_counts",
+                  "V10_zoster_phn", "V11_derm_neuropathy", "V17_prodromal_counts",
                   "P00C_capability", "V20_mtdna_counts", "V21_glp1_vs_sglt2", "V25_ibd_delay", "V26_sglt2_vs_dpp4",
                   "V34_biospecimen", "V36_apoe_counts", "V37_slc16a11_counts"}
 MEASUREMENT_LABELS = tuple(f"{k} values" for k in P.LABS) + ("enrolment physical measurements",
@@ -462,9 +462,14 @@ WORKSPACES = {
     "INDEX": ("37", CDR_ONLY + [("own", "scratch", "admixture_runs_2026")]),
     # topic 37 again, in a workspace that holds nothing of the kind
     "DROPPED": ("37", CDR_ONLY),
-    # Everything topic 37 needs is here, but local ancestry ships as per-chromosome VCFs: present, and not
+    # Everything topic 36 needs is here, but local ancestry ships as per-chromosome VCFs: present, and not
     # readable by a cell that queries BigQuery. Saying GO would run it and print an empty denominator.
-    "FILES_ONLY": ("37", CDR_ONLY + [("cdr", "C2025Q4R6", "cb_variant_to_person")],
+    "FILES_ONLY": ("36", CDR_ONLY + [("cdr", "C2025Q4R6", "cb_variant_to_person"),
+                                     ("cdr", "C2025Q4R6", "cognitive_flanker")],
+                   [("own", "/wgs/short_read/ancestry", "flare_local_ancestry_chr1.vcf.gz")]),
+    # The same listing, for the one topic whose own cell reads those VCFs through their tabix index
+    # (topicmap.READS_FILES). For 37 files are the normal case, so this must run, not stop.
+    "FILES_READ": ("37", CDR_ONLY + [("cdr", "C2025Q4R6", "cb_variant_to_person")],
                    [("own", "/wgs/short_read/ancestry", "flare_local_ancestry_chr1.vcf.gz")]),
     # nothing listed at all: not an absence, a failure to look
     "INCONCLUSIVE": ("37", []),
@@ -502,6 +507,10 @@ assert not seen["INCONCLUSIVE"]["written"], (
     "the listing was empty: that is a probe that did not run, and dropping on it is the 2026-12-24 mistake again")
 assert not seen["GO"]["written"]
 assert not seen["FILES_ONLY"]["written"], "an asset that is here as files is not an absence and is not a drop"
+assert seen["FILES_READ"]["next"] == "V37_slc16a11_counts", (
+    "topic 37's cell reads the local-ancestry VCFs itself, so files-only is this topic's normal case and the gate "
+    f"should have run it: {seen['FILES_READ']}")
+assert not seen["FILES_READ"]["written"]
 print("\nthe parked gate: GO ran the topic's cell; INDEX, INCONCLUSIVE and files-only wrote nothing; DROPPED wrote "
       "the verdict")
 

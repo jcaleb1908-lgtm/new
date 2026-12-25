@@ -13,7 +13,7 @@ TOPIC_CELLS = {
     "01": "V01_cholecystectomy",        "02": "V02_postop_opioid_counts",
     "03": "V03_fnd_counts",             "05": "V05_ms_cardiometabolic",
     "09": "V09_fib4_gap",               "10": "V10_zoster_phn",
-    "11": "V11_derm_neuropathy",        "15": "V15_sickle_trait_counts",
+    "11": "V11_derm_neuropathy",
     "17": "V17_prodromal_counts",       "21": "V21_glp1_vs_sglt2",
     "23": "V23_penetrance_counts",      "25": "V25_ibd_delay",
     "26": "V26_sglt2_vs_dpp4",          "27": "V27_discrimination",
@@ -42,7 +42,6 @@ NEEDS = {
     "34": (("biospecimen",), "biospecimen representation"),
     "23": (("variant_annotation", "wgs_srwgs"), "TTR, LDLR and APOB penetrance"),
     "24": (("variant_annotation", "wgs_srwgs"), "NOTCH3 (CADASIL) recognition gap, the same two tables as 23"),
-    "15": (("wgs_srwgs", "variant_annotation"), "sickle cell trait (needs zygosity at rs334, not carrier status)"),
     "19": (("wgs_srwgs", "local_ancestry", "star_alleles"), "CPIC mismatch by local ancestry (no cell yet)"),
     "20": (("wgs_srwgs", "mtdna"), "mitochondrial haplogroup and diabetic microvascular disease"),
     "36": (("local_ancestry", "wgs_srwgs", "cognitive"), "APOE e4 effect modification by local ancestry"),
@@ -52,21 +51,25 @@ NEEDS = {
 # What no amount of loading fixes: a topic can have every asset listed above and still not be answerable in
 # BigQuery from this repo.
 BEYOND_BIGQUERY = {
-    "15": "zygosity per person at rs334: the annotation table counts carriers, it does not say who is homozygous",
     "19": "star alleles, CYP2D6 copy number included: Hail on Dataproc",
     "20": "a per-person haplogroup table among the release's files (V20 looks); if there is only a Hail table, a "
           "cluster",
     "36": "APOE's two SNPs phased with each other and with the ancestry call: the annotation table gives neither",
-    "37": "phase across five SNPs, which cb_variant_to_person does not carry",
 }
 
+# Topics whose cell reads the asset as FILES and does not need it in BigQuery. For every other topic a files-only
+# asset is INDEX, because a counting cell that queries BigQuery would print an empty denominator, which reads as
+# "nobody" instead of "not readable from here". Topic 37 reads the local-ancestry VCFs itself, through their tabix
+# index (topics/37-slc16a11-pnpla3/code/flare37.py), so for 37 files-only is the normal case and not a blocker.
+READS_FILES = {"37": ("local_ancestry",)}
+
 # The topics waiting on a workspace other than RUTI, and the folder each one's record lives in.
-PARKED = ("15", "19", "20", "24", "36", "37")
+PARKED = ("19", "20", "24", "36", "37")
 FOLDERS = {
     "01": "01-cholecystectomy-pathways",      "02": "02-persistent-postop-opioid",
     "03": "03-fnd-diagnostic-odyssey",        "05": "05-ms-cardiometabolic",
     "09": "09-fib4-fibrosis",                 "10": "10-zoster-phn",
-    "11": "11-psoriasis-neuropathy",          "15": "15-sickle-cell-trait",
+    "11": "11-psoriasis-neuropathy",
     "17": "17-prodromal-digital",             "19": "19-cpic-local-ancestry",
     "20": "20-mtdna-microvascular",           "21": "21-glp1-vs-sglt2-target-trial",
     "23": "23-ttr-fh-penetrance",             "24": "24-notch3-cadasil",

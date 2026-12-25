@@ -42,7 +42,7 @@ stayed, because everything in this repo imports it. Topics 17 and 31 leaned on i
 | 12 | Chemotherapy-induced peripheral neuropathy and EPHA5 / FGD4 | B14 | EHR, GEN | The real-world CIPN and pain-treatment half is feasible; the pharmacogenomic half needs Hail and will be underpowered for three candidate SNPs |
 | 13 | Neurological immune-related adverse events after checkpoint inhibitors | B15 | EHR | Feasible as incidence and time-to-onset, but these events are rare: this is the classic too-few-events trap (RUTI A1). Count before planning |
 | 14 | Anti-seizure medication equity in brain tumours and metastases | B16 | EHR | Yes. Cohort is small but the exposure (first ASM class) is common within it |
-| 15 | Sickle cell trait (HBB rs334), with APOL1, cerebrovascular events and cognition | B17 + A1 | GEN, EHR, COG | Genotype-first needs srWGS or the variant table plus Hail. Strong science, wrong week |
+| 15 | Sickle cell trait (HBB rs334), with APOL1, cerebrovascular events and cognition | B17 + A1 | GEN, EHR, COG | **Removed 2026-12-25 on novelty, not on data.** An SCT phenome-wide *and* laboratory-wide meta-analysis including All of Us itself is published, and SCT with cognition is a replicated null. See the ruled-out table |
 | 16 | Proteomic aging clock and dementia or vascular risk | G8A + A2 | OMX, EHR | Only about 10,000 proteomics samples (the file's figure, unverified). Fine for a clock, thin for dementia outcomes in one ancestry group |
 | 17 | Digital phenotyping of prodromal Parkinson's and Alzheimer's | A3 | FB, COG, GEN | **Reopened 2026-12-24.** Twenty wearable tables are in the CDR and a HealthKit release is loaded beside it. `V17_prodromal_counts.py` counts wear in the years before the first code |
 | 18 | Extreme heat and PM2.5 as triggers of asthma, COPD and stroke ED visits | G6A + A4 | GEO, EHR | **Removed 2026-12-24 after the run.** CHEL is loaded, and holds one row per hex area per release: no daily value, so no trigger study, in this workspace or any other. See the ruled-out table |
@@ -89,7 +89,7 @@ Running several topics off one data pull is how to make the credit go far.
 2. **Pure-EHR target trials:** 21, 26 (and 11) share a new-user, active-comparator skeleton.
 3. **Diagnostic delay and pathway:** 1, 3, 25 share "first symptom to first diagnosis to emergency presentation".
 4. **Oncology neurology:** 12, 13, 14 share chemotherapy and immunotherapy exposure code lists.
-5. **Genotype-first penetrance:** 15, 23, 24, 36 share one variant-table and Hail workflow.
+5. **Genotype-first penetrance:** 23, 24 and 36 share one variant-table and Hail workflow.
 6. **Local ancestry pharmacogenomics:** 6, 7, 19 share star-allele extraction.
 7. **Multi-omics:** 16, 35 share the sample and covariate pull.
 8. **Fitbit:** 17 counts days of wear itself; the shared exposure cell went with the Fitbit study.
@@ -103,11 +103,11 @@ lists every workspace resource and its tables. What each one is worth to this li
 | Resource | Use here |
 | --- | --- |
 | `C_V9_R3_aou_biospecimen` | Topic 34, the whole study |
-| `variant_annotation_table_CDRv9` | Topic 23, carriers per variant. Also a free check of allele counts for 15 and 36 |
+| `variant_annotation_table_CDRv9` | Topic 23, carriers per variant. Also a free check of allele counts for 36 |
 | `C_v9_R2_clad_chel_hex_offcycle` | Topic 18, if it has daily values, which looks unlikely |
 | `C_V9_R6_offcycle_healthkit` | Topic 17, as a second source beside the CDR's Fitbit tables |
 | `C_V9_R6_offcycle_nlp` | No topic of its own yet. The v9 clinical-note extraction is documented as conditions only, from selected sites, over 99,000 people ([QC report](https://support.researchallofus.org/hc/en-us/articles/50654383799700)); that this dataset is that extraction is not confirmed. Best use: find diagnoses written in notes but never coded, for topics 3 and 25. It holds no severity, urgency or drug detail, so it does not repair topic 1 |
-| `v9-genomics-folder` | Files, not tables: the sequence data topics 15, 36 and 37 need. Reading them means Hail or a command-line tool on a bigger machine, so not before the credit ends. P00R lists the folders, which shows whether local ancestry is there |
+| `v9-genomics-folder` | Files, not tables: the sequence data topics 36 and 37 need. Reading them means Hail or a command-line tool on a bigger machine, so not before the credit ends. P00R lists the folders, which shows whether local ancestry is there |
 | `long-reads-phase-2-imputation-ref` | No use here. By its name it is a reference panel for imputing variants from other data, not results about participants |
 
 ## What the credit can finish
@@ -172,6 +172,7 @@ so this filter is the literature plus the kit's data facts, not the data.
 | 22 Long-read methylation, early-onset cancer | About 14,500 long-read samples minus cancers under 50 leaves very few |
 | 28 Social isolation and depression | Doable, but neither model thought it worth publishing |
 | 18 Heat and PM2.5 as triggers | **Removed 2026-12-24, after the run.** CHEL is loaded, but its area tables hold one row per hex area per release (2022 and 2024) and the location history has 94 distinct dates. A case-crossover needs a value per day, and no workspace has one |
+| 15 Sickle cell trait, cerebrovascular events and cognition | **Removed 2026-12-25, on novelty, not on data.** The data was there and the Hail blocker was a phantom: rs334 is common enough to sit in the ACAF threshold callset, whose per-chromosome VCFs are tabix-indexed, so one indexed read gives zygosity on an ordinary app. What closed it is that the question is answered. Hysong et al., *Am J Hum Genet*, 3 Sep 2026 (PMID 42692015) is a phenome-wide **and** laboratory-wide SCT meta-analysis across BioVU, Penn and **All of Us** (4,813 carriers of 58,830 African-ancestry participants). SCT and cognition is a replicated null: REGARDS, OR 1.18 (0.93-1.51), PMID 31312804, and an ARIC analysis found slightly *better* scores (PMC6661502). Cerebrovascular disease is already in the Million Veteran Program PheWAS, and this repo had counted fewer than 50 carriers with a stroke code anyway. Citations are from search result pages, **unverified against full text** - the journal hosts were unreachable. The one framing left open: whether HbA1c under-reading delays diabetes diagnosis in carriers, which is a recognition study like topic 23, limited by the CDR not recording the HbA1c assay method |
 | 30 Undiagnosed hypertension | Published in All of Us v7, *Hypertension* 2024, same definition. This was my first pick and it was wrong |
 | 31 Fitbit sleep and atrial fibrillation | Published |
 | 32 Vascular risk and processing speed | Two All of Us papers already, plus a preprint |
@@ -206,7 +207,7 @@ topic's VERDICT.md, which carries its own counts.
 
 Cell 4 is a counting cell, not a study: it prints the condition under which to abandon that topic, and then prints ABANDON or CONTINUE itself. It has now run, and the answer was a null - reportable, but a null.
 
-**In any workspace other than RUTI, step 0 is `STAGE = "capability"`**: `P00R_resources.py` lists what that workspace holds, then `P00C_capability.py` says which topics that allows. Both are free. The four parked topics (15, 19, 20, 24) are waiting on exactly that answer.
+**In any workspace other than RUTI, step 0 is `STAGE = "capability"`**: `P00R_resources.py` lists what that workspace holds, then `P00C_capability.py` says which topics that allows. Both are free. The five parked topics (19, 20, 24, 36, 37) are waiting on exactly that answer.
 
 ## What the second run settled (2026-12-24, after the fixes)
 
