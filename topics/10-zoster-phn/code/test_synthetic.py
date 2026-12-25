@@ -166,6 +166,20 @@ def only_systemic_dated_starts_count():
 
 
 @test
+def unknown_antiviral_form_not_assumed_systemic():
+    """An undetermined product/route is untreated and fails the formulation quality gate."""
+    w = S.World()
+    w.case(1, av=[(0, "valacyclovir 1000 MG Oral Tablet", "EHR prescription", "No matching concept")])
+    w = w.freeze()
+    w.t["concept"].loc[w.t["concept"]["concept_name"].eq("valacyclovir 1000 MG Oral Tablet"), "concept_name"] = "valacyclovir clinical drug"
+    E, qc, _ = prepared(w)
+    f, _, sites = Z.build(E, site_capture=False)
+    assert E["av"]["av_form"].eq("unknown").all() and f.loc[1, "treated"] == 0
+    gates, _ = Z.gates(E, qc, f, sites)
+    assert gates.loc[gates["gate"].str.contains("unknown formulation"), "pass"].tolist() == ["NO"]
+
+
+@test
 def eligibility():
     """Look-back, prior visit, later contact, death, problem list, age, cutoff and source rules."""
     assert not {19, 20, 21, 23, 24, 26, 27, 28, 35} & set(BASE1.index), sorted(BASE1.index)
@@ -173,6 +187,24 @@ def eligibility():
     assert 21 in Z.build(E1, site_capture=False, need_post=False)[0].index
     assert 23 in Z.build(E1, site_capture=False, drop_problem_list=False)[0].index
     assert QC1["unlisted"] == (1, 35) and QC1["ehr_src"] == (34, 35)
+
+
+@test
+def recent_lists_unlisted_history_and_postdeath_records():
+    """Historical list dates cannot exclude; earlier unlisted acute-family codes cannot create incident cases;
+    post-death antiviral starts and PHN records cannot count."""
+    w = S.World()
+    w.case(1, av=[(-30, "valacyclovir 1000 MG Oral Tablet", "EHR medication list"), 0])
+    w.case(2, zoster=[(-100, ("ICD10CM", "B02.99")), 0], av=[0])
+    w.case(3, av=[3], visits=(-800, -30, 0))
+    w.rows["death"].append((3, S.T0 + pd.Timedelta(days=1)))
+    w.case(4, zoster=[0, (100, ("ICD10CM", "B02.29"))], visits=(-800, -30, 0, 200, 500))
+    w.rows["death"].append((4, S.T0 + pd.Timedelta(days=99)))
+    E, _, _ = prepared(w.freeze())
+    f = Z.build(E, site_capture=False)[0]
+    assert f.loc[1, "treated"] == 1 and 2 not in f.index and f.loc[3, "treated"] == 0
+    a, o = Z.phn_sets(E, f)
+    assert not a.loc[4, "phn"] and 4 not in o.index
 
 
 @test
@@ -264,7 +296,7 @@ def full_run_finds_the_planted_difference():
         assert abs(float(r["ratio"]) - float(r["ratio_poisson_check"])) < .06
         print(f"     {g}: planted {true:.1f} points, estimated {r['difference_points']} ({r['ci_low']} to {r['ci_high']})")
     assert float(t.loc[f"{K.BLACK} vs {K.WHITE}", "p_holm"]) < .05
-    assert set(TAB) == {str(k) for k in range(1, 20)}, sorted(TAB, key=int)
+    assert set(TAB) == {str(k) for k in range(1, 21)}, sorted(TAB, key=int)
     assert set(TAB["14"]["status"]) == {"estimated"}, TAB["14"].loc[TAB["14"]["status"].ne("estimated")].to_string()
     for k in ("12", "13", "15", "16"):
         assert set(TAB[k]["status"]) == {"estimated"}, (k, TAB[k].to_string())
@@ -276,8 +308,8 @@ def full_run_finds_the_planted_difference():
 @test
 def old_rule_is_measurably_wrong():
     """The run itself reports how many treated people the earlier rule missed, and that share is not trivial here."""
-    m = re.search(r"Of the people treated in the window, ([\d.]+)% would", REL)
-    assert m and 5 < float(m.group(1)) < 20, REL[:300]
+    row = TAB["20"].loc[TAB["20"]["metric"].str.contains("earlier first-ever rule")].iloc[0]
+    assert 5 < float(row["pct"]) < 20, row.to_dict()
 
 
 GROUP = "scenarios"
@@ -309,7 +341,8 @@ def one_run_only_and_a_stated_rerun_repeats_it():
     assert res is None and "already been run once" in out and not W.calls
     _, _, again = run(W, "main", RERUN_REASON="test of repeatability")
     assert W.calls == ["source codes", "drug ingredients", "columns"], W.calls
-    assert "test of repeatability" in again and again.split("=== 2 |")[1] == REL.split("=== 2 |")[1]
+    assert "reason recorded internally" in again and "test of repeatability" not in again
+    assert again.split("=== 2 |")[1] == REL.split("=== 2 |")[1]
 
 
 @test
@@ -531,6 +564,32 @@ def release_refuses_every_planted_leak():
     bad = Z.check_tables({"1": f}, {"1": pd.DataFrame({"people": [510]})})
     Z.PRIOR_PUBLIC = old
     assert bad == ["across tables: two counts can be subtracted to give a group of 1 to 20"], bad
+
+
+@test
+def release_refuses_dependent_estimate_and_hidden_denominator():
+    """A masked count must not keep a dependent estimate; Table 1 must also mask percentages over a hidden header."""
+    spec = {"tid": "4", "kind": "table", "counts": ["people"], "partitions": [], "group_cols": None,
+            "deps": {"pct": ["people"]}}
+    exact = pd.DataFrame({"people": [7], "pct": [14.0]})
+    d, c = Z._masked(spec, exact)
+    assert d.loc[0, "pct"] == ""
+    d.loc[0, "pct"] = 14.0
+    assert any("dependent estimate" in x for x in Z.check_tables({"4": (d, c)}, {"4": exact}, [spec]))
+    spec = {"tid": "10", "kind": "table", "counts": ["All"], "partitions": [], "group_cols": None,
+            "deps": {"pct All": ["All"]}}
+    # Use an intentionally withheld prior-overlap denominator and a visible numerator such that the
+    # original dependent percentage would survive the ordinary same-row dependency mask.
+    old, Z.PRIOR_PUBLIC = Z.PRIOR_PUBLIC, (500,)
+    try:
+        exact = pd.DataFrame({"characteristic": ["People", "Example"], "All": [500, 200],
+                              "pct All": [100.0, 40.0]})
+        d, c = Z._masked(spec, exact)
+        assert list(d["pct All"]) == ["", ""], d.to_dict()
+        d.loc[1, "pct All"] = 40.0
+        assert any("hidden denominator" in x for x in Z.check_tables({"10": (d, c)}, {"10": exact}, [spec]))
+    finally:
+        Z.PRIOR_PUBLIC = old
 
 
 GROUP = "definitions"

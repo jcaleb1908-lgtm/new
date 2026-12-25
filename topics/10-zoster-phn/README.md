@@ -21,7 +21,10 @@
 git clone --branch claude/z10-zoster-antiviral-timing https://github.com/jcaleb1908-lgtm/new.git ~/repos/new-z10
 ```
 
-2. Notebook, one cell. Run it as it is first (`plan`: free, extracts nothing).
+2. Notebook, one cell. Before running, confirm `CDR` matches the **current topic 10 workspace** referenced
+   dataset (the project prefix below is only the previous example) and `BUCKET` is that workspace's own
+   authorized mount, not another workspace's cache. Run `plan` first; it resolves codes and prices extraction,
+   and extracts no participant rows.
 
 ```python
 Z10_RUN = dict(
@@ -29,13 +32,13 @@ Z10_RUN = dict(
     BUCKET="ruti_runs",
     CDR="wb-silky-artichoke-2408.C2025Q4R6",
     MODE="plan",                 # then "run", then "release"
-    PROTOCOL_APPROVED="",        # for "run": "Z10-2026.12.25-v1.0", after reading PROTOCOL.md
+    PROTOCOL_APPROVED="",        # for "run": "Z10-2026.12.25-v1.1", after reading PROTOCOL.md
     MAX_TOTAL_GIB=300,
 )
 exec(open(Z10_RUN["REPO"] + "/topics/10-zoster-phn/code/RUN_Z10.py").read())
 ```
 
-3. If it prints `PLAN: PASS` and the cost is acceptable, set `MODE="run"` and `PROTOCOL_APPROVED="Z10-2026.12.25-v1.0"`, and run the same cell.
+3. If it prints `PLAN: PASS` and the cost is acceptable, set `MODE="run"` and `PROTOCOL_APPROVED="Z10-2026.12.25-v1.1"`, and run the same cell.
 4. Set `MODE="release"` and run the same cell. It writes `RELEASE_FOR_REVIEW/` in the bucket.
 5. Read every file there. Only if you authorise it, send back `ALL_TABLES.txt`. Nothing from `internal_unmasked/` or `cache/` ever leaves.
 

@@ -1,6 +1,6 @@
 # Protocol: recorded antiviral treatment near a first zoster code, by race and ethnicity
 
-Version **Z10-2026.12.25-v1.0**. Frozen by `code/PROTOCOL_LOCK.json`: the runner stops if this file or the code differs
+Version **Z10-2026.12.25-v1.1**. Frozen by `code/PROTOCOL_LOCK.json`: the runner stops if this file or the code differs
 from it. Every definition below is written as code in `code/z10_config.py`.
 
 Investigator approval (name, date): ______________________ (unsigned; the run cell also asks for the version string)
@@ -36,22 +36,24 @@ Data: Controlled Tier `C2025Q4R6`, cutoff 1 January 2025. In this order:
 | Step | Rule |
 |---|---|
 | Source | an ICD-9-CM 053.x or ICD-10-CM B02.x source code on the list in `z10_config.py`, from an EHR site |
-| **Incident episode** | the person's first zoster-family code ever, and it must be acute. If that day carries a postherpetic code, the episode is not incident and the person is out |
+| **Incident episode** | the person's first recorded EHR zoster-family code ever, and it must be a listed acute code. An earlier unlisted family code, or an unlisted/postherpetic code on the same day, prevents first-ever classification |
 | Index date | the date of that code; not if it comes only from a problem list or history entry |
 | Age, dates | 18 or older; not dated after a recorded death; the window ends by the cutoff |
 | Observed before | the record starts 365 or more days before index, with a visit in days -365 to -1 |
 | Observed after | a visit or dated drug record on or after day 3, or death by day 3 (people who died are kept) |
-| Not already treated | no systemic antiviral start in days -90 to -2 (suppression or an earlier course) |
+| Not already treated | no dated systemic antiviral start in days -90 to -2 (suppression or an earlier course); historical medication-list records are not dated starts |
 | Site records drugs | at least half of the site's cohort has another drug record in the prior year; sites under 20 people are judged together |
 
 ## 4. Outcome
 
 **Any** start of oral or injected acyclovir, valacyclovir or famciclovir in calendar days **-1 to +3** around the index
-date. Every record in the window is examined, never the first one ever.
+date. Every record in the window is examined, never the first one ever. A start dated after a recorded death is excluded.
 
-- Creams, ointments, eye, ear and buccal forms never count (product name or route).
+- Creams, ointments, eye, ear and buccal forms never count (product name or route). A documented systemic form
+  or route is required; unknown forms are not assumed systemic. If more than 5% of potential systemic dated
+  starts near index have an unknown formulation, the gate stops the analysis.
 - Medication-list and self-reported entries never count: their dates are not order dates.
-- Orders, prescriptions, dispensing and administration count, and so do dated EHR records whose type is unstated. Table 9
+- Orders, prescriptions, dispensing and administration count, and so do dated EHR records whose type is unstated. Table 20
   gives the share that names an order; a planned sensitivity analysis uses only those.
 - An antiviral 91 or more days earlier neither counts as treatment nor excludes the person.
 - "Untreated" means no such record. Care outside the contributing sites is invisible.
@@ -60,8 +62,9 @@ date. Every record in the window is examined, never the first one ever.
 
 Exposure: one variable from `race_concept_id` and `ethnicity_concept_id` by exact names; Hispanic is read first. Reference:
 non-Hispanic White. American Indian or Alaska Native, Native Hawaiian or other Pacific Islander, Middle Eastern or North
-African, and multiracial participants are one group, only because separate numbers would be too small to publish safely.
-"Not reported" is its own level.
+African, and multiracial participants are one group, only a prespecified reporting category; this is not a claim that these populations are alike.
+"Not reported" is its own level. Group and covariate definitions do not change according to observed outcome cells;
+a sparse or unstable model is reported as not estimable.
 
 | Model | Covariates |
 |---|---|
@@ -104,11 +107,13 @@ model has no other missing covariate; absence of a code is read as absence of th
   be record-keeping, and it will be written that way.
 - **PHN, descriptive only.** Codes B02.22, B02.23, B02.29, 053.12, 053.13, 053.19 on days **90 to 365** after index, by
   group, in two denominators: (a) the whole window lies before the cutoff; (b) observable: also alive at day 365, a visit
-  within days 90 to 365, and a record that goes on to day 365. It is **not** compared between treated and untreated people:
+  within days 90 to 365, and a record that goes on to day 365. Codes after a recorded death do not count. It is **not** compared between treated and untreated people:
   those who are sicker, or come sooner, are treated more, rash onset is unknown, and the assumptions for a causal claim
   cannot be defended here.
 - **Not estimable:** a fit that does not converge, has a coefficient over 10 on the log scale, or a group with 20 or fewer
-  treated or untreated people, is reported as not estimated with its reason.
+  treated or untreated people, is reported as not estimated with its reason. Every fitted model also requires
+  at least ten observed sites and ten people in the smaller outcome group per parameter. For a joint interaction,
+  both co-primary groups and the White reference must meet the 21-people-per-outcome-cell floor in both modifier strata.
 
 ## 7. Gates
 
@@ -120,10 +125,10 @@ All are checked before any comparison between groups. One failure stops the run 
 | Code names, covariate anchors, antiviral ingredients | as expected in the CDR's own vocabulary |
 | Only unlisted zoster codes; impossible dates; unmapped race names | 1% or less each |
 | Zoster code from an EHR site | 80% or more |
-| Unknown record type among antivirals in the window | 5% or less |
+| Unknown systemic formulation (among potential systemic dated starts in window) or unknown record type (among systemic dated starts) | 5% or less each |
 | Cohort kept after the site drug-capture rule | 70% or more |
 | Sites | 10 or more |
-| Antiviral starts per day in the window vs days -90 to -31 | 5 times or more |
+| Antiviral starts per day (distinct person-days) in the window vs days -90 to -31 | 5 times or more |
 | Cohort; each primary group | 1,000; 200 people with 50 treated and 50 untreated |
 | Smaller outcome group per model parameter | 10 or more |
 | Cost | under the cap in the run cell |
@@ -135,7 +140,7 @@ All are checked before any comparison between groups. One failure stops the run 
 
 1. `MODE="plan"` checks and prices. Nothing is extracted.
 2. `MODE="run"` is the single analysis. Exact tables stay in the workspace bucket under `internal_unmasked/`, and are hashed
-   when it ends. A second run is refused unless a reason is given, which is printed in table 1. A gate stop does not use
+   when it ends. A second run is refused unless a reason is given, which is retained in the internal table 1; the export only indicates that a reason was recorded. A gate stop does not use
    up the run.
 3. `MODE="release"` runs no query and no model. It masks and checks **all** tables, the text and the figures together, then
    writes `RELEASE_FOR_REVIEW/`. It refuses if a count of 1 to 20 shows, a hidden cell can be recovered, two counts
@@ -161,5 +166,6 @@ episode; no chart review.
 | Date | Change | Was an estimate already visible? |
 |---|---|---|
 | 2026-12-25 | v1.0 written; replaces `V10_zoster_phn.py` | Yes, the 2026-12-24 estimate from the misclassified outcome (section 1). None from this protocol |
+| 2026-12-25 | v1.1 independent offline audit: incidence barrier for earlier unlisted source codes; exclude historical list dates from recent-use eligibility and post-death events; verify systemic form and consistent coverage-gate denominators; fixed groups and inference checks; separate release diagnostics and dependent suppression | No real analysis under v1.0 or v1.1; synthetic tests only |
 
 To amend: edit, add a line here, raise `VERSION`, run `python topics/10-zoster-phn/code/lock.py --write`, run the tests.

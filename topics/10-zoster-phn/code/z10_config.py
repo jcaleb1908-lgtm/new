@@ -3,7 +3,7 @@
 PROTOCOL.md says the same things in words. Change a value here only through the amendment log in PROTOCOL.md, and
 bump VERSION: it is printed under every table. Nothing in this file queries anything.
 """
-VERSION = "Z10-2026.12.25-v1.0"
+VERSION = "Z10-2026.12.25-v1.1"
 CDR_EXPECTED = "C2025Q4R6"            # v9 Controlled Tier
 CDR_CUTOFF = "2025-01-01"
 ICD10_START = "2015-10-01"
@@ -93,6 +93,8 @@ STEROID_RX = ("prednisone", "prednisolone", "methylprednisolone", "dexamethasone
 # "Buccal" is the acyclovir tablet for cold sores.
 NONSYSTEMIC_RX = (r"topical|cream|ointment|ophthalmic|\beye\b|\bgel\b|lotion|buccal|otic|\bear\b|nasal|inhal|"
                   r"intravitreal|shampoo|cutaneous|conjunctival|vaginal|rectal")
+# A documented oral/injected systemic form or route is required for the antiviral outcome.
+SYSTEMIC_RX = r"\b(?:oral|tablet|capsule|injectable|injection|intravenous|intramuscular|infusion|iv)\b"
 # drug_type_concept_id, by name. LIST is tested first.
 TYPE_LIST_RX = r"medication list|self.?report|reconcil|patient.?report|history|problem list|survey"
 TYPE_ORDER_RX = r"order|prescri|dispens|administ|claim"
@@ -131,7 +133,7 @@ SURVEY = {"insured": ["Insurance_HealthInsurance"],
 
 # ------------------------------------------------------------------------------------------------- gates
 GATE = dict(unlisted_zoster_max=0.01, ehr_src_min=0.80, bad_date_max=0.01, race_unmapped_max=0.01,
-            type_unclassified_max=0.05, captured_sites_min=0.70, outcome_lo=0.05, outcome_hi=0.95,
+            type_unclassified_max=0.05, form_unclassified_max=0.05, captured_sites_min=0.70, outcome_lo=0.05, outcome_hi=0.95,
             index_day_ratio_min=5.0, cohort_min=1000, group_min=200, cell_min=50, events_per_param=10,
             clusters_min=10)
 SITE_CAPTURE_MIN = 0.50               # a site counts only if at least half its people have any drug record before index

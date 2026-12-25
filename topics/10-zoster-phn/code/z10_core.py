@@ -238,7 +238,7 @@ def race_group(race, eth):
     r, e = (v.fillna("").astype(str).str.strip().str.lower() for v in (race, eth))
     g = r.map(K.RACE_XWALK)
     unmapped = g.isna() | ~e.isin(K.ETH_KNOWN)
-    g = g.fillna(K.OTHER).where(e.eq("not hispanic or latino"), K.NOTREP)
+    g = g.fillna(K.NOTREP).where(e.eq("not hispanic or latino"), K.NOTREP)
     return g.mask(e.isin(K.HISPANIC_YES), K.HISP), unmapped & ~e.isin(K.HISPANIC_YES)
 
 
@@ -303,7 +303,9 @@ def prepare(raw, R, ehr_rx):
     qc["code_people"] = z.groupby("cid")["person_id"].nunique()
     bad = z["d"].isna() | (z["d"] > pd.Timestamp(K.CDR_CUTOFF)) | (z["d"] < pd.Timestamp("1980-01-01"))
     qc["bad_date"] = (int(bad.sum()), len(z))
-    z = z.loc[ehr & ~bad & z["role"].ne("unlisted")].copy()
+    # Keep earlier unlisted family codes as incidence barriers: they cannot start an acute
+    # episode but cannot be silently deleted to turn a later code into the first-ever one.
+    z = z.loc[ehr & ~bad].copy()
     z["listed_only"] = z["type_name"].fillna("").astype(str).str.contains(K.PROBLEM_LIST_RX, case=False, regex=True)
     z["sev"] = z["compl"].map({"none": 0, "eye": 1, "severe": 2})
     z["acute"], z["seq"], z["phn"] = z["role"].eq("acute"), z["role"].ne("acute"), z["role"].eq("phn")
@@ -321,6 +323,9 @@ def prepare(raw, R, ehr_rx):
     form = (rx["drug_name"].fillna("").astype(str) + " | " + rx["route_name"].fillna("").astype(str))
     rx["systemic"] = ~form.str.contains(K.NONSYSTEMIC_RX, case=False, regex=True)
     av = rx["ingredient"].isin(K.ANTIVIRAL)
+    rx["av_form"] = np.select([~rx["systemic"], form.str.contains(K.SYSTEMIC_RX, case=False, regex=True)],
+                              ["nonsystemic", "systemic"], default="unknown")
+    rx.loc[av, "systemic"] = rx.loc[av, "av_form"].eq("systemic")
     vis = _dates(raw["visits"])
     vis = vis.loc[vis["d"].notna() & (vis["d"] >= pd.Timestamp("1980-01-01")) & (vis["d"] <= pd.Timestamp(K.CDR_CUTOFF))].copy()
     vis["setting"] = visit_class(vis["visit_name"])
@@ -348,12 +353,12 @@ def prepare(raw, R, ehr_rx):
     qc["deprivation"] = dep is not None and len(dep) > 0
     # Only the antiviral records matter for the type gate, and only those that could count.
     qc["av_types"] = rx.loc[av].groupby([rx.loc[av, "type_name"].fillna("(null)"), "tclass"])["person_id"].nunique()
-    qc["av_forms"] = rx.loc[av].groupby(["ingredient", "systemic"]).agg(
+    qc["av_forms"] = rx.loc[av].groupby(["ingredient", "av_form"]).agg(
         products=("drug_name", "nunique"), people=("person_id", "nunique")).reset_index()
     qc["visit_names"] = vis.groupby([vis["visit_name"].fillna("(null)"), "setting"])["person_id"].nunique()
     return {"day": day, "phn": z.loc[z["phn"], ["person_id", "d"]].drop_duplicates(),
             "vocab": z.loc[z["acute"], ["person_id", "d", "vocabulary_id"]].drop_duplicates(),
-            "av": rx.loc[av, ["person_id", "d", "ingredient", "tclass", "systemic"]].drop_duplicates(),
+            "av": rx.loc[av, ["person_id", "d", "ingredient", "tclass", "systemic", "av_form"]].drop_duplicates(),
             "immuno_rx": rx.loc[rx["ingredient"].isin(K.IMMUNO_RX) & rx["systemic"], ["person_id", "d"]].drop_duplicates(),
             "steroid_rx": rx.loc[rx["ingredient"].isin(K.STEROID_RX) & rx["systemic"], ["person_id", "d"]].drop_duplicates(),
             "other_rx": rx.loc[~av & rx["tclass"].ne("list"), ["person_id", "d"]].drop_duplicates(),
@@ -373,6 +378,12 @@ def near(ev, idx, lo, hi):
     if hi is not None:
         keep &= m["day"] <= hi
     return m.loc[keep]
+
+
+def alive_events(events, f):
+    """A dated event after a recorded death cannot be a treatment or observed PHN event."""
+    death = events["person_id"].map(f["death"])
+    return events.loc[death.isna() | events["d"].le(death)]
 
 
 def flag(ev, idx, lo, hi):
@@ -421,7 +432,10 @@ def build(E, **change):
         f = f.loc[(f["last_act"] >= end) | (f["death"] <= end)]
         steps.append((f"record continues to day {s['window'][1]}, or the person died by then", len(f)))
     av = E["av"].loc[E["av"]["systemic"]]
-    f["recent_av"] = flag(av, f["index_date"], *K.RECENT_AV)
+    # Primary recent-use exclusion also uses dated starts, never a medication-list date.
+    # The all-record-types sensitivity deliberately changes the outcome only; it does not
+    # reinterpret a historical medication-list date as a prior systemic start.
+    f["recent_av"] = flag(av.loc[av["tclass"].ne("list")], f["index_date"], *K.RECENT_AV)
     if s["exclude_recent"]:
         f = f.loc[~f["recent_av"]]
         steps.append(("no systemic antiviral start in days -90 to -2", len(f)))
@@ -441,7 +455,7 @@ def build(E, **change):
     # ---- outcome: every start in the window, not the first ever
     use = {"not_list": av["tclass"].ne("list"), "order_only": av["tclass"].eq("order"),
            "all": pd.Series(True, index=av.index)}[s["types"]]
-    w = near(av.loc[use], idx, *s["window"])
+    w = alive_events(near(av.loc[use], idx, *s["window"]), f)
     f["treated"] = f.index.isin(w["person_id"].unique()).astype(int)
     # ---- covariates, all dated on or before the index date
     dx = {k: g[["person_id", "d"]] for k, g in E["dx"].groupby("family")}
@@ -475,14 +489,14 @@ def build(E, **change):
 def order_share(E, f):
     """(records whose type names an order, prescription, dispensing or administration, all counted records) in the window."""
     av = E["av"].loc[E["av"]["systemic"] & E["av"]["tclass"].ne("list")]
-    w = near(av, f["index_date"], *K.WINDOW)
+    w = alive_events(near(av, f["index_date"], *K.WINDOW), f)
     return int(w["tclass"].eq("order").sum()), len(w)
 
 
 def timing(E, f):
     """Day of the systemic antiviral start nearest to the index date's own window, and what the earlier code did."""
     av = E["av"].loc[E["av"]["systemic"] & E["av"]["tclass"].ne("list")]
-    m = near(av, f["index_date"], None, None)
+    m = alive_events(near(av, f["index_date"], None, None), f)
     m["prio"] = np.select([m["day"].between(*K.WINDOW), m["day"].between(4, 30), m["day"].between(*K.RECENT_AV)], [0, 1, 2], 3)
     b = m.sort_values(["person_id", "prio", "day"]).drop_duplicates("person_id").set_index("person_id")["day"].reindex(f.index)
     lab = pd.Series("No systemic antiviral start in the record", index=f.index)
@@ -505,7 +519,7 @@ def index_day_ratio(E):
     Near 1 means the index dates are not when care happened, and the outcome would be background prescribing."""
     f, _, _ = build(E, exclude_recent=False, site_capture=False)
     av = E["av"].loc[E["av"]["systemic"] & E["av"]["tclass"].ne("list")]
-    inside = near(av, f["index_date"], *K.WINDOW)["person_id"].nunique() / (K.WINDOW[1] - K.WINDOW[0] + 1)
+    inside = len(alive_events(near(av, f["index_date"], *K.WINDOW), f).drop_duplicates(["person_id", "d"])) / (K.WINDOW[1] - K.WINDOW[0] + 1)
     back = len(near(av, f["index_date"], -90, -31).drop_duplicates(["person_id", "d"])) / 60
     return inside / max(back, 1 / 60)
 
@@ -518,7 +532,7 @@ def phn_sets(E, f):
     lo, hi = K.PHN_WINDOW
     a = f.loc[f["index_date"] <= pd.Timestamp(K.CDR_CUTOFF) - hi * DAY].copy()
     end = a["index_date"] + hi * DAY
-    a["phn"] = flag(E["phn"], a["index_date"], lo, hi)
+    a["phn"] = a.index.isin(alive_events(near(E["phn"], a["index_date"], lo, hi), a)["person_id"])
     seen = flag(E["vis"], a["index_date"], lo, hi)
     return a, a.loc[seen & (a["last_act"] >= end) & ~(a["death"] <= end)]
 
@@ -544,22 +558,29 @@ def gates(E, qc, f, sites):
 
     add("CDR release", C.CFG["cdr"].split(".")[-1], f"is {K.CDR_EXPECTED}", C.CFG["cdr"].split(".")[-1] == K.CDR_EXPECTED)
     def most(name, kn, lim):                             # nothing to measure is a failure, not a pass
-        add(name, share(*kn), f"<= {lim:.0%}", kn[1] > 0 and kn[0] / kn[1] <= lim)
+        ok = kn[1] > 0 and kn[0] / kn[1] <= lim
+        add(name, "within limit" if ok else "outside limit or missing", f"<= {lim:.0%}", ok)
 
     def least(name, kn, lim):
-        add(name, share(*kn), f">= {lim:.0%}", kn[1] > 0 and kn[0] / kn[1] >= lim)
+        ok = kn[1] > 0 and kn[0] / kn[1] >= lim
+        add(name, "within limit" if ok else "outside limit or missing", f">= {lim:.0%}", ok)
 
     most("people whose only zoster codes are unlisted", qc["unlisted"], G["unlisted_zoster_max"])
     least("people with a zoster code from an EHR site", qc["ehr_src"], G["ehr_src_min"])
     most("zoster rows with an impossible date", qc["bad_date"], G["bad_date_max"])
     most("people with a race or ethnicity name not in the crosswalk", qc["race_unmapped"], G["race_unmapped_max"])
-    w = near(E["av"].loc[E["av"]["systemic"]], f["index_date"], *K.WINDOW)
+    possible = E["av"].loc[E["av"]["av_form"].ne("nonsystemic") & E["av"]["tclass"].ne("list")]
+    near_possible = alive_events(near(possible, f["index_date"], *K.WINDOW), f)
+    most("potential systemic antiviral starts with unknown formulation or route",
+         (int(near_possible["av_form"].eq("unknown").sum()), len(near_possible)),
+         G["form_unclassified_max"])
+    w = near_possible.loc[near_possible["systemic"]]
     most("antiviral records in the window with an unknown record type", (int(w["tclass"].eq("unclassified").sum()), len(w)),
          G["type_unclassified_max"])
     least("cohort kept after requiring sites that record drugs", sites["kept"], G["captured_sites_min"])
-    add("sites in the cohort", str(sites["n_sites"]), f">= {G['clusters_min']}", sites["n_sites"] >= G["clusters_min"])
+    add("sites in the cohort", "enough" if sites["n_sites"] >= G["clusters_min"] else "too few", f">= {G['clusters_min']}", sites["n_sites"] >= G["clusters_min"])
     ratio = index_day_ratio(E)
-    add("antiviral starts per day, window over days -90 to -31", f"{ratio:.0f} times", f">= {G['index_day_ratio_min']:.0f}",
+    add("antiviral starts per day, window over days -90 to -31", "enough" if ratio >= G["index_day_ratio_min"] else "too few", f">= {G['index_day_ratio_min']:.0f}",
         ratio >= G["index_day_ratio_min"])
     add("cohort size", "at least 1,000" if len(f) >= G["cohort_min"] else "under 1,000", f">= {G['cohort_min']:,}", len(f) >= G["cohort_min"])
     prev = float(f["treated"].mean()) if len(f) else 0.0
@@ -591,21 +612,10 @@ def rcs(x, knots, name):
 
 
 def prep_groups(f):
-    """Groups that enter the model. A small Asian group joins 'another or more than one'; a small not-reported or
-    pooled group is left out of the model, never merged into the reference. Returns (frame, what was done)."""
-    f, did = f.copy(), []
-
-    def thin(g):
-        y = f.loc[f["group"].eq(g), "treated"]
-        return 0 < len(y) and min(int(y.sum()), int((1 - y).sum())) < 10
-    if thin(K.ASIAN):
-        f.loc[f["group"].eq(K.ASIAN), "group"] = K.OTHER
-        did.append(f"{K.ASIAN} pooled with '{K.OTHER}'")
-    for g in (K.OTHER, K.NOTREP):
-        if thin(g):
-            f = f.loc[f["group"].ne(g)]
-            did.append(f"'{g}' left out of the model")
-    return f, did
+    """Use prespecified race/ethnicity groups without outcome-dependent pooling or exclusions.
+    A sparse or unstable model is reported as not estimable rather than redefining the estimand.
+    """
+    return f.copy(), []
 
 
 def design(f, model, drop=()):
@@ -630,7 +640,7 @@ def design(f, model, drop=()):
     X = pd.DataFrame(cols, index=f.index)
     cov = [c for c in list(cats) + list(nums) if c not in drop and f[c].nunique() > 1]
     if cov:
-        Z, _ = C.design(f, cov, numeric=[c for c in nums if c in cov], outcome=f["treated"])
+        Z, _ = C.design(f, cov, numeric=[c for c in nums if c in cov], min_cell=0, outcome=None)
         X = pd.concat([X, Z], axis=1)
     Q, keep, gone = [], [], []
     for c in X.columns:
@@ -713,11 +723,13 @@ def analyse(f, model=K.PRIMARY, groups=None, drop=(), y="treated", floor=21):
     bad = {}
     for g in groups:
         y1 = d.loc[d["group"].eq(g), "treated"]
-        if min([len(v) - 79 for v in (y0, y1)] + [int(v.sum()) - floor + 1 for v in (y0, y1)]
+        if min([int(v.sum()) - floor + 1 for v in (y0, y1)]
                + [int((1 - v).sum()) - floor + 1 for v in (y0, y1)]) <= 0:
             bad[g] = "not_feasible:too_few_people"
     if len(d) == 0 or len(bad) == len(groups):
         return {g: {"status": bad.get(g, "not_feasible:empty")} for g in groups}, None
+    if d["site"].nunique() < K.GATE["clusters_min"]:
+        return {g: {"status": "not_feasible:too_few_sites"} for g in groups}, None
     X, gone = design(d, model, drop)
     if min(int(d["treated"].sum()), int((1 - d["treated"]).sum())) < K.GATE["events_per_param"] * X.shape[1]:
         return {g: {"status": "not_feasible:people_per_parameter"} for g in groups}, None
@@ -732,6 +744,15 @@ def analyse(f, model=K.PRIMARY, groups=None, drop=(), y="treated", floor=21):
 def interaction(f, mod):
     """Joint test of the co-primary groups by a modifier in the primary model, with site-level errors."""
     d, _ = prep_groups(f)
+    if d["site"].nunique() < K.GATE["clusters_min"]:
+        return np.nan, "not_feasible:too_few_sites"
+    # Both co-primary groups and their reference must satisfy the same observed (not projected)
+    # minimum in both modifier strata before a joint interaction is fitted.
+    for v in (0, 1):
+        for g in [K.WHITE] + K.CONTRASTS:
+            yy = d.loc[d[mod].eq(v) & d["group"].eq(g), "treated"]
+            if min(int(yy.sum()), int((1 - yy).sum())) < 21:
+                return np.nan, "not_feasible:too_few_people"
     X, _ = design(d, K.PRIMARY)
     if mod not in X.columns:
         X = X.assign(**{mod: d[mod].astype(float)})
@@ -744,6 +765,8 @@ def interaction(f, mod):
     test = [f"group[{g}] x {mod}" for g in K.CONTRASTS]
     if not set(test) <= set(X.columns) or np.linalg.matrix_rank(X.values) < X.shape[1]:
         return np.nan, "not_estimable:no_variation"
+    if min(int(d["treated"].sum()), int((1 - d["treated"]).sum())) < K.GATE["events_per_param"] * X.shape[1]:
+        return np.nan, "not_feasible:people_per_parameter"
     b, st = fit(d, X)
     if st != "estimated":
         return np.nan, st
@@ -838,6 +861,24 @@ def _masked(spec, df):
         for dc, src in spec["deps"].items():                                   # a withheld count takes its percentage along
             if c in src and dc in s:
                 s[dc] = s[dc].astype(object).where(s[c].ne("withheld"), "")
+    hidden = {"", "<=20", "hidden", "withheld"}
+    # Table 1 percentages also depend on the group denominator in its People row.
+    # A numerator's own masking does not protect a hidden denominator in another row.
+    if spec.get("tid") == "10" and "characteristic" in s:
+        denom = s.loc[s["characteristic"].eq("People")]
+        if len(denom) != 1:
+            raise RuntimeError("RELEASE REFUSED: no unique Table 1 denominator")
+        for c in counts:
+            if f"pct {c}" in s and str(denom.iloc[0][c]) in hidden:
+                s[f"pct {c}"] = ""
+    # Investigator's rerun explanation is arbitrary user text. Keep it in the frozen internal
+    # run log, never return the literal string as a publishable metadata field.
+    if spec.get("tid") == "1" and {"item", "value"} <= set(s):
+        m = s["item"].eq("reason for a second run") & s["value"].ne("none, this is the first")
+        s.loc[m, "value"] = "reason recorded internally"
+    if "status" in s and "difference_points" in s:
+        withheld = s["status"].eq("estimated") & s["difference_points"].astype(str).eq("")
+        s.loc[withheld, "status"] = "not shown: disclosure"
     return s, counts
 
 
@@ -850,10 +891,12 @@ def count_ok(v):
     return bool(COUNT_OK.fullmatch(v)) or (v.isdigit() and int(v) >= 40 and int(v) % 20 == 0)
 
 
-def check_tables(tables, exact):
+def check_tables(tables, exact, specs=None):
     """Problems in the masked package as a whole. Reads what is about to leave, not how it was made.
     tables: tid -> (masked frame, count columns); exact: tid -> the internal frame."""
     bad = []
+    rules = {s["tid"]: s for s in (specs or [])}
+    hidden = {"", "<=20", "hidden", "withheld"}
     for tid, (d, counts) in tables.items():
         for c in d.columns:
             txt = d[c].astype(str)
@@ -866,6 +909,20 @@ def check_tables(tables, exact):
         for c in counts:
             if not all(count_ok(v) for v in d[c]):
                 bad.append(f"table {tid}: a count in {c} is not masked or not rounded")
+        for derived, source in rules.get(tid, {}).get("deps", {}).items():
+            if derived not in d or not set(source) <= set(d):
+                continue
+            blocked = d[list(source)].astype(str).isin(hidden).any(axis=1)
+            if (blocked & d[derived].fillna("").astype(str).ne("")).any():
+                bad.append(f"table {tid}: dependent estimate beside a hidden source")
+        if tid == "10" and "characteristic" in d:
+            denom = d.loc[d["characteristic"].eq("People")]
+            if len(denom) != 1:
+                bad.append("table 10: no unique denominator")
+            else:
+                for c in counts:
+                    if f"pct {c}" in d and str(denom.iloc[0][c]) in hidden and d[f"pct {c}"].fillna("").astype(str).ne("").any():
+                        bad.append("table 10: percentage beside a hidden denominator")
         # A column of whole numbers of people that nobody declared as a count would slip past the mask.
         for c in set(d.columns) - set(counts):
             if re.search(r"^(people|treated|untreated|phn|no_phn|n|events?|persons?|excluded)$", str(c), re.I):
@@ -909,7 +966,8 @@ def prose(T, outcome):
     if "12" in T:
         for _, r in T["12"][0].iterrows():
             if r["status"] != "estimated":
-                out.append(f"{r['contrast']}: not estimated ({r['status']}).")
+                out.append(f"{r['contrast']}: not shown." if str(r["status"]).startswith("not shown") else
+                           f"{r['contrast']}: not estimated ({r['status']}).")
                 continue
             lo, hi = float(r["ci_low"]), float(r["ci_high"])
             clear = float(r["p_holm"]) < 0.05 if r["p_holm"] != "" else (hi < 0 or lo > 0)
@@ -937,7 +995,7 @@ def release(run, sha, figures=True):
     T = {s["tid"]: _masked(s, exact[s["tid"]]) for s in specs}
     text = prose(T, fz["outcome"])
     words = text + "\n" + "\n".join(f"{s['title']} {s['note'] or ''}" for s in specs)
-    bad = check_tables(T, exact) + [f"text: the number {n} is in no released table" for n in check_prose(text.split("\n", 1)[-1] if "\n" in text else "", T)]
+    bad = check_tables(T, exact, specs) + [f"text: the number {n} is in no released table" for n in check_prose(text.split("\n", 1)[-1] if "\n" in text else "", T)]
     if re.search(r"/home/|gs://|Traceback|_INTERNAL", words):
         bad.append("text: a path or a raw error")
     if bad:
@@ -950,7 +1008,8 @@ def release(run, sha, figures=True):
                note=" ".join(x for x in (s["note"], ROUND_NOTE if T[s["tid"]][1] else "") if x))
     idx = pd.read_csv(run / "tables" / "_index.csv", dtype=str)
     C.STATE["run"] = old
-    out = run / "RELEASE_FOR_REVIEW"
+    final = run / "RELEASE_FOR_REVIEW"
+    out = run / ".RELEASE_INCOMPLETE_INTERNAL"
     shutil.rmtree(out, ignore_errors=True)
     out.mkdir()
     with open(out / "ALL_TABLES.txt", "w") as fh:
@@ -962,4 +1021,6 @@ def release(run, sha, figures=True):
     if figures and "12" in T:
         import make_figures                                                   # draws from ALL_TABLES.txt and nothing else
         make_figures.main(str(out / "ALL_TABLES.txt"), str(out))
-    return out / "ALL_TABLES.txt"
+    shutil.rmtree(final, ignore_errors=True)
+    out.rename(final)
+    return final / "ALL_TABLES.txt"

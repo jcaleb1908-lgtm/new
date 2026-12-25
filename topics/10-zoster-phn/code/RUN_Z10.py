@@ -86,7 +86,8 @@ def t_codes(R, qc):
 
 
 def t_crosswalk(qc):
-    a = qc["av_forms"].assign(use=np.where(qc["av_forms"]["systemic"], "counts as treatment", "topical, eye, buccal: never counts"))
+    a = qc["av_forms"].assign(use=qc["av_forms"]["av_form"].map({"systemic": "eligible systemic form",
+                 "nonsystemic": "non-systemic: never counts", "unknown": "unknown formulation: never counts"}))
     Z.tab("4", "Antiviral records of people with a zoster code, by ingredient and form", a[["ingredient", "use", "products", "people"]],
           counts=["people"])
     rows = []
@@ -129,8 +130,18 @@ def t_timing(E, f):
     t["pct"] = [pct(v, len(f)) for v in t["people"]]
     Z.tab("9", "When the systemic antiviral start nearest to the zoster window was recorded", t, counts=["people"], group_cols=[],
           deps={"pct": ["people"]},
-          note=f"{Z.share(*Z.order_share(E, f))} of the counted records name an order, prescription, dispensing or administration; the rest "
-               f"are EHR records of unstated type. Of the people treated in the window, {Z.share(recovered, treated)} would have been called untreated by the earlier rule (first antiviral ever).")
+          note="See the separate quality-control table for record types and the impact of the previous rule.")
+    order, all_records = Z.order_share(E, f)
+    qc = pd.DataFrame([{"metric": "counted antiviral records naming an order, prescription, dispensing or administration",
+                        "numerator": order, "denominator": all_records},
+                       {"metric": "treated participants missed by the earlier first-ever rule",
+                        "numerator": recovered, "denominator": treated}])
+    qc["complement"] = qc["denominator"] - qc["numerator"]
+    qc["pct"] = [pct(a, b) for a, b in zip(qc["numerator"], qc["denominator"])]
+    Z.tab("20", "Timing quality-control", qc, counts=["numerator", "denominator", "complement"],
+          partitions=[("denominator", "numerator", "complement")],
+          deps={"pct": ["numerator", "denominator", "complement"]},
+          note="The first row counts dated records, not people; indirect disclosure review still applies.")
 
 
 def t_table1(f):
@@ -214,6 +225,8 @@ def t_sens(E, f):
         r = Z.analyse(s, drop=drop)[0]
         rows += [{"analysis": lab, "checks": why, "people": len(s), "contrast": g, **row_of(r[g])} for g in K.CONTRASTS]
     Z.tab("14", "Sensitivity analyses, all of those planned", pd.DataFrame(rows).drop(columns=["p"]), counts=["people"],
+          deps={c: ["people"] for c in ("adjusted_pct_white", "adjusted_pct_group", "difference_points",
+                                             "ci_low", "ci_high", "ratio", "ratio_low", "ratio_high")},
           note="Every planned analysis is listed, including those that could not be estimated. None is tested.")
 
 
@@ -231,6 +244,9 @@ def t_mods(f):
     t["p_interaction"] = [f"{p:.2g}" if np.isfinite(p) else st for p, st in zip(t["_p"], t["_st"])]
     t["p_interaction_bh"] = [f"{bh[m]:.2g}" if np.isfinite(bh[m]) else "" for m in t["modifier"]]
     Z.tab("15", "Does the difference vary by age or immunosuppression", t.drop(columns=["_p", "_st"]), counts=["people"],
+          deps={c: ["people"] for c in ("adjusted_pct_white", "adjusted_pct_group", "difference_points",
+                                             "ci_low", "ci_high", "ratio", "ratio_low", "ratio_high",
+                                             "p_interaction", "p_interaction_bh")},
           note="p_interaction is one joint test of both co-primary groups on the odds scale.")
 
 
