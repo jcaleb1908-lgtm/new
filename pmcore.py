@@ -160,6 +160,7 @@ LABS = {
     "ast":      dict(loinc=["1920-8", "30239-8"], name_rx=r"aspartate aminotransferase", lo=5.0, hi=2000.0),
     "alt":      dict(loinc=["1742-6", "1743-4", "1744-2"], name_rx=r"alanine aminotransferase", lo=5.0, hi=2000.0),
     "platelet": dict(loinc=["777-3", "26515-7"], name_rx=r"platelet", lo=10.0, hi=1000.0),
+    "wbc":      dict(loinc=["6690-2", "26464-8", "804-5"], name_rx=r"leukocytes", lo=0.5, hi=100.0),
     "ldl":      dict(loinc=["13457-7", "18262-6"], name_rx=r"(ldl|low density lipoprotein)", lo=10.0, hi=400.0),
 }
 FIB4_HIGH = 2.67        # advanced-fibrosis threshold used for topic 9's diagnostic-gap count

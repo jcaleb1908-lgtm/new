@@ -1,9 +1,12 @@
 # Verdict: topic 20 - mitochondrial DNA and diabetic microvascular disease
 
-**Verdict: DATA YES, QUESTION NO.** Updated 2026-12-25, after the first Workbench run. All of Us can run the haplogroup
-study without a cluster, but a much larger cohort has already published the answer, and it is null. **Drop the
-haplogroup study.** What is still open here is mtDNA **copy number and heteroplasmy**, which that cohort could not
-measure. That is a different study and needs its own go-ahead.
+**Verdict: DROPPED on novelty. Do not rerun or model it.** Decided 2026-12-25, after the second Workbench run and
+Jonathan's independent audit, which reached the same conclusion. The haplogroup study is feasible here without a
+cluster, but a much larger cohort has already published the answer, and it is null.
+
+**Possible replacement: mtDNA copy number and new diabetic complications. NOT APPROVED.** It is a different study and
+waits for Jonathan's separate approval. Until then nothing runs: `topicmap.ON_HOLD` makes the runner refuse both cells.
+All code and workspace resources are kept.
 
 **The question as posed:** among people with diabetes, does mitochondrial haplogroup, compared within one genetic
 ancestry group, track nephropathy, neuropathy or retinopathy?
@@ -27,9 +30,8 @@ European ancestry, type 2 diabetes only (134,873 people; 22,891 renal, 29,213 op
 African ancestry (40,828 with type 2 diabetes) shows the same: for the renal and neurological codes, every variant
 carried by 5% or more has an odds ratio between 0.90 and 1.11, and none passes correction.
 
-This run's smallest detectable odds ratio for J and nephropathy is 1.28. With the full v9 ancestry file it should fall
-to about 1.19 corrected, or 1.11 as a single test [estimate]. The veterans' interval already ends at 1.04. A null here
-adds nothing, and a positive would contradict a sample several times larger.
+Here, the smallest detectable odds ratio for J and nephropathy in European ancestry is 1.20. The veterans' interval
+already ends at 1.04. A null here adds nothing, and a positive would contradict a sample several times larger.
 
 **What that paper leaves open:**
 
@@ -39,40 +41,73 @@ adds nothing, and a positive would contradict a sample several times larger.
   and H3, one test each. That is a short report refuting a 466-person study, not a topic.
 - It used an array, so it has no copy number, no heteroplasmy and no m.3243A>G.
 
-## What the Workbench run found
+## What the Workbench runs found
 
-Run in `aou-20-mtdna-microvascular`, CDR v9 `C2025Q4R6`, code 82d9f0478ed4.
+Second run, CDR v9 `C2025Q4R6`, code c60536a48439, every folder from v9. It replaces the first run, which had paired v9
+haplogroups with v7 ancestry. **The first run's `ALL_TABLES.txt` must not be shared or committed**: one hidden count
+could be solved for in it. That is fixed.
 
-- **No cluster needed.** `mitochondria/filtered_annotated/` holds `aou_filtered_metadata.tsv` (520,826 people, all in the
-  CDR: haplogroup, `mito_cn`, coverage, contamination, `numt_fp_risk_tier`) and an indexed 31 GB VCF that carries a
-  heteroplasmy level. Two Hail tables sit beside them and are not needed.
-- **The counts are too low, because the cell read the wrong ancestry file.** It paired the v9 haplogroups with the
-  **v7** ancestry and relatives files, which sit beside v9 in the same bucket. That dropped 286,960 people. Fixed: all
-  folders now come from one release, and a file covering under 90% of it reads INCONCLUSIVE. The counts below are a
-  floor, so the size conclusion stands.
+- **No cluster needed.** `mitochondria/filtered_annotated/aou_filtered_metadata.tsv` has haplogroup, `mito_cn`, coverage,
+  contamination and `numt_fp_risk_tier` per person. An indexed 31 GB VCF carries heteroplasmy levels.
+- 520,688 people with a haplogroup, 41,624 relatives removed, 479,064 left, **60,365 with diabetes**.
 
-| Ancestry (v7 file) | Diabetes | Nephropathy | Neuropathy | Retinopathy |
+| Ancestry | Diabetes | Nephropathy | Neuropathy | Retinopathy |
 |---|---|---|---|---|
-| eur | 16,430 | 5,049 | 6,073 | 2,078 |
-| afr | 8,547 | 2,707 | 3,115 | 1,417 |
-| amr | 6,614 | 1,875 | 2,202 | 1,227 |
+| eur | 31,520 | 9,453 | 11,724 | 3,984 |
+| afr | 13,923 | 4,335 | 5,047 | 2,277 |
+| amr | 13,098 | 3,688 | 4,291 | 2,299 |
+| eas | 1,071 | 310 | 223 | 154 |
 
-- **m.3243A>G: 207 carriers**, all at 5% heteroplasmy or more, against 83 at 3% or more in UK Biobank (Cannon 2023). 20
-  or fewer were in the study population. The next run counts all of them, not only those with a v7 ancestry label.
-- **Copy number was not summarised**: the cell did not recognise the column name `mito_cn`. Fixed.
-- **`ALL_TABLES.txt` from this run must not be shared or committed.** In the smallest ancestry group, table 8's
-  detectable odds ratio could be solved for a count that table 7 hides. Fixed: it is now blank wherever the count is.
+- **Copy number** is there for the release: 25th, 50th and 75th percentiles 99.6, 174.4 and 213.4. The low first quarter
+  fits the two-peaked distribution that All of Us reports as a v9 known issue, caused by DNA extraction method
+  [inference: the by-method table did not print].
+- **The by-method table is missing from this run.** Most likely the cell chose a column of the extraction-method file by
+  its name, and that column was not a label [inference: the notebook output was not sent]. The reader now checks the
+  values instead. Not rerun.
+- **m.3243A>G: 207 carriers**, all at 5% heteroplasmy or more; 41 have diabetes; each complication is 20 or fewer. Too
+  few for a study of complications.
 
-## What could replace it
+## The possible replacement (not approved): copy number and new complications
 
-| Option | Why it is open | What could sink it |
+**The question:** among people with type 2 diabetes, does low blood mtDNA copy number come before a new diagnosis of
+neuropathy, retinopathy or nephropathy, taken one by one?
+
+**What is already published** (searched 2026-12-25; a search, not a systematic review):
+
+| Study | Data | Finding |
 |---|---|---|
-| **mtDNA copy number and heteroplasmy against diabetic kidney, nerve and eye disease** (preferred) | Needs whole genomes. No biobank paper on these outcomes was found (searched 2026-12-25; a search, not a systematic review) | Copy number differs by DNA extraction method and follows blood-cell counts. Diabetes or kidney disease may lower it, so blood has to be drawn before the complication. False heteroplasmy from nuclear copies |
-| m.3243A>G carriers, described | 207 carriers, several ancestries | Cannon 2023 did it in UK Biobank. The complications may stay at 20 or fewer |
+| **FIELD substudy 2025**, Diabetes, abstract 376-P, doi:10.2337/db25-376-P | 497 people with type 2 diabetes, 5 years | **Lower copy number went with more new microvascular events**; no link with new cardiovascular events |
+| CRIC, He 2022, CJASN | 2,943 people with CKD | CKD progression, lowest against highest third: HR 1.28 (1.10-1.50); reported as present in people with diabetes |
+| ARIC, Tin 2016, PMC4978050 | General population | Lower copy number, more new CKD |
+| Latini 2020, doi:10.1089/dna.2019.5326 | 125 Italians with type 2 diabetes, case-control | Lower in neuropathy (P=0.02) |
+| Science 2025, doi:10.1126/science.adk7978 | 369,912 UK Biobank participants | Heteroplasmy burden graded with CKD, and predicts acute kidney injury |
 
-The second run prints what the preferred option needs: copy number by extraction method (table 14), the release's own
-quality labels (table 13), and diabetes among all m.3243A>G carriers (table 10). It never compares copy number with a
-complication, because that would be the result.
+Only the Science paper was read in full. For FIELD, what was seen is a search extract of the abstract, which gives one
+combined microvascular outcome; its Table 1 was not seen, so results by complication may exist. **Read the FIELD table
+and CRIC in full before any approval.**
+
+**So the direction is not new.** What could still add value is rigour: several ancestries, whole genomes, each
+complication on its own, blood drawn first, and a sensitivity analysis by DNA extraction method.
+
+**What the design needs, and where it stands:**
+
+| Requirement | Status |
+|---|---|
+| DNA collected before the first complication | Drafted: a first code more than 180 days after the draw. Draw-date source not yet seen |
+| Baseline exclusion of each complication | Drafted, per complication |
+| DNA extraction method per person | The file exists; its label column has not been read |
+| White cells and platelets near the draw | Drafted; coverage unknown |
+| Genetic ancestry and principal components | Ancestry read by `V20`; **not in the draft cell** |
+| NUMT tier, coverage, contamination | Fields confirmed in the release; **not in the draft cell** |
+| Type 2 diabetes only | **Not in the draft cell**, which takes any diabetes |
+
+Other risks: neuropathy is often coded years after it starts, so "new" means newly coded; and diabetes itself may lower
+copy number.
+
+**Draft stopping rule, written before any of these counts was seen:** ABANDON if there are fewer than 500 new neuropathy
+codes among people with blood counts, or if the detectable neuropathy hazard ratio is above 1.10 per standard deviation.
+INCONCLUSIVE if no extraction method is read. The draft cell fits nothing and never shows copy number beside a
+complication.
 
 ## Other papers
 
@@ -85,11 +120,12 @@ complication, because that would be the result.
 | Bregman 2017, IOVS, doi:10.1167/iovs.16-20616 (abstract only) | 834 | Retinopathy presence: null after adjustment |
 | Niu 2015, Exp Ther Med, doi:10.3892/etm.2015.2751 (abstract only) | 675 Han Chinese with type 2 diabetes | N9a-nephropathy OR 2.15 |
 
-## The rule fixed before the counts, and what it said
+## The haplogroup rule, and what it said
 
-ABANDON if there is no per-person table, under half the IDs join, fewer than 500 nephropathy cases, or the best
-corrected detectable odds ratio for kidney or nerve disease is above 1.30. **None was met** (9,882 cases; best 1.15), so
-the cell printed CONTINUE. That rule covers data and size only. Novelty was marked unresolved, and it is what decided.
+ABANDON if there is no per-person table, under half the IDs join, fewer than 500 nephropathy cases, or the best corrected
+detectable odds ratio for kidney or nerve disease is above 1.30. **None was met** (17,951 cases; best 1.11), so the cell
+printed SIZE OK. That rule covers data and size only. Novelty is what decided.
 
-CODE: `V20_mtdna_counts.py` and `mito.py` at the repo root, run with `STAGE = "topic"`, `TOPIC = "20"`. The test is
-`code/test_synthetic.py` in this folder, synthetic people only.
+CODE, all at the repo root: `V20_mtdna_counts.py` and `mito.py` were run with `STAGE = "topic"`, `TOPIC = "20"`. The
+replacement's draft cell is `V20B_mtcn_counts.py`; the runner refuses both. `code/test_synthetic.py` in this
+folder tests both, on synthetic people only.

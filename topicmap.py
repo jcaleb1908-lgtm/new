@@ -69,6 +69,13 @@ READS_FILES = {"37": ("local_ancestry",), "19": ("local_ancestry", "star_alleles
 
 # The topics waiting on a workspace other than RUTI, and the folder each one's record lives in.
 PARKED = ("19", "20", "24", "36", "37")
+# Cells the runner refuses to start, and why. The code stays; only Jonathan's decision takes a line out.
+ON_HOLD = {
+    "V20_mtdna_counts": "topic 20's haplogroup study is DROPPED on novelty (Zhou 2026) and is not to be rerun or "
+                        "modelled",
+    "V20B_mtcn_counts": "the copy-number replacement for topic 20 is NOT APPROVED and waits for Jonathan's separate "
+                        "approval",
+}
 FOLDERS = {
     "01": "01-cholecystectomy-pathways",      "02": "02-persistent-postop-opioid",
     "03": "03-fnd-diagnostic-odyssey",        "05": "05-ms-cardiometabolic",
