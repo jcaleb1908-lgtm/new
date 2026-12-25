@@ -141,6 +141,14 @@ class GatesPassTests(unittest.TestCase):
         self.assertTrue(pd.isna(assoc.loc[assoc["role"].eq("primary"), "p_holm"]).all(),
                         "the one prespecified primary contrast is not adjusted for multiplicity")
 
+    def test_prespecified_sensitivities_have_safe_gate_results(self):
+        s = self.C.tables["10"][1]
+        self.assertEqual(len(s), 5)
+        self.assertEqual(s.loc[s.sensitivity.eq("relatedness flags retained"),"decision"].iloc[0], "HOLD: disclosure")
+        self.assertEqual(s.loc[s.sensitivity.eq("twenty genome-wide PCs"),"decision"].iloc[0], "HOLD: additional PCs unavailable")
+        self.assertEqual(s.loc[s.sensitivity.eq("no education adjustment"),"decision"].iloc[0], "FITTED sensitivity")
+        self.assertNotIn("person_id",s.columns)
+
     def test_the_provenance_table_verifies_against_the_file_itself(self):
         prov = self.C.tables["1"][1]
         self.assertEqual(set(prov["variant"]), {"rs429358", "rs7412"})
@@ -174,6 +182,7 @@ class GateFailureTests(unittest.TestCase):
         self.assertEqual(C.tables["8"][1].iloc[0]["result"], "not fitted")
         self.assertNotIn("estimate_sd", C.tables["8"][1].columns,
                          "a failed gate must never be followed by an estimate")
+        self.assertNotIn("10",C.tables)
 
     def test_too_few_people_fails_the_endpoint_gate_before_the_design_is_considered(self):
         C = run(release(self.tmp, 600), fake_bq(600))
