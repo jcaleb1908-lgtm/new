@@ -192,10 +192,10 @@ with the primary analysis, and none replaces it.
 |---|---|---|
 | S1 | Three-level `afr_copy` (0, 1, 2) instead of collapsed | Collapsing is a sparsity concession; if the data support three levels, the dose pattern is the more informative description |
 | S2 | PM and UM reported separately | They are opposite metabolic phenotypes that share a recommendation. If their ancestry patterns differ, collapsing them hides it |
-| S3 | Restricted to participants with ≥ 2 distinct EHR visit dates | Tests whether the pattern is driven by participants with minimal records |
-| S4 | Codeine-only and tramadol-only opportunities, separately | The two drugs have different prescribing contexts |
+| S3 | Restricted to participants with ≥ 2 distinct non-null EHR visit start dates within the observation window | Tests whether the pattern is driven by participants with minimal records |
+| S4 | Codeine-only and tramadol-only opportunities, separately (exclusive of participants with both ingredients recorded during the observation window) | The two drugs have different prescribing contexts |
 | S5 | Index year on or after 2015 | Tests sensitivity to the era of record capture |
-| S6 | Ancestry homogeneity relaxed to the gene body only, dropping the flank requirement | Quantifies how much the §5.8 filter, which preferentially excludes recently admixed participants, shapes the result |
+| S6 | Ancestry homogeneity relaxed to the gene body only, dropping the flank requirement (uses the same indexed marker read; retains participants only if all body markers agree) | Quantifies how much the §5.8 filter, which preferentially excludes recently admixed participants, shapes the result |
 
 ### Sparse strata, missingness and selection
 
@@ -235,8 +235,12 @@ with the primary analysis, and none replaces it.
 
 ## 12. Disclosure safeguards
 
-- Every table passes `aou_core.suppress`: counts of 1–20 are hidden, with complementary-cell suppression so a
-  hidden cell cannot be recovered from a row or column total.
+- Complete the primary and all sensitivity estimates internally first. V19A then performs one joint
+  membership-based disclosure pass over the eligibility flow and every contrast, using aou_core.leak_hidden
+  to detect small counts derivable through overlapping groups. Each table also passes aou_core.suppress;
+  hidden source counts blank dependent estimates. The investigator reviews the complete proposed release,
+  figures and prose together before any export. A failed/incomplete analysis is not a release.
+  No real raw result, data or identifiers may leave the Workbench.
 - Proportions and intervals are **blanked whenever either of their source counts is suppressed**, because an
   interval reveals its numerator.
 - No `person_id` is printed, written or returned. No genotype, diplotype, or per-participant row leaves the run

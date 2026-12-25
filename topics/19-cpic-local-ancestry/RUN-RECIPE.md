@@ -26,13 +26,13 @@ Three things are outstanding, and none of them is code (`PROTOCOL.md` §6):
 ## 1. Terminal — in the topic 19 workspace
 
 ```bash
-git clone --branch claude/v19-audit-reconcile-1798175013 --single-branch https://github.com/jcaleb1908-lgtm/new.git ~/repos/new-v19
+git clone --branch claude/v19-audit-reconcile-1798175013 --single-branch https://github.com/jcaleb1908-lgtm/new.git ~/repos/new-v19-clean
 ```
 
-If that clone already exists, confirm it is clean before updating, and do not reset it:
+Use the clean-history checkout above, not an older clone. If that exact checkout already exists, confirm it is clean before updating, and do not reset or merge old history. The fast-forward-only pull must succeed or the checkout must be refreshed without overwriting local work:
 
 ```bash
-git -C ~/repos/new-v19 status --short && git -C ~/repos/new-v19 rev-parse --abbrev-ref HEAD && git -C ~/repos/new-v19 pull --ff-only
+git -C ~/repos/new-v19-clean status --short && git -C ~/repos/new-v19-clean rev-parse --abbrev-ref HEAD && git -C ~/repos/new-v19-clean pull --ff-only
 ```
 
 ## 2. Notebook — one new kernel, one cell
@@ -40,7 +40,7 @@ git -C ~/repos/new-v19 status --short && git -C ~/repos/new-v19 rev-parse --abbr
 ```python
 from pathlib import Path
 from datetime import datetime, timezone
-REPO = str(Path.home() / "repos" / "new-v19")
+REPO = str(Path.home() / "repos" / "new-v19-clean")
 BUCKET = ""
 OUT_DIR = str(Path.home() / "v19_protocol_runs")
 CDR = ""
@@ -55,9 +55,12 @@ exec(open(f"{REPO}/RUN_PM_IN_WORKBENCH.py").read())
 
 ## 3. What comes back
 
-`<OUT_DIR>/new_runs/<NOTEBOOK>/tables/ALL_TABLES.txt` — eight suppressed aggregate tables, no `person_id`, no
-genotype, no per-participant row. That file is the only thing eligible for review, and the export affirmation is
-Jonathan's alone.
+`<OUT_DIR>/new_runs/<NOTEBOOK>/tables/ALL_TABLES.txt` — suppressed aggregate tables, no person identifiers, genotype, or per-participant row.
+V19A completes all six prespecified sensitivities from the same internal gate inputs and then checks flow and
+contrast memberships across tables; no unmasked intermediate output is saved or eligible to leave the Workbench.
+Review the complete proposed release (including cross-table differences) before export; the export affirmation
+is Jonathan's alone. If any part failed, no numeric result is approved for export. Do not export notebooks,
+state, raw logs, or private data.
 
 | Table | What it is |
 |---|---|
@@ -66,8 +69,8 @@ Jonathan's alone.
 | 3 | The CYP2D6 coordinate check against the CDR's own annotation |
 | 4 | The eligibility flow and the denominator |
 | 5 | **The primary estimand** — prevalence difference in percentage points, with intervals |
-| 6 | Sensitivity analyses S1 and S2 |
-| 7 | S3–S6: specified, named, not run by this cell |
+| 6 | All prespecified sensitivity analyses S1–S6; includes both mutually exclusive S4 ingredient groups |
+| 7 | RxNorm concept expansion and observed concept coverage (not person counts) |
 | 8 | The limitations, printed with the numbers so a copied table carries its own limits |
 
 ## If the gate does not say GO
@@ -77,7 +80,7 @@ Jonathan's alone.
 | `HOLD_PRELIMINARY_GATE` | Too few eligible opportunities. Report the HOLD. **Do not** widen the drug set, gene set, phenotype definition or ancestry grouping to reach a threshold. If the hold is final, topic 19 is **DROPPED** |
 | `INCONCLUSIVE_RELEASE` | The release root or CDR version did not verify. Check `CDR` and `LA_RELEASE`, nothing else |
 | `INCONCLUSIVE_PGX` | The CYP2D6 star-allele file was not found or not unique |
-| `INCONCLUSIVE_LOCAL_ANCESTRY` | The locus ancestry read failed. **First suspect is marker density against the 200-record cap**, not the data |
+| `INCONCLUSIVE_LOCAL_ANCESTRY` | The locus ancestry read failed. The bounded marker read uses separate non-overlapping windows; inspect the named stage inside the Workbench, without exporting raw logs |
 | `INCONCLUSIVE_RECORDED_OPIOID` | The two RxNorm ingredients did not resolve to exactly two concepts in this CDR |
 | `INCONCLUSIVE_LINKAGE` | The three sources did not join one-to-one |
 
@@ -85,7 +88,7 @@ Debug only the stage named. No partial result, no substitute question.
 
 ## Offline checks, before any of the above
 
-From the repository root, all green as of 2026-12-25:
+From the repository root, synthetic only (optional DuckDB/sqlglot executes the translated SQL on a synthetic OMOP dataset):
 
 ```bash
 python -m unittest discover -s tests -p 'test_v19_cyp2d6_gate.py' && python -m unittest discover -s tests -p 'test_v19a_opportunity.py' && python topics/19-cpic-local-ancestry/code/test_synthetic.py

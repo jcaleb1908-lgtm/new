@@ -24,23 +24,11 @@
 #
 # Every eligibility rule, the strict phenotype normaliser, the phenotype/activity-score coherence check, the
 # locus ancestry read and the RxNorm concept_ancestor expansion are IMPORTED from V19_cyp2d6_gate, not reimplemented.
-import sys
-from pathlib import Path
-
 import numpy as np
 import pandas as pd
 
 import aou_core as C
-import topicmap as TM
-import wbres as W
-
 import V19_cyp2d6_gate as G
-
-_code = Path(C.CFG.get("record_root") or Path(C.__file__).resolve().parent) / "topics"
-for _k in ("19", "37"):
-    sys.path.insert(0, str(_code / TM.FOLDERS[_k] / "code"))
-import flare37 as F   # noqa: E402
-import pgx19 as Q     # noqa: E402
 
 C.begin("V19A", "CYP2D6 PM/UM at recorded codeine/tramadol opportunities, by locus AFR dosage")
 
@@ -137,7 +125,7 @@ def run_gate_nested():
     keep = {k: C.STATE[k] for k in ("cell", "run", "t0")}
     before = list(C.STATE["tables"])
     try:
-        return G.run_cell(globals().get("RUN_CONTROL", {}))
+        return G.run_cell(globals().get("RUN_CONTROL", {}), _analysis_inputs=OUT.setdefault("inputs", {}))
     finally:
         added = [t for t in C.STATE["tables"] if t not in before]
         C.STATE.update(**keep)
@@ -200,98 +188,157 @@ WHERE contig = @contig AND gene_symbol = @gene
 
 
 def p_cohort(max_gib):
-    """Build the denominator exactly as PROTOCOL section 5 orders it, counting every exclusion."""
-    rel = G.release_info(C, W, F)
-    cat = Q.catalogue(rel["root"])
-    f = cat.loc[cat.gene.eq("CYP2D6") & cat.folder.eq("high_concordance")]
-    if len(f) != 1:
-        raise ValueError("CYP2D6 release not unique")
-    raw = Q.read_calls(f.iloc[0].uri)
-    calls = G.eligible_calls(raw)                      # rules 1-7, imported, not reimplemented
-    la = G.local_ancestry(F, rel)                      # rule 8, including the flank homogeneity requirement
-    observed = G.observed_opioid_ids(C, max_gib)       # rule 9, through concept_ancestor
-    # S2 needs the phenotype itself, not just the avoid flag. Reuse the gate's own strict normaliser on the
-    # same rows it accepted - recomputing it here with different rules would be the duplication to avoid.
-    pheno = pd.DataFrame({"person_id": raw["person_id"].astype(str).str.strip(),
-                          "pheno": raw["phenotype"].map(G.phenotype_code)})
-    pheno = pheno[pheno.person_id.isin(set(calls.person_id))].drop_duplicates("person_id")
-    calls = calls.merge(pheno, on="person_id", how="left", validate="one_to_one")
+    """Use exactly the gate's validated in-memory inputs; no second genomic or EHR extraction."""
+    inp = OUT.get("inputs", {})
+    if not {"calls", "la", "body", "records", "coverage"}.issubset(inp):
+        raise RuntimeError("validated gate inputs are missing")
+    calls, la, records = inp["calls"], inp["la"], inp["records"]
     linked = calls.merge(la, on="person_id", validate="one_to_one")
-    cohort = linked[linked.person_id.isin(observed)].copy()
-    OUT["cohort"] = cohort
-    flow = pd.DataFrame([
-        {"step": "1-7 eligible high_concordance CYP2D6 calls", "participants": int(len(calls))},
-        {"step": "8 + a usable ancestry call spanning the locus", "participants": int(len(linked))},
-        {"step": "9 + at least one recorded codeine/tramadol opportunity (the DENOMINATOR)",
-         "participants": int(len(cohort))}])
-    C.show("4", "Eligibility flow (PROTOCOL section 5), and the denominator", flow, counts=["participants"],
-           note="Each step is a count of participants remaining, applied in the protocol's order. Nothing is "
-                "imputed: a participant missing a call, an ancestry call or an opportunity is excluded, never "
-                "imputed to a reference level. The denominator is a triple intersection - genotyped, "
-                "ancestry-callable, prescribed - and each is non-random with respect to ancestry and healthcare "
-                "access. No weighting or selection model is applied, because none can be validated here; this "
-                "table is the honest statement of the selection, not a correction for it.")
+    cohort = linked.merge(records, on="person_id", validate="one_to_one")
+    body = calls.merge(inp["body"], on="person_id", validate="one_to_one").merge(
+        records, on="person_id", validate="one_to_one")
+    if cohort.empty or not set(cohort.person_id).issubset(set(body.person_id)):
+        raise RuntimeError("strict cohort/body sensitivity mismatch")
+    # Guard against an accidental mismatch between gate and actual estimator.
+    if G.gate(calls, la, set(records.person_id)) != G.RESULT_GO:
+        raise RuntimeError("analysis inputs no longer satisfy preliminary gate")
+    OUT["cohort"], OUT["body_cohort"] = cohort, body
+    OUT["universe"] = pd.Index(calls.person_id)
+    labels = ("1-7 eligible high_concordance CYP2D6 calls",
+              "8 + a usable ancestry call spanning the locus",
+              "9 + at least one recorded codeine/tramadol opportunity (the DENOMINATOR)")
+    flow = []
+    for label, d in zip(labels, (calls, linked, cohort)):
+        flow.append({"step": label, "participants": len(d)})
+        OUT.setdefault("members", {})[("flow", label)] = set(d.person_id)
+    OUT["flow"] = flow
+    OUT["coverage"] = inp["coverage"]
+    # No raw cohort files or participant rows are written to disk. Release
+    # tables are built after ALL analyses, using the same membership universe.
+    OUT.pop("inputs", None)
+
+
+def add_contrast(label, g1, g0, event="avoid"):
+    """Unmasked internal arithmetic and identifying membership sets for the final audit only."""
+    row = contrast_row(label, int(g1[event].sum()), len(g1), int(g0[event].sum()), len(g0))
+    members = OUT.setdefault("members", {})
+    for name, d in (("group1", g1), ("group0", g0)):
+        members[(label, "n_" + name)] = set(d.person_id)
+        members[(label, "avoid_" + name)] = set(d.loc[d[event].astype(bool), "person_id"])
+    return row
+
+
+def collapsed(label, d, event="avoid"):
+    return add_contrast(label, d[d.afr_copy.gt(0)], d[d.afr_copy.eq(0)], event=event)
 
 
 def p_primary():
-    """The primary estimand: the prevalence difference, collapsed ancestry grouping."""
+    """Calculate the primary estimand internally; release happens only after all sensitivities."""
     d = OUT.get("cohort")
     if d is None or d.empty:
-        print("No cohort, so no estimate. This is not a null result.")
-        return
-    g1 = d[d.afr_copy.gt(0)]
-    g0 = d[d.afr_copy.eq(0)]
-    row = contrast_row("afr_copy >= 1  vs  afr_copy = 0",
-                       int(g1.avoid.sum()), len(g1), int(g0.avoid.sum()), len(g0))
-    C.show("5", "PRIMARY: proportion with a CYP2D6 PM/UM phenotype, by locus AFR ancestry dosage",
-           pd.DataFrame([row]), counts=COUNTS, deps=DERIVED,
-           partitions=[("n_group1", "avoid_group1"), ("n_group0", "avoid_group0")],
-           note="A PREVALENCE DIFFERENCE in a defined cohort, in percentage points: not a risk, rate, hazard or "
-                "effect. 95% Wilson intervals for each proportion and a 95% Newcombe hybrid-score interval for "
-                "the difference, both fixed in the protocol before any data were seen. No p-value and no "
-                "hypothesis test: the study is descriptive, and a difference in either direction or none is a "
-                "complete answer. Group 1 is 1 or 2 chromosomes called African ancestry AT THIS LOCUS - a count "
-                "over both chromosomes, never the ancestry of a particular star allele.")
+        raise RuntimeError("no eligible analysis cohort")
+    OUT["primary"] = collapsed("afr_copy >= 1  vs  afr_copy = 0", d)
 
 
 def p_sensitivity():
-    """The six sensitivity analyses, all fixed in the protocol before any data were seen."""
-    d = OUT.get("cohort")
-    if d is None or d.empty:
-        print("No cohort, so no sensitivity analysis.")
-        return
+    """All six prespecified sensitivities, without any result-based selection or extra data fetch."""
+    d, body = OUT.get("cohort"), OUT.get("body_cohort")
+    need = {"pheno", "index_date", "has_codeine", "has_tramadol", "distinct_visit_dates"}
+    if d is None or d.empty or body is None or not need.issubset(d.columns):
+        raise RuntimeError("prespecified sensitivity inputs are missing")
     rows = []
-    # S1 three-level dose, each level against afr_copy = 0
     base = d[d.afr_copy.eq(0)]
     for lvl in (1, 2):
-        g = d[d.afr_copy.eq(lvl)]
-        rows.append(contrast_row(f"S1 afr_copy = {lvl}  vs  afr_copy = 0",
-                                 int(g.avoid.sum()), len(g), int(base.avoid.sum()), len(base)))
-    # S2 PM and UM separately, where the gate's phenotype code is available
-    if "pheno" in d.columns:
-        for code in ("PM", "UM"):
-            g1, g0 = d[d.afr_copy.gt(0)], d[d.afr_copy.eq(0)]
-            rows.append(contrast_row(f"S2 {code} only,  afr_copy >= 1  vs  afr_copy = 0",
-                                     int(g1.pheno.eq(code).sum()), len(g1),
-                                     int(g0.pheno.eq(code).sum()), len(g0)))
-    # S3-S6 need columns this cell does not build; they are named so the gap is explicit, not silently dropped.
-    C.show("6", "Pre-specified sensitivity analyses S1 and S2 (PROTOCOL section 10)", pd.DataFrame(rows),
+        rows.append(add_contrast(f"S1 afr_copy = {lvl}  vs  afr_copy = 0", d[d.afr_copy.eq(lvl)], base))
+    for code in ("PM", "UM"):
+        rows.append(collapsed(f"S2 {code} only,  afr_copy >= 1  vs  afr_copy = 0",
+                              d.assign(phenotype_event=d.pheno.eq(code)), event="phenotype_event"))
+    rows.append(collapsed("S3 at least two distinct EHR visit dates", d[d.distinct_visit_dates.ge(2)]))
+    rows.append(collapsed("S4 codeine only", d[d.has_codeine & ~d.has_tramadol]))
+    rows.append(collapsed("S4 tramadol only", d[d.has_tramadol & ~d.has_codeine]))
+    rows.append(collapsed("S5 earliest qualifying prescription in 2015 or later",
+                          d[d.index_date.ge(pd.Timestamp("2015-01-01"))]))
+    rows.append(collapsed("S6 body-only ancestry homogeneity, no flank requirement", body))
+    OUT["sensitivity"] = rows
+
+
+def mask_release(flow, primary, sensitivity, members, universe, core):
+    """Joint disclosure gate across actual overlapping eligibility/contrast cells.
+
+    All calculations and membership sets stay in memory. The shared linear-span
+    checker detects derivable small membership atoms across the flow and every
+    contrast (including PM/UM and mutually-exclusive ingredient analyses).
+    Any hidden source count blanks all dependent estimates for that comparison.
+    Row-level suppression still runs when the tables are saved; this does not
+    replace Jonathan's final approval of cross-table/figure/text release.
+    """
+    masks = {key: universe.isin(ids) for key, ids in members.items()}
+    hidden, counts = core.leak_hidden(masks, np.ones(len(universe), dtype=bool))
+    # A small difference between nested released counts can span more than one
+    # membership atom. Check those direct subtraction pairs explicitly as well.
+    keys = list(members)
+    for small in keys:
+        for large in keys:
+            if (small not in hidden and large not in hidden
+                    and 1 <= counts[large] - counts[small] <= core.hide_max()
+                    and members[small].issubset(members[large])):
+                hidden.add(small)
+    flow = [dict(row) for row in flow]
+    rows = [dict(primary), *map(dict, sensitivity)]
+    for row in flow:
+        key = ("flow", row["step"])
+        if counts[key] != row["participants"]:
+            raise RuntimeError("flow membership count mismatch")
+        if key in hidden:
+            row["participants"] = np.nan
+    for row in rows:
+        label = row["comparison"]
+        withheld = False
+        for col in COUNTS:
+            key = (label, col)
+            if counts[key] != row[col]:
+                raise RuntimeError("contrast membership count mismatch")
+            if key in hidden:
+                row[col] = np.nan
+                withheld = True
+        if withheld:
+            for col in DERIVED:
+                row[col] = np.nan
+            row["note"] = "withheld by joint disclosure review"
+    return pd.DataFrame(flow), pd.DataFrame(rows[:1]), pd.DataFrame(rows[1:])
+
+
+def p_release():
+    """One release pass after the fixed analysis, not during its development or computation."""
+    if not {"flow", "primary", "sensitivity", "members", "universe", "coverage"}.issubset(OUT):
+        raise RuntimeError("analysis incomplete; no numeric release")
+    flow, primary, sens = mask_release(OUT["flow"], OUT["primary"], OUT["sensitivity"],
+                                      OUT["members"], OUT["universe"], C)
+    C.show("4", "Eligibility flow (PROTOCOL section 5), and the denominator", flow, counts=["participants"],
+           note="The denominator is the triple intersection of genotyped, ancestry-callable and prescribed. "
+                "No imputation or selection weighting. A blank is withheld by joint disclosure review.")
+    C.show("5", "PRIMARY: proportion with a CYP2D6 PM/UM phenotype, by locus AFR ancestry dosage",
+           primary, counts=COUNTS, deps=DERIVED,
+           partitions=[("n_group1", "avoid_group1"), ("n_group0", "avoid_group0")],
+           note="A descriptive PREVALENCE DIFFERENCE in percentage points, not a risk or causal effect. "
+                "95% Wilson group intervals, Newcombe hybrid-score difference interval. No p-value. "
+                "Group 1 is one or two African-ancestry chromosomes AT THIS LOCUS, not the ancestry of a star allele.")
+    C.show("6", "All prespecified sensitivity analyses S1-S6 (PROTOCOL section 10)", sens,
            counts=COUNTS, deps=DERIVED,
            partitions=[("n_group1", "avoid_group1"), ("n_group0", "avoid_group0")],
-           note="Fixed before any data were seen, and reported whether or not they agree with the primary "
-                "analysis. S1 is the three-level dose, which is the more informative description when the data "
-                "support it; collapsing in table 5 is a sparsity concession. S2 separates PM from UM, which are "
-                "opposite metabolic phenotypes sharing one recommendation, so a difference between their ancestry "
-                "patterns would be hidden by collapsing them.")
-    C.show("7", "Sensitivity analyses specified but NOT run by this cell", pd.DataFrame([
-        {"id": "S3", "analysis": "restricted to >= 2 distinct EHR visit dates", "needs": "the visit table"},
-        {"id": "S4", "analysis": "codeine-only and tramadol-only opportunities", "needs": "per-ingredient IDs"},
-        {"id": "S5", "analysis": "index year >= 2015", "needs": "the index date per participant"},
-        {"id": "S6", "analysis": "ancestry homogeneity over the gene body only, no flank requirement",
-         "needs": "a second ancestry read with the flank check relaxed"}]), counts=[],
-        note="Named rather than quietly omitted. Each needs one input this cell does not currently build, and "
-             "each is a small, bounded addition once the gate has returned CONTINUE_TO_PROTOCOL and the primary "
-             "analysis has been read. Adding them is not a protocol deviation; dropping them would be.")
+           note="All comparisons fixed in advance, regardless of whether they agree with the primary. "
+                "S4 excludes people with both ingredients; S5 uses the first recorded qualifying start. "
+                "S6 reuses the same markers but drops the flank requirement. "
+                "Sparse comparisons are not estimated; blank cells can be withheld by joint disclosure review.")
+    cov = OUT["coverage"]
+    C.show("7", "RxNorm expansion and observed concept coverage", pd.DataFrame([
+        {"ingredient": drug, "expanded_concepts": cov[drug+"_concepts"], "observed_concepts": cov[drug+"_used"]}
+        for drug in ("codeine", "tramadol")]), counts=[],
+        note="These are concept counts, not people or prescriptions. Both roots and their descendants are included.")
+    # The release artifact has no person-level identifiers. All other internal
+    # inputs remain in the Workbench; don't print or save the membership sets.
+    for key in ("members", "universe", "cohort", "body_cohort"):
+        OUT.pop(key, None)
 
 
 def p_limits():
@@ -335,9 +382,18 @@ def run():
         C.end()
         return
     C.part("3 cohort and denominator", lambda: p_cohort(mg))
+    if getattr(C, "STATE", {}).get("failed"):
+        print("STOPPED: cohort incomplete; no numeric release. Debug inside the Workbench.")
+        C.end()
+        return
     C.part("4 primary estimand", p_primary)
     C.part("5 pre-specified sensitivity analyses", p_sensitivity)
-    C.part("6 limitations", p_limits)
+    if getattr(C, "STATE", {}).get("failed") or not {"primary", "sensitivity"}.issubset(OUT):
+        print("STOPPED: analysis incomplete; no numeric release. Debug inside the Workbench.")
+        C.end()
+        return
+    C.part("6 final joint disclosure review", p_release)
+    C.part("7 limitations", p_limits)
     print("\nDESCRIPTIVE RESULT ONLY. No causal, predictive or clinical-decision claim follows from any table "
           "above. No star allele is attributed to a chromosome of any ancestry. No statement is made about "
           "calling accuracy, about dispensing or ingestion, or about whether any prescription was appropriate.")

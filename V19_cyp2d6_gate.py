@@ -20,6 +20,8 @@ import pandas as pd
 # 1-based inclusive NCBI primary assembly gene body, not CYP2D7 or patch loci.
 CHROM, START, END = "chr22", 42126499, 42130810
 FLANK_MAX = 10000
+MARKER_CHUNK_BP = 4000  # bounded, non-overlapping indexed reads; never a whole chromosome
+CDR_CUTOFF = "2025-01-01"
 MIN_AVOID_TOTAL, MIN_AVOID_GROUP, MIN_OTHER_GROUP = 500, 200, 200
 GROUPS = ("afr", "amr", "eas", "eur", "sas")
 PHENOTYPES = {"poor metabolizer": "PM", "intermediate metabolizer": "IM",
@@ -47,7 +49,7 @@ def score_code(value):
     return "PM" if v == 0 else "IM" if v < 1.25 else "NM" if v <= 2.25 else "UM"
 
 
-def eligible_calls(t):
+def eligible_calls(t, include_phenotype=False):
     """One valid call/person; restrict PASS and phenotype-score coherence.
     An unavailable, discordant or indeterminate call is ineligible, not neutral.
     CYP2D6 copy number may be zero; reject invalid or noninteger values.
@@ -69,8 +71,11 @@ def eligible_calls(t):
           & code.notna() & code.eq(as_code)
           & np.isfinite(cn) & cn.ge(0) & cn.mod(1).eq(0)
           & ~geno.isin({"", "unknown", "na", "n/a", "none", "nan", ".", "indeterminate"}))
-    return pd.DataFrame({"person_id": d.loc[ok, "person_id"],
-                         "avoid": code.loc[ok].isin({"PM", "UM"})}).reset_index(drop=True)
+    out = pd.DataFrame({"person_id": d.loc[ok, "person_id"],
+                        "avoid": code.loc[ok].isin({"PM", "UM"})})
+    if include_phenotype:
+        out["pheno"] = code.loc[ok]
+    return out.reset_index(drop=True)
 
 
 def local_pairs(record, n_samples, valid_codes):
@@ -101,10 +106,11 @@ def local_pairs(record, n_samples, valid_codes):
     return mapped[ix]
 
 
-def local_ancestry(F, rel):
+def local_ancestry_frames(F, rel):
     """Require distinct bracketing markers within 10kb of gene bounds.
     Compare both ancestry labels, not just AFR dose, throughout the gene
     and at both flanks. Require at least one marker inside the gene.
+    Returns primary and body-only (S6) frames from the same in-memory marker read.
     """
     vcf = f"{rel['lai']}/local/{CHROM}.anc.vcf.gz"
     size = F.object_size(vcf)
@@ -121,7 +127,13 @@ def local_ancestry(F, rel):
     body_ref = None
     body_ok = np.ones(len(samples), dtype=bool)
     seen_pos = set()
-    for r in F.fetch(vcf, CHROM, START-FLANK_MAX, END+FLANK_MAX, size, max_records=200):
+    def markers():
+        lo, hi = START-FLANK_MAX, END+FLANK_MAX
+        for beg in range(lo, hi+1, MARKER_CHUNK_BP):
+            yield from F.fetch(vcf, CHROM, beg, min(beg+MARKER_CHUNK_BP-1, hi),
+                               size, max_records=200)
+
+    for r in markers():
         if len(r[3]) != 1 or len(r[4]) != 1 or r[3] not in "ACGT" or r[4] not in "ACGT":
             continue
         pos = int(r[1])
@@ -145,9 +157,16 @@ def local_ancestry(F, rel):
     r = local_pairs(right, len(samples), set(codes))
     good = body_ok & (l >= 0).all(axis=1) & (r >= 0).all(axis=1)
     good &= (l == r).all(axis=1) & (l == body_ref).all(axis=1)
-    dose = (l == afr).sum(axis=1)
-    return pd.DataFrame({"person_id": np.array(samples, dtype=str)[good],
-                         "afr_copy": dose[good]})
+    dose = (body_ref == afr).sum(axis=1)
+    def frame(keep):
+        return pd.DataFrame({"person_id": np.array(samples, dtype=str)[keep],
+                             "afr_copy": dose[keep]})
+    return frame(good), frame(body_ok)
+
+
+def local_ancestry(F, rel):
+    """Preliminary gate compatibility: only the strict primary frame."""
+    return local_ancestry_frames(F, rel)[0]
 
 
 def gate(calls, la, observed_ids):
@@ -193,11 +212,8 @@ def release_info(C, W, F):
     return {"aux": aux, "lai": lai, "root": root}
 
 
-def observed_opioid_ids(C, max_gib):
-    """Resolve both RxNorm ingredients explicitly in current CDR.
-    Return unique IDs for recorded codeine or tramadol (alone or in descendant products).
-    This is exposure documentation, not dispensing, adherence, indication or a known prescribing decision.
-    """
+def ingredient_roots(C, max_gib):
+    """Resolve the two ingredients once in the current CDR, never guess."""
     roots = C.q("""
 SELECT concept_id, LOWER(concept_name) AS ingredient
 FROM `{CDR}.concept`
@@ -208,6 +224,12 @@ WHERE vocabulary_id = 'RxNorm' AND concept_class_id = 'Ingredient'
     if (set(roots.ingredient) != {"codeine", "tramadol"}
             or roots.ingredient.duplicated().any() or roots.concept_id.duplicated().any()):
         raise ValueError("ingredient roots unresolved")
+    return roots
+
+
+def observed_opioid_ids(C, max_gib):
+    """ID-only path for the standalone categorical feasibility cell."""
+    roots = ingredient_roots(C, max_gib)
     rx = C.q("""
 WITH drug_set AS (
   SELECT DISTINCT descendant_concept_id AS concept_id
@@ -218,14 +240,104 @@ WITH drug_set AS (
 SELECT DISTINCT CAST(d.person_id AS STRING) AS person_id
 FROM `{CDR}.drug_exposure` d JOIN drug_set k ON k.concept_id=d.drug_concept_id
 WHERE d.person_id IS NOT NULL AND d.drug_exposure_start_date IS NOT NULL
+  AND d.drug_exposure_start_date <= DATE '2025-01-01'
 """, [C.A("roots", "INT64", roots.concept_id.tolist())],
         "CYP2D6 opioid recorded exposure", max_gib=max_gib)
     return set(rx.person_id.astype(str).str.strip())
 
 
-def run_cell(run_control=None):
+def observed_opioid_records(C, max_gib):
+    """One row per recorded opioid opportunity participant, internal only.
+
+    Resolve each ingredient independently; multi-ingredient products can meet
+    both flags. S4 is mutually exclusive over the observed period, not selected
+    by earliest/latest drug. S3 counts distinct visit dates (not visits); S5
+    uses the earliest qualifying opioid start. All dates obey the CDR cutoff.
+    No identifier, date, visit count or raw row is returned by the public cell.
+    """
+    roots = ingredient_roots(C, max_gib)
+    ids = roots.set_index("ingredient")["concept_id"].to_dict()
+    r = C.q("""
+WITH roots AS (
+  SELECT @codeine AS root, 'codeine' AS ingredient
+  UNION ALL SELECT @tramadol, 'tramadol'
+), drug_set AS (
+  SELECT DISTINCT r.ingredient, a.descendant_concept_id AS concept_id
+  FROM roots r JOIN `{CDR}.concept_ancestor` a ON a.ancestor_concept_id=r.root
+  UNION DISTINCT SELECT ingredient, root FROM roots
+), observations AS (
+  SELECT DISTINCT d.person_id, k.ingredient, k.concept_id,
+                  d.drug_exposure_start_date AS rx_date
+  FROM `{CDR}.drug_exposure` d JOIN drug_set k ON k.concept_id=d.drug_concept_id
+  WHERE d.person_id IS NOT NULL AND d.drug_exposure_start_date IS NOT NULL
+    AND d.drug_exposure_start_date <= DATE '2025-01-01'
+), people AS (
+  SELECT person_id, MIN(rx_date) AS index_date,
+         COUNTIF(ingredient='codeine') > 0 AS has_codeine,
+         COUNTIF(ingredient='tramadol') > 0 AS has_tramadol
+  FROM observations GROUP BY person_id
+), visit_dates AS (
+  SELECT v.person_id, COUNT(DISTINCT v.visit_start_date) AS distinct_visit_dates
+  FROM `{CDR}.visit_occurrence` v JOIN people p USING(person_id)
+  WHERE v.visit_start_date IS NOT NULL AND v.visit_start_date <= DATE '2025-01-01'
+  GROUP BY v.person_id
+), expanded AS (
+  SELECT COUNTIF(ingredient='codeine') AS codeine_concepts,
+         COUNTIF(ingredient='tramadol') AS tramadol_concepts FROM drug_set
+), used AS (
+  SELECT COUNT(DISTINCT IF(ingredient='codeine',concept_id,NULL)) AS codeine_used,
+         COUNT(DISTINCT IF(ingredient='tramadol',concept_id,NULL)) AS tramadol_used FROM observations
+)
+SELECT CAST(p.person_id AS STRING) AS person_id, p.index_date,
+       p.has_codeine,p.has_tramadol,
+       COALESCE(v.distinct_visit_dates,0) AS distinct_visit_dates,
+       e.codeine_concepts,e.tramadol_concepts,u.codeine_used,u.tramadol_used
+FROM people p LEFT JOIN visit_dates v USING(person_id)
+CROSS JOIN expanded e CROSS JOIN used u
+""", [C.S("codeine", "INT64", int(ids["codeine"])),
+        C.S("tramadol", "INT64", int(ids["tramadol"]))],
+        "CYP2D6 opioid and visit sensitivity inputs", max_gib=max_gib)
+    fields = ("person_id", "index_date", "has_codeine", "has_tramadol", "distinct_visit_dates",
+              "codeine_concepts", "tramadol_concepts", "codeine_used", "tramadol_used")
+    if not set(fields).issubset(r.columns):
+        raise ValueError("opioid sensitivity schema")
+    r = r.loc[:, list(fields)].copy()
+    r["person_id"] = r.person_id.astype(str).str.strip()
+    if r.person_id.eq("").any() or r.person_id.duplicated().any():
+        raise ValueError("nonunique opioid key")
+    r["index_date"] = pd.to_datetime(r.index_date, errors="coerce")
+    if r.index_date.isna().any() or (r.index_date > pd.Timestamp(CDR_CUTOFF)).any():
+        raise ValueError("invalid opioid date")
+    for col in ("has_codeine", "has_tramadol"):
+        if r[col].isna().any() or not r[col].isin((True, False)).all():
+            raise ValueError("invalid opioid flag")
+        r[col] = r[col].astype(bool)
+    if (~(r.has_codeine | r.has_tramadol)).any():
+        raise ValueError("no qualifying ingredient")
+    v = pd.to_numeric(r.distinct_visit_dates, errors="coerce")
+    if v.isna().any() or v.lt(0).any() or v.mod(1).ne(0).any():
+        raise ValueError("invalid visit-day count")
+    r["distinct_visit_dates"] = v.astype(int)
+    concept_fields = fields[-4:]
+    coverage = {}
+    for col in concept_fields:
+        num = pd.to_numeric(r[col], errors="coerce")
+        if num.isna().any() or num.lt(0).any() or num.mod(1).ne(0).any() or num.nunique() > 1:
+            raise ValueError("invalid concept metadata")
+        coverage[col] = int(num.iloc[0]) if len(num) else None
+    if len(r) and (coverage["codeine_concepts"] < 1 or coverage["tramadol_concepts"] < 1 or
+                   coverage["codeine_used"] > coverage["codeine_concepts"] or
+                   coverage["tramadol_used"] > coverage["tramadol_concepts"]):
+        raise ValueError("concept metadata inconsistent")
+    return r.drop(columns=list(concept_fields)), coverage
+
+
+def run_cell(run_control=None, _analysis_inputs=None):
     """Return only a fixed categorical result; no row-level output or count logs.
     Uses the same repo readers as V19/V37. All work is performed inside Workbench.
+    The optional private in-process receiver is used only by V19A, on GO, so
+    the analysis can reuse exactly the inputs the gate validated without a
+    second database or genomic read. Nothing is written or printed from it.
     """
     import aou_core as C
     import wbres as W
@@ -240,6 +352,8 @@ def run_cell(run_control=None):
     C.begin("V19G", "CYP2D6–codeine/tramadol categorical feasibility")
     stage = "RELEASE"
     status = "INCONCLUSIVE_RELEASE"
+    if _analysis_inputs is not None:
+        _analysis_inputs.clear()
     try:
         max_gib = (run_control or {}).get("max_gib", 120)
         # Discard console data-dependent logs from helper queries. On failure
@@ -251,13 +365,25 @@ def run_cell(run_control=None):
             f = cat.loc[(cat.gene == "CYP2D6") & (cat.folder == "high_concordance")]
             if len(f) != 1:
                 raise ValueError("CYP2D6 release not unique")
-            calls = eligible_calls(Q.read_calls(f.iloc[0].uri))
+            raw = Q.read_calls(f.iloc[0].uri)
+            calls = eligible_calls(raw, include_phenotype=_analysis_inputs is not None)
+            del raw
             stage = "LOCAL_ANCESTRY"
-            la = local_ancestry(F, rel)
+            if _analysis_inputs is None:
+                la = local_ancestry(F, rel)
+            else:
+                la, body = local_ancestry_frames(F, rel)
             stage = "RECORDED_OPIOID"
-            observed = observed_opioid_ids(C, max_gib)
+            if _analysis_inputs is None:
+                observed = observed_opioid_ids(C, max_gib)
+            else:
+                records, coverage = observed_opioid_records(C, max_gib)
+                observed = set(records.person_id)
             stage = "LINKAGE"
             status = gate(calls, la, observed)
+            if status == RESULT_GO and _analysis_inputs is not None:
+                _analysis_inputs.update(calls=calls, la=la, body=body,
+                                        records=records, coverage=coverage)
     except Exception:
         status = "INCONCLUSIVE_" + stage
     C.show("1", "CYP2D6 opioid local ancestry feasibility", pd.DataFrame([{"decision": status}]),

@@ -202,8 +202,8 @@ class TestGateContingency(unittest.TestCase):
     def test_go_decision_reaches_the_counting_parts(self):
         reached = []
         ns = load_cell()
-        ns["OUT"] = {"gate": G.RESULT_GO, "coord_ok": True}
-        for p in ("p_coordinates", "p_cohort", "p_primary", "p_sensitivity", "p_limits"):
+        ns["OUT"] = {"gate": G.RESULT_GO, "coord_ok": True, "primary": {}, "sensitivity": []}
+        for p in ("p_coordinates", "p_cohort", "p_primary", "p_sensitivity", "p_release", "p_limits"):
             ns[p] = (lambda n: (lambda *a, **k: reached.append(n)))(p)
         ns["p_gate"] = lambda: None
         with open(os.path.join(REPO, "V19A_cyp2d6_opportunity.py")) as fh:
@@ -225,7 +225,7 @@ class TestGateContingency(unittest.TestCase):
         ns["globals"] = lambda: {"RUN_CONTROL": {}}
         exec(run_src, ns)
         ns["run"]()
-        self.assertEqual(reached, ["p_coordinates", "p_cohort", "p_primary", "p_sensitivity", "p_limits"])
+        self.assertEqual(reached, ["p_coordinates", "p_cohort", "p_primary", "p_sensitivity", "p_release", "p_limits"])
 
     def test_a_failed_coordinate_check_stops_the_analysis(self):
         reached = []
@@ -288,7 +288,7 @@ class TestOneGuardedRun(unittest.TestCase):
                 RESULT_GO, RESULT_HOLD = G.RESULT_GO, G.RESULT_HOLD
 
                 @staticmethod
-                def run_cell(rc):
+                def run_cell(rc, _analysis_inputs=None):
                     C.STATE.update(cell="V19G", t0=99.0, tables=[])      # what C.begin() does
                     C.STATE["tables"].append("V19G.1 decision")
                     return G.RESULT_GO
@@ -314,7 +314,7 @@ class TestOneGuardedRun(unittest.TestCase):
 
             class Boom:
                 @staticmethod
-                def run_cell(rc):
+                def run_cell(rc, _analysis_inputs=None):
                     C.STATE.update(cell="V19G", tables=[])
                     raise RuntimeError("gate blew up")
 
@@ -325,6 +325,105 @@ class TestOneGuardedRun(unittest.TestCase):
             self.assertEqual(C.STATE["cell"], "V19A")
         finally:
             C.STATE.update(**saved)
+
+
+class TestAllSensitivities(unittest.TestCase):
+    def setUp(self):
+        self.ns = load_cell()
+        # Build only synthetic records, with a body-only participant and all three
+        # dosage strata. The two ingredient-specific subsets exclude dual users.
+        d = pd.DataFrame({
+            "person_id": ["fakeA", "fakeB", "fakeC", "fakeD", "fakeE", "fakeF", "fakeG"],
+            "afr_copy": [0, 1, 2, 0, 1, 0, 1],
+            "avoid": [True, True, False, False, False, True, True],
+            "pheno": ["PM", "UM", "NM", "IM", "NM", "UM", "PM"],
+            "index_date": pd.to_datetime(["2014-12-31", "2015-01-01", "2020-01-01",
+                                           "2010-01-01", "2017-01-01", "2023-01-01", "2014-01-01"]),
+            "has_codeine": [True, True, False, True, False, False, True],
+            "has_tramadol": [False, True, True, False, True, True, False],
+            "distinct_visit_dates": [2, 2, 1, 1, 2, 0, 3]})
+        self.ns["OUT"] = {"cohort":d.iloc[:6].copy(), "body_cohort":d.copy()}
+        self.ns["p_primary"]()
+        self.ns["p_sensitivity"]()
+
+    def test_all_pre_specified_rows_and_denominators(self):
+        rows = self.ns["OUT"]["sensitivity"]
+        self.assertEqual(len(rows), 9)
+        self.assertEqual([row["comparison"].split()[0] for row in rows],
+                         ["S1","S1","S2","S2","S3","S4","S4","S5","S6"])
+        # S3 distinct visits: only fakeB and fakeE in group1, fakeA in group0.
+        self.assertEqual((rows[4]["n_group1"],rows[4]["n_group0"]), (2,1))
+        # S4 excludes dual ingredient participants, so fakeB is neither contrast.
+        self.assertEqual((rows[5]["n_group1"],rows[5]["n_group0"]), (0,2))
+        self.assertEqual((rows[6]["n_group1"],rows[6]["n_group0"]), (2,1))
+        # S5 first recorded start Jan 1, 2015 qualifies; earlier dates do not.
+        self.assertEqual((rows[7]["n_group1"],rows[7]["n_group0"]), (3,1))
+        self.assertEqual((rows[8]["n_group1"],rows[8]["n_group0"]), (4,3))
+        self.assertEqual((self.ns["OUT"]["primary"]["n_group1"],
+                          self.ns["OUT"]["primary"]["n_group0"]), (3,3))
+        self.assertEqual(rows[2]["avoid_group0"], 1)  # PM separately
+        self.assertEqual(rows[3]["avoid_group1"], 1)  # UM separately
+
+    def test_incomplete_sensitivity_inputs_fail_closed(self):
+        self.ns["OUT"]["cohort"] = self.ns["OUT"]["cohort"].drop(columns="index_date")
+        with self.assertRaises(RuntimeError):
+            self.ns["p_sensitivity"]()
+
+    def test_one_complete_run_uses_gate_inputs_and_releases_all_sensitivities(self):
+        import aou_core as C
+        from types import SimpleNamespace
+        ns = load_cell()
+        calls, la, records = [], [], []
+        for group, avoid, n in [(0,True,250),(1,True,250),(0,False,270),(2,False,270)]:
+            for j in range(n):
+                who = "synth-%d" % len(calls)
+                calls.append((who,avoid,"PM" if avoid and j%2 else "UM" if avoid else "NM"))
+                la.append((who,group))
+                records.append((who,pd.Timestamp("2016-01-01" if j%2 else "2014-01-01"),
+                                j%3 != 0, j%3 != 1, 2 if j%2 else 1))
+        cc = pd.DataFrame(calls,columns=["person_id","avoid","pheno"])
+        aa = pd.DataFrame(la,columns=["person_id","afr_copy"])
+        rr = pd.DataFrame(records,columns=["person_id","index_date","has_codeine","has_tramadol","distinct_visit_dates"])
+        ns["OUT"] = {"inputs":{"calls":cc, "la":aa, "body":aa.copy(), "records":rr,
+                                "coverage":{"codeine_concepts":3,"codeine_used":2,
+                                            "tramadol_concepts":3,"tramadol_used":2}}}
+        seen = {}
+        def show(tid,title,df,counts=None,partitions=None,deps=None,note=None):
+            seen[tid] = C.suppress(df, counts=counts, partitions=partitions, deps=deps)
+        ns["C"] = SimpleNamespace(leak_hidden=C.leak_hidden,hide_max=C.hide_max,show=show)
+        ns["p_cohort"](10)  # No query interface exists on this test core.
+        self.assertNotIn("inputs",ns["OUT"])
+        ns["p_primary"]()
+        ns["p_sensitivity"]()
+        self.assertEqual(seen,{})
+        ns["p_release"]()
+        self.assertEqual(set(seen),{"4","5","6","7"})
+        self.assertEqual(len(seen["6"]),9)
+        self.assertFalse(any("person_id" in t.columns for t in seen.values()))
+        self.assertNotIn("members",ns["OUT"])
+        self.assertNotIn("cohort",ns["OUT"])
+
+    def test_joint_release_masks_derived_small_overlap(self):
+        import aou_core as C
+        ns = load_cell()
+        # Individually large counts. Subtracting the primary denominator from
+        # the S3 restricted denominator would reveal a 12-person exclusion.
+        universe = pd.Index([f"synth-{i}" for i in range(600)])
+        d = pd.DataFrame({"person_id": universe, "afr_copy": [0]*300+[1]*300,
+                          "avoid": [True]*100+[False]*200+[True]*100+[False]*200})
+        ns["OUT"] = {}
+        p = ns["collapsed"]("primary", d)
+        restricted = d.iloc[list(range(300))+list(range(312,600))]
+        q = ns["collapsed"]("S3", restricted)
+        f = [{"step":"all", "participants":len(d)}]
+        ns["OUT"]["members"][("flow", "all")] = set(d.person_id)
+        flow, primary, sensitivity = ns["mask_release"](f,p,[q],ns["OUT"]["members"],universe,C)
+        self.assertTrue(pd.isna(primary.loc[0,"n_group1"]) or
+                        pd.isna(sensitivity.loc[0,"n_group1"]))
+        for frame in (primary,sensitivity):
+            if frame[list(ns["COUNTS"])].isna().any(axis=1).iloc[0]:
+                self.assertTrue(frame[list(ns["DERIVED"])].isna().all(axis=1).iloc[0])
+        self.assertNotIn("person_id", list(primary.columns))
 
 
 class TestNoParticipantData(unittest.TestCase):
