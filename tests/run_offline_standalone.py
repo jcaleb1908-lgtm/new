@@ -543,7 +543,9 @@ assert not fails, f"parts failed: {fails}"
 # that is meant to cost nothing, and the point of running it first in a new workspace.
 assert not ISSUED.get("P00C_capability"), (
     f"the capability cell queried the CDR: {ISSUED.get('P00C_capability')}")
-assert all(ISSUED.get(c) for c in CELLS if c != "P00C_capability"), (
+# V10 is a retired cell that only points to topics/10-zoster-phn/code/RUN_Z10.py: it must stay query-free.
+assert not ISSUED.get("V10_zoster_phn"), f"the retired V10 stub queried the CDR: {ISSUED.get('V10_zoster_phn')}"
+assert all(ISSUED.get(c) for c in CELLS if c not in ("P00C_capability", "V10_zoster_phn")), (
     "a cell issued no query at all, so it cannot have extracted anything")
 assert not leaked, f"a cell queried the measurement table without needing it: {leaked}"
 print("\nSTANDALONE OFFLINE TEST PASSED: every cell extracted what it needed with no prior state,")

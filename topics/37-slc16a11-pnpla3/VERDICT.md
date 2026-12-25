@@ -1,75 +1,16 @@
-# VERDICT — SLC16A11 and PNPLA3 on type 2 diabetes and MASLD
-Source of this verdict: ChatGPT 6.2 Sol High and Gemini Neon, driven in Jonathan's Chrome on 2026-12-24, plus a web novelty search.
-NOT verified against the CDR. The Workbench counts decide.
+# Topic 37 — DRAFT / conditional exploratory only (2026-12-25)
 
-CAN WE DO IT: Yes. Large Hispanic/Latino WGS cohort, well-captured T2D, lab-backed MASLD, no scarce modality.
-IS IT WORTH IT: Probably, if framed as SLC16A11's independent contribution after conditioning on PNPLA3.
-WHY: Both models kept it, and it is the only candidate with no modality bottleneck at all. The risk is that it is a dressed-up replication rather than a new question.
-NEXT: Third job, and possibly the safest of the three to actually finish.
+The original broad question was narrowed to the prespecified association of SLC16A11 risk haplotypes and PNPLA3 with a
+recorded liver-disease phenotype, subject to genotype/ancestry/relatedness provenance and precision. Earlier feasibility
+and technical diagnostics included a reader failure, not evidence that phase was unavailable; the dense read was repaired
+to resolve each exact SNP. No prior numerical output belongs in Git. Prior outcome access must be documented honestly
+before lock or protocol approval.
 
-CODE: `V37_slc16a11_counts.py` at the repo root, run with `STAGE = "topic"` and `TOPIC = "37"` in RUN_PM_IN_WORKBENCH.py. It is a counting cell: it prints the numbers and the conditions for abandoning this topic, and fits nothing. Tested offline only, against synthetic data.
+The current implementation is **unapproved, exploratory and Workbench-internal only**. Read `PROTOCOL.md` and
+`RUN-GUIDE.md`. Investigator personally reviews the exact draft version before any conditional fit. Asset, genotype,
+ancestry, case-definition, relationship, adjusted-design and precision gates can only stop; never change a question or
+threshold to overcome failure. No numeric egress before a separately approved final protocol and independent review of
+all tables, figures, text and earlier releases. Synthetic tests do not establish real-data feasibility or results.
 
-## First real run, 2026-12-24 (CDR v9 `C2025Q4R6`, UTI workspace)
-
-Ran, and decided: **ABANDON.** No local-ancestry dataset, and global ancestry cannot stand in for the
-primary analysis. The case side is ample: 33,312 people have two liver-disease codes 30 or more days apart, 7,563
-have cirrhosis or its complications, and 14,292 have liver disease and diabetes together. SLC16A11 also needs phase
-for its five-SNP haplotype, which `cb_variant_to_person` does not carry. What is left without local ancestry is two
-replications, one of them already published in All of Us.
-
-## Unparked for the genomics workspace, 2026-12-25
-
-The ABANDON above was right for RUTI and is **not** a drop. Two things changed:
-
-1. **The asset exists, and not as a workspace upload.** The v9 FLARE local-ancestry release sits in the shared
-   Controlled Tier data bucket, `gs://vwb-aou-datasets-controlled/v9/wgs/short_read/snpindel/aux/
-   local_ancestry_inference/v9/`, as `local/chr1..chr22.anc.vcf.gz` with `.tbi` indexes, `global/chrN.global.anc.gz`,
-   `sample_ids.txt` and `ancestry_groups.tsv`. chr17 (SLC16A11) and chr22 (PNPLA3) are both there. It covers 329,756
-   putatively admixed samples, not the whole 747,029-person CDR, so the denominator for this topic is that release,
-   and the funnel has to show it. Whether *this* workspace has the bucket attached is the one open question, and it
-   is a free check: step 1 of the run. `reference/AOU_V9_LOCAL_ANCESTRY.md` has the layout, the ancestry codes and
-   the cohort size, read off the release's own `readme.txt`; it also records that the bucket comes as a REFERENCED
-   workspace resource mounted at `~/workspace/vwb-aou-datasets-controlled-v9`. `find_aux` tries the mounts before
-   any `gs://` path, so where that mount exists the cell finds the release itself and makes no requester-pays call.
-2. **Phase is no longer missing.** FLARE's output VCF carries the phased input genotypes *and* the per-haplotype
-   ancestry calls (`AN1`/`AN2`) in the same record, so GT and ancestry are on the same chromosome by construction -
-   the thing `cb_variant_to_person` cannot give. `code/flare37.py` reads those files directly through their tabix
-   index with HTTP range requests: no Hail, no Dataproc, no pysam, no copy of a 121 GiB file. A gene window is a few
-   MB and a few seconds.
-
-So the cell is now counts **and** genomics: five-SNP haplotype per person, conditional on PNPLA3 rs738409, with the
-local ancestry of the risk haplotype itself. `classify` is not decoration - in the phased HGDP+1000G panel the
-five-SNP haplotype is 25.2% of AMR haplotypes but the two-SNP (D127G+L187L only) pattern is 39.7% of AFR ones, so a
-caller that ignored the three haplotype-specific SNPs would invent the exposure in African-ancestry haplotypes. Table
-11 keeps that pattern as the negative control.
-
-Tested offline against a hand-built BGZF+tabix fixture (`code/test_synthetic.py`), and the reader checked against
-pysam on a real 17 GB public gnomAD VCF (`tests/real_pysam_check.py`): same records, same counts, and the
-end-of-chromosome window that used to return HTTP 416 now reads clean. Still never run against All of Us data.
-
-## First real run in workspace 37, 2026-12-25 (CDR v9 `C2025Q4R6`, billing project `wb-strong-pumpkin-9374`)
-
-Ran. Gate **GO**, release read through `gcloud storage` from the bucket, and most of the study's assumptions are
-now facts rather than hopes:
-
-- **329,756** sample IDs in the chr17 file, **329,756** of them present in the CDR's person table: share **1.000**.
-  chr17 and chr22 hold the same samples in the same order.
-- The ancestry codes read from `ancestry_groups.tsv` agree with the VCF's own `##ANCESTRY` line.
-- Table 7 reproduced the reference-panel pattern on real data: `five_snp` 40,469 in AMR against 2,907 in EUR and
-  <=20 in AFR, while `two_snp` is 64,477 in AFR against 70 in AMR. The negative control behaved exactly as the
-  phased HGDP+1000G panel predicted, which is the strongest evidence yet that `classify` is calling what it claims.
-- Liver cases 33,312, cirrhosis 7,563, liver and diabetes together 14,292 - identical to RUTI, so the extraction is
-  stable across workspaces.
-
-**And it stopped, for a reason worth recording.** The FLARE release is a *thinned marker set*: only 4 sites in
-SLC16A11's 1.2 kb, with P443T, G340S and **rs738409 absent entirely**. The PNPLA3 column of the funnel was 0, so
-the conditional analysis - the only novel part of this topic - had nothing to condition on. The `five_snp` count
-above is therefore a three-SNP call (V113I plus the two shared), not the five-SNP haplotype.
-
-The fix was in the same `aux` folder: `phasing/chrN.aou.v9.phased.filtered.vcf.bgz` with `.tbi`, full density and
-phased, all 22 autosomes. Genotypes and phase now come from there and only the ancestry from FLARE, which raises
-the question that decides the study: **is haplotype 1 of the phased callset haplotype 1 of FLARE?** If not, every
-ancestry is attached to the wrong chromosome and both files stay internally consistent while the answer is noise.
-Table 6b measures it at the sites the two files share and the cell refuses to count anything below 0.99 agreement.
-The synthetic suite writes a deliberately swapped callset to prove that gate bites (agreement falls to 0.67, and
-the cell stops after 9 tables).
+Source: PR #28, current reviewed code and amendments. Historical technical details are retained in existing Git history;
+this current verdict does not copy Workbench outputs and supersedes older run commands.

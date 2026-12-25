@@ -277,6 +277,72 @@ def fetch(vcf, chrom, beg, end, size=None, max_records=200):
             yield [x.decode() for x in f[:9]] + [f[9] if len(f) > 9 else b""]
 
 
+def gt_pairs(record, n_samples):
+    """A bi-allelic record -> int8 [2, n_samples] of 0/1 per haplotype, -1 where missing, unphased or not 0/1.
+
+    For flanking markers there is no risk allele to name, so this reads the genotype as the file writes it. A
+    record with more than one ALT returns all -1: two files can split a multi-allelic site differently, and an
+    allele index does not mean the same thing in both."""
+    keys = record[8].split(":")
+    if "GT" not in keys:
+        return np.full((2, n_samples), -1, dtype=np.int8)
+    ig = keys.index("GT")
+    out = np.full((2, n_samples), -1, dtype=np.int8)
+    if "," in record[4]:
+        return out
+    code, uniq = pd.factorize(np.array(record[9].split(b"\t"), dtype=object))
+    if len(code) != n_samples:
+        raise ValueError(f"{len(code):,} sample columns against {n_samples:,} names in the header")
+    table = np.full((len(uniq), 2), -1, dtype=np.int8)
+    for j, cell in enumerate(uniq):
+        gt = cell.decode().rstrip("\r").split(":")[ig].split("|")
+        if len(gt) == 2 and set(gt) <= {"0", "1"}:
+            table[j, 0], table[j, 1] = int(gt[0]), int(gt[1])
+    return table[code].T
+
+
+def flank_positions(lai, chrom, lo, hi, width=200_000, n=6, max_records=900):
+    """Up to n FLARE marker positions on EACH side of (lo, hi), nearest the gene first.
+
+    The flanks are where per-sample phase continuity is tested. FLARE's own file is thinned, so a 200 kb window
+    holds tens of markers rather than thousands, and only their positions are taken here - the genotypes are read
+    one position at a time, from both files, by `phase_agreement`."""
+    vcf = f"{lai}/local/{chrom}.anc.vcf.gz"
+    size = object_size(vcf)
+    up = [int(r[1]) for r in fetch(vcf, chrom, max(1, lo - width), lo - 1, size, max_records=max_records)]
+    dn = [int(r[1]) for r in fetch(vcf, chrom, hi + 1, hi + width, size, max_records=max_records)]
+    return sorted(up)[-n:], sorted(dn)[:n]
+
+
+def phase_agreement(lai, phased_vcf, chrom, positions, samples_f=None, samples_p=None):
+    """Per-sample agreement between the two files' haplotype 1, at the given positions, one point lookup each.
+
+    A position counts for a sample only where BOTH files call it heterozygous 0/1 on the same REF and the same
+    single ALT: a homozygote reads the same whichever way round the haplotypes are written, and a multi-allelic
+    split is not comparable between files. Returns the FLARE sample order with per-sample agree and seen counts,
+    so the caller can judge each sample instead of pooling everyone into one number."""
+    fv = f"{lai}/local/{chrom}.anc.vcf.gz"
+    sz_f, sz_p = object_size(fv), object_size(phased_vcf)
+    sf = np.array(header(fv, sz_f)[1]) if samples_f is None else np.asarray(samples_f)
+    sp = np.array(header(phased_vcf, sz_p)[1]) if samples_p is None else np.asarray(samples_p)
+    who, i_f, i_p = np.intersect1d(sf, sp, return_indices=True)
+    agree = np.zeros(len(who), dtype=np.int32)
+    seen = np.zeros(len(who), dtype=np.int32)
+    used = 0
+    for pos in positions:
+        rf = next(iter(fetch(fv, chrom, pos, pos, sz_f, max_records=4)), None)
+        rp = next(iter(fetch(phased_vcf, chrom, pos, pos, sz_p, max_records=4)), None)
+        if rf is None or rp is None or rf[3] != rp[3] or rf[4] != rp[4] or "," in rf[4]:
+            continue
+        gf, gp = gt_pairs(rf, len(sf))[:, i_f], gt_pairs(rp, len(sp))[:, i_p]
+        het = (gf[0] != gf[1]) & (gf >= 0).all(axis=0) & (gp[0] != gp[1]) & (gp >= 0).all(axis=0)
+        seen += het
+        agree += het & (gf[0] == gp[0])
+        used += 1
+    return {"samples": who, "agree": agree, "seen": seen, "markers_used": used,
+            "markers_offered": len(list(positions))}
+
+
 # ------------------------------------------------------------------------------------------------- FLARE records
 def ancestry_codes(lai, meta):
     """{index: code} from ancestry_groups.tsv, and whether the VCF header's own ##ANCESTRY line agrees with it."""
@@ -290,7 +356,8 @@ def ancestry_codes(lai, meta):
 
 
 def calls(record, alt, n_samples, ancestry=True):
-    """One record -> int8 arrays g1, g2 (1 = the wanted ALT on that haplotype, 0 = not, -1 = missing or unphased) and
+    """One record -> int8 arrays g1, g2 (1 = the wanted ALT, 0 = the REFERENCE allele, 2 = SOME OTHER ALT, -1 =
+    missing or unphased) and
     a1, a2 (ancestry index, -1 = none). Few distinct cells exist, so each distinct text is parsed once.
 
     `ancestry=False` reads a plain phased callset, which carries GT and no ancestry: a1 and a2 come back 0, which
@@ -313,43 +380,65 @@ def calls(record, alt, n_samples, ancestry=True):
         p = cell.decode().rstrip("\r").split(":")
         gt = p[ig].split("|")
         if len(gt) == 2 and "." not in gt:
-            table[j, 0], table[j, 1] = int(gt[0] == want), int(gt[1] == want)
+            # Three states, not two. A haplotype carrying a third allele is NOT the reference haplotype, and
+            # collapsing it to 0 would let `classify` call it `reference` and put it in the unexposed group.
+            for col, al in ((0, gt[0]), (1, gt[1])):
+                table[j, col] = 0 if al == "0" else (1 if al == want else 2)
         for col, i in ((2, i1), (3, i2)):
             if 0 <= i < len(p) and p[i].isdigit():
                 table[j, col] = int(p[i])
     return table[code].T
 
 
-def read_gene(lai, chrom, snps, vcf=None, ancestry=True):
+def read_gene(lai, chrom, snps, vcf=None, ancestry=True, per_site=False, max_records=200):
     """Everything the study needs at one gene: which SNPs the file holds, and per sample the risk allele and the
     ancestry on each of the two haplotypes at each SNP. Arrays are [SNP, haplotype, sample].
 
     `vcf` reads some other phased file instead of the release's own, and `ancestry=False` says that file carries no
     AN1/AN2. That is how this study gets its genotypes: the FLARE release holds only the markers FLARE modelled - in
     v9 that is 4 sites across SLC16A11's 1.2 kb, with P443T, G340S and rs738409 absent (workspace 37, 2026-12-25) -
-    so the genotypes come from `phased/chrN.aou.v9.phased.filtered.vcf.bgz` and only the ancestry from FLARE."""
+    so the genotypes come from `phased/chrN.aou.v9.phased.filtered.vcf.bgz` and only the ancestry from FLARE.
+
+    `per_site` reads each SNP's own position instead of one window spanning them all, and a dense file needs it.
+    SLC16A11's five SNPs span 1,244 bp; in a thinned FLARE file that window is 4 records, but in the full-density
+    phased callset it is hundreds, every one of them a line per 329,756 samples. One window would either breach
+    `max_records` or pull ~160 MB to use five records of it (workspace 37, 2026-12-25: the window read raised, the
+    cell caught it, and all five SNPs reported absent). Five point lookups read five records' bytes."""
     vcf = vcf or f"{lai}/local/{chrom}.anc.vcf.gz"
     size = object_size(vcf)
     meta, samples = header(vcf, size)
     codes, agree = ancestry_codes(lai, meta) if ancestry else ({}, None)
     pos = {s[1]: s for s in snps}
     found, g, a, sites = {}, [], [], 0
-    for r in fetch(vcf, chrom, min(pos), max(pos), size):
-        sites += 1
-        s = pos.get(int(r[1]))
-        if s is None or r[3] != s[2] or s[3] not in r[4].split(",") or s[0] in found:
-            continue
-        g1, g2, a1, a2 = calls(r, s[3], len(samples), ancestry=ancestry)
-        found[s[0]] = len(g)
-        g.append((g1, g2))
-        a.append((a1, a2))
+    status = {s[0]: "position not in the file" for s in snps}
+    windows = [(p, p) for p in sorted(pos)] if per_site else [(min(pos), max(pos))]
+    for beg, end in windows:
+        for r in fetch(vcf, chrom, beg, end, size, max_records=max_records):
+            sites += 1
+            s = pos.get(int(r[1]))
+            if s is None or s[0] in found:
+                continue
+            # A position that is in the file with other alleles is a different answer from a position that is not
+            # in the file at all: the first can be a multi-allelic split or the wrong build, the second cannot.
+            if r[3] != s[2]:
+                status[s[0]] = f"position present, REF is {r[3]} and this study needs {s[2]}"
+                continue
+            if s[3] not in r[4].split(","):
+                status[s[0]] = f"position present, {s[3]} is not among ALT ({r[4]})"
+                continue
+            status[s[0]] = "read"
+            g1, g2, a1, a2 = calls(r, s[3], len(samples), ancestry=ancestry)
+            found[s[0]] = len(g)
+            g.append((g1, g2))
+            a.append((a1, a2))
     return {"samples": np.array(samples), "codes": codes, "codes_agree": agree, "sites_in_window": sites,
+            "status": status,
             "snps": [s for s in snps if s[0] in found],
             "g": np.array([g[found[s[0]]] for s in snps if s[0] in found], dtype=np.int8),
             "a": np.array([a[found[s[0]]] for s in snps if s[0] in found], dtype=np.int8)}
 
 
-def classify(gene):
+def classify(gene, want=None):
     """SLC16A11 haplotypes, one row per sample and two columns each: kind and ancestry index.
 
     five_snp   the risk allele at every SNP the file holds, at least one of which must be specific to the haplotype
@@ -357,10 +446,17 @@ def classify(gene):
     reference  no risk allele
     other      any other pattern
     missing    a missing or unphased genotype, or an ancestry that changes inside the gene (1.2 kb)"""
+    # All five, or nothing. `g` holds only the SNPs the file HAS, so `(g == 1).all()` over a subset would label a
+    # three-SNP pattern `five_snp` and no later table would show it was a proxy (workspace 37, 2026-12-25: the FLARE
+    # release holds three of the five, and the count printed as five_snp was V113I plus the two shared SNPs).
+    want = [s[0] for s in (want if want is not None else SLC16A11)]
+    have = [s[0] for s in gene["snps"]]
+    miss = [rs for rs in want if rs not in have]
+    if miss:
+        raise ValueError(f"{len(have)} of the {len(want)} SLC16A11 SNPs are in the file: {', '.join(miss)} absent. "
+                         "The five-SNP risk haplotype cannot be called from a subset, and a partial pattern must "
+                         "not be labelled as it.")
     special = np.array([s[5] for s in gene["snps"]])
-    if not special.any():
-        raise ValueError("none of V113I, G340S or P443T is in the file, so the risk haplotype cannot be told from "
-                         "the African two-SNP haplotype")
     g, a = gene["g"], gene["a"]
     kind = np.full(g.shape[1:], "other", dtype=object)
     kind[(g == 1).all(axis=0)] = "five_snp"
@@ -374,8 +470,55 @@ def classify(gene):
                             "ancestry_switch_inside_gene": int((switch & ~gap).sum())}
 
 
+def genome_ancestry(aux):
+    """A GENOME-WIDE ancestry covariate, one row per sample, with the file it came from.
+
+    Not `global_ancestry` below, which averages per-chromosome FLARE proportions: that mean weights every
+    chromosome alike however long it is, and when the caller passes the study's own chromosomes it puts part of the
+    exposure into the covariate (workspace 37 was adjusting on the mean of chr17 and chr22, and SLC16A11 is chr17).
+
+    Two genome-wide files sit in the same `aux` folder. `ancestry/ancestry_preds.tsv` carries the principal
+    components, which is the standard covariate; `admixture_estimates/aou_admixture_estimates_rye_v9.Q` with its
+    `.fam` carries genome-wide admixture proportions. Columns are read from the file's own header rather than
+    assumed, and the chosen ones are reported, because this cell has never seen either file."""
+    try:
+        raw = read_all(f"{aux}/ancestry/ancestry_preds.tsv")
+    except (OSError, subprocess.SubprocessError) as exc:
+        preds = None
+        # The TYPE only. This string is returned to the caller and ends up in printed output, and an exception
+        # message from a storage client carries the URI it failed on.
+        why = f"{type(exc).__name__} reading ancestry_preds.tsv"
+    else:
+        preds, why = pd.read_csv(io.BytesIO(raw), sep="\t", dtype=str), ""
+    if preds is not None and len(preds.columns):
+        ident = next((c for c in preds.columns if c.lower() in
+                      ("research_id", "s", "sample_id", "person_id", "sample")), preds.columns[0])
+        pcs = [c for c in preds.columns if re.fullmatch(r"(pc|pca_?)[_ ]?\d+", c.strip().lower())]
+        if not pcs:                      # the release packs them into one list-valued column in some versions
+            packed = next((c for c in preds.columns if "pca" in c.lower() or "pc_features" in c.lower()), None)
+            if packed is not None:
+                wide = preds[packed].str.strip("[] \t").str.split(r"[,\s]+", expand=True).astype(float)
+                wide.columns = [f"pc{i + 1}" for i in range(wide.shape[1])]
+                out = pd.concat([preds[[ident]], wide], axis=1).set_index(ident)
+                return out, f"ancestry_preds.tsv, {packed} unpacked into {wide.shape[1]} PCs"
+        if pcs:
+            return preds[[ident] + pcs].set_index(ident).astype(float), f"ancestry_preds.tsv, {len(pcs)} PCs"
+        why = "ancestry_preds.tsv has no principal-component column"
+
+    q = pd.read_csv(io.BytesIO(read_all(f"{aux}/admixture_estimates/aou_admixture_estimates_rye_v9.Q")),
+                    sep=r"\s+", header=None)
+    fam = pd.read_csv(io.BytesIO(read_all(f"{aux}/admixture_estimates/aou_admixture_estimates_rye_v9.fam")),
+                      sep=r"\s+", header=None, dtype=str)
+    q.index = fam[1].values if fam.shape[1] > 1 else fam[0].values
+    q.columns = [f"admix{i + 1}" for i in range(q.shape[1])]
+    return q, f"rye admixture estimates, {q.shape[1]} components ({why})"
+
+
 def global_ancestry(lai, chroms=range(1, 23)):
-    """Mean ancestry proportions over the chromosomes, one row per sample (about 3 MB per chromosome)."""
+    """Mean ancestry proportions over the chromosomes, one row per sample (about 3 MB per chromosome).
+
+    NOT a genome-wide estimate: every chromosome counts alike however long it is. `genome_ancestry` above is the
+    covariate; this stays for describing the release itself, never for adjustment."""
     total, n = None, 0
     for c in chroms:
         t = pd.read_csv(io.BytesIO(read_all(f"{lai}/global/chr{c}.global.anc.gz")), sep="\t", compression="gzip",
