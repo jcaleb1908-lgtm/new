@@ -88,11 +88,27 @@ def workspace(biospecimen="flags", chel="annual", person_variants=True):
                 "gs://fake-data-bucket/v0/wgs/short_read/snpindel/aux/local_ancestry_inference/v0/"],
             "gs://fake-data-bucket/v0/wgs/short_read/snpindel/aux/local_ancestry_inference/v0": [
                 f"gs://fake-data-bucket/v0/wgs/short_read/snpindel/aux/local_ancestry_inference/v0/"
+                f"flare_chr{i}.vcf.bgz" for i in range(1, 23)] + [
+                "gs://fake-data-bucket/v0/wgs/short_read/snpindel/aux/local_ancestry_inference/v0/global/",
+                "gs://fake-data-bucket/v0/wgs/short_read/snpindel/aux/local_ancestry_inference/v0/local/",
+                "gs://fake-data-bucket/v0/wgs/short_read/snpindel/aux/local_ancestry_inference/v0/readme.txt"],
+            "gs://fake-data-bucket/v0/wgs/short_read/snpindel/aux/local_ancestry_inference/v0/global": [
+                "gs://fake-data-bucket/v0/wgs/short_read/snpindel/aux/local_ancestry_inference/v0/global/"
+                "global_ancestry_fractions.tsv"],
+            "gs://fake-data-bucket/v0/wgs/short_read/snpindel/aux/local_ancestry_inference/v0/local": [
+                f"gs://fake-data-bucket/v0/wgs/short_read/snpindel/aux/local_ancestry_inference/v0/local/"
                 f"flare_chr{i}.vcf.bgz" for i in range(1, 23)],
             "gs://fake-data-bucket/v0/wgs/short_read/snpindel/aux/mitochondria": [
                 "gs://fake-data-bucket/v0/wgs/short_read/snpindel/aux/mitochondria/chrM_haplogroups.tsv"],
             "gs://fake-data-bucket/v0/wgs/short_read/snpindel/aux/pgx": [
-                "gs://fake-data-bucket/v0/wgs/short_read/snpindel/aux/pgx/pgx_star_alleles.tsv"],
+                "gs://fake-data-bucket/v0/wgs/short_read/snpindel/aux/pgx/high_concordance/",
+                "gs://fake-data-bucket/v0/wgs/short_read/snpindel/aux/pgx/low_concordance/"],
+            "gs://fake-data-bucket/v0/wgs/short_read/snpindel/aux/pgx/high_concordance": [
+                "gs://fake-data-bucket/v0/wgs/short_read/snpindel/aux/pgx/high_concordance/"
+                "pgx_star_alleles.tsv"],
+            "gs://fake-data-bucket/v0/wgs/short_read/snpindel/aux/pgx/low_concordance": [
+                "gs://fake-data-bucket/v0/wgs/short_read/snpindel/aux/pgx/low_concordance/"
+                "pgx_star_alleles.tsv"],
             "gs://fake-data-bucket/v0/wgs/short_read/snpindel/vcf": [
                 f"gs://fake-data-bucket/v0/wgs/short_read/snpindel/vcf/chr{i}.vcf.gz" for i in range(1, 23)]}}
 

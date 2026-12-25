@@ -35,7 +35,13 @@ DEEPER_RX += r"structural_?variants?|microarrays?|multiomics|aux|auxiliary|qc|an
 # What CDR v9 keeps under snpindel/aux/, read off that bucket on 2026-12-24. Each holds a handful of files, and
 # three of them are what parked topics were waiting for: local_ancestry_inference (36), pgx (19), mitochondria (20).
 DEEPER_RX += r"|admixture_?estimates|clinvar|cmrg|hla_?variants|local_?ancestry_?inference|"
-DEEPER_RX += r"mitochondria|pca|pgx|phasing|relatedness|vat)$"
+DEEPER_RX += r"mitochondria|pca|pgx|phasing|relatedness|vat"
+# One rung further again, read off topic 19's workspace on 2026-12-25. The star-allele calls are not files in
+# pgx/: that folder holds high_concordance/ and low_concordance/, and the calls are inside those. Local ancestry
+# splits the same way, into global/ and local/ under local_ancestry_inference/v9/. Both listings stopped on the
+# folder and showed no file, which is the fifth time a walk has halted one rung above the answer, so these four
+# names join the list. DEEP_DEPTH already covered the levels; only the names were missing.
+DEEPER_RX += r"|high_?concordance|low_?concordance|global|local)$"
 # The bulk callsets - vds, acaf_threshold, exome, vcf, plink, hail.mt, cram, idat - are NOT followed. Their names in
 # a listing already say the callset is there, and opening one costs thousands of entries for nothing.
 #
