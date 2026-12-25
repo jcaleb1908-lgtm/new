@@ -240,7 +240,7 @@ also need `genocore.py` and `wbres.py`.
 | 36 APOE ε4 × local ancestry | `V36_apoe_counts.py` | `topics/36-apoe-local-ancestry/` | The local-ancestry call per haplotype, phased with rs429358 and rs7412 |
 | 37 SLC16A11 \| PNPLA3 | `V37_slc16a11_counts.py` | `topics/37-slc16a11-pnpla3/` | Local ancestry, and phase across the five-SNP haplotype |
 | 19 CPIC mismatch audit | none yet | `topics/19-cpic-local-ancestry/` | Star alleles (CYP2D6 needs copy number) and local ancestry |
-| 20 mtDNA and microvascular disease | none yet | `topics/20-mtdna-microvascular/` | An mtDNA or heteroplasmy table; heteroplasmy itself needs Hail |
+| 20 mtDNA and microvascular disease | `V20_mtdna_counts.py` | `topics/20-mtdna-microvascular/` | A per-person haplogroup table in `snpindel/aux/mitochondria/`; the cell looks for it before it queries anything. Run it with `STAGE = "topic"`: the parked gate reads INDEX for any release that ships as files |
 | 24 NOTCH3 (CADASIL) | `V24_notch3_counts.py` | `topics/24-notch3-cadasil/` | Nothing new to load: the same two tables topic 23 reads |
 
 Shared across all of them: `RUN_PM_IN_WORKBENCH.py` (the only cell pasted into a notebook), `P00_probe.py`,
@@ -289,7 +289,7 @@ named asset, or data-is-here-but-the-exposure-needs-more-than-BigQuery. It is th
 | --- | --- |
 | 15 sickle cell trait | Zygosity at rs334 - the annotation table counts carriers, it does not say who is homozygous. Outcome side already counted and large |
 | 19 CPIC mismatch by local ancestry | Star alleles (CYP2D6 needs copy number) **and** local ancestry. No cell yet |
-| 20 mtDNA and microvascular disease | An mtDNA or heteroplasmy table; heteroplasmy itself needs Hail. No cell yet |
+| 20 mtDNA and microvascular disease | The contents of `snpindel/aux/mitochondria/`, never listed yet. `V20_mtdna_counts.py` reads them off the mount and stops, for free, if there is no per-person haplogroup table |
 | 24 NOTCH3 (CADASIL) penetrance | Nothing new to load: it needs V23's fixed carrier query to come back, then curated cysteine-altering EGFr-domain variants |
 | 36 APOE ε4 × local ancestry | The local-ancestry call per haplotype, phased with rs429358 and rs7412. `V36_apoe_counts.py` prints the coverage and the smallest detectable difference before anything is fitted |
 | 37 SLC16A11 conditional on PNPLA3 | The same local-ancestry asset, plus phase for the five-SNP haplotype, which `cb_variant_to_person` does not carry. `V37_slc16a11_counts.py` counts the liver cases and the ancestry coverage |
@@ -359,9 +359,7 @@ reshaped form, and topics 21, 25 and 26 have had no novelty search at all.
 
 ### Still with no cell
 
-Topics 19 (local-ancestry CPIC audit), 20 (mitochondrial DNA) and 24 (NOTCH3 penetrance) have no folder and no cell.
-All three were set aside as needing Hail on Dataproc, the expensive environment. If V23 finds that the CDR links
-variants to people, 24 can be counted the same way.
+Topic 19 (local-ancestry CPIC audit) has a folder and no cell.
 
 ## How the code is tested
 
