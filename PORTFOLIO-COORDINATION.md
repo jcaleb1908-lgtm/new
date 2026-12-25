@@ -28,21 +28,25 @@ Each topic has `literature/EXPECTED_RESULTS.md`. These are contextual expectatio
 
 Do not run closed projects even if a legacy runner still accepts them. The unmerged closure guards are to be incorporated in the next reviewed release.
 
-## Pending portfolio-level disposition check
+## Portfolio-level disposition check — resolved 2026-12-25
 
-These earlier feasibility-screened projects do not currently have dedicated new analysis-build sessions because the independent novelty audit recommended dropping their original formulations, or identified an invalid design. The portfolio decision registry must verify these recommendations against primary literature and existing code; reopen only for a distinct defensible question, not after inspecting significance.
+These earlier feasibility-screened projects had no dedicated analysis-build session because the independent novelty audit recommended dropping their original formulations, or identified an invalid design. That audit is complete against primary records and the dispositions are now settled in **[`PORTFOLIO-DECISION-REGISTRY.md`](PORTFOLIO-DECISION-REGISTRY.md)**, which carries the source of record and the condition to reopen for each. Reopen only for a distinct defensible question stated in advance, never after inspecting significance.
 
-| Topic | Earlier idea | Prior audit reason requiring verification |
+| Topic | Earlier idea | Disposition |
 |---|---|---|
-| 01 | Cholecystectomy pathways | Prior pathway/outcome research overlaps original question; PMID 38657729, 36102546. |
-| 02 | Persistent postoperative opioids | Direct All of Us comparator PMID 42574953. |
-| 05 | MS cardiometabolic burden | Close MS MACE comparator PMID 42697105. |
-| 09 | FIB-4 fibrosis care gap | Direct All of Us comparator PMID 42920888. |
-| 11 | Derm biologics/neuropathy | Legacy cohort did not reliably require the target dermatologic diagnosis; overlapping BADBIR evidence. |
-| 21 | GLP-1 vs SGLT2 dementia/stroke | Close cohort comparators doi:10.64898/2026.08.21.26361012 (preprint); doi:10.1038/s41467-026-72947-y. |
-| 26 | SGLT2 vs DPP-4 heart failure | Direct comparator doi:10.1001/jamainternmed.2026.6432. |
-| 27 | Discrimination and measured control | Prior All of Us BP/A1c studies PMID 42821354, 40421552. |
-| 29 | Normal-weight central obesity | Near comparators: AoU WHtR preprint doi:10.64898/2026.11.04.26367325; WHR study doi:10.1016/j.jacc.2026.05.050. |
+| 01 | Cholecystectomy pathways | PARK, original formulation only. One conditional new question recorded in the registry; not a GO. |
+| 02 | Persistent postoperative opioids | DROP; same All of Us cohort and definition. |
+| 05 | MS cardiometabolic burden | DROP; original framing superseded. |
+| 09 | FIB-4 fibrosis care gap | DROP; direct All of Us comparator. |
+| 11 | Derm biologics/neuropathy | DROP; invalid phenotype (arms are drug-class only, no required dermatologic diagnosis) plus overlap. |
+| 21 | GLP-1 vs SGLT2 dementia/stroke | DROP; both outcome arms covered, dementia in the same cohort. |
+| 26 | SGLT2 vs DPP-4 heart failure | DROP; direct active comparison published. Not dropped for being null. |
+| 27 | Discrimination and measured control | DROP; same All of Us cohort, both BP and A1c. |
+| 29 | Normal-weight central obesity | DROP; same v9 release plus pooled waist cohorts. |
+
+Code, folders, verdict files, run folders and workspaces are preserved for every row above. A drop stops further compute and manuscript work; it deletes nothing.
+
+The portfolio-level gates these dispositions were made under, and the one-run build rules, are in **[`PROTOCOL-CHECKLIST.md`](PROTOCOL-CHECKLIST.md)**.
 
 ## Integration and release order
 
