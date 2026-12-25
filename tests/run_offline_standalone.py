@@ -453,9 +453,14 @@ WORKSPACES = {
     "INDEX": ("37", CDR_ONLY + [("own", "scratch", "admixture_runs_2026")]),
     # topic 37 again, in a workspace that holds nothing of the kind
     "DROPPED": ("37", CDR_ONLY),
-    # Everything topic 37 needs is here, but local ancestry ships as per-chromosome VCFs: present, and not
+    # Everything topic 36 needs is here, but local ancestry ships as per-chromosome VCFs: present, and not
     # readable by a cell that queries BigQuery. Saying GO would run it and print an empty denominator.
-    "FILES_ONLY": ("37", CDR_ONLY + [("cdr", "C2025Q4R6", "cb_variant_to_person")],
+    "FILES_ONLY": ("36", CDR_ONLY + [("cdr", "C2025Q4R6", "cb_variant_to_person"),
+                                     ("cdr", "C2025Q4R6", "cognitive_flanker")],
+                   [("own", "/wgs/short_read/ancestry", "flare_local_ancestry_chr1.vcf.gz")]),
+    # The same listing, for the one topic whose own cell reads those VCFs through their tabix index
+    # (topicmap.READS_FILES). For 37 files are the normal case, so this must run, not stop.
+    "FILES_READ": ("37", CDR_ONLY + [("cdr", "C2025Q4R6", "cb_variant_to_person")],
                    [("own", "/wgs/short_read/ancestry", "flare_local_ancestry_chr1.vcf.gz")]),
     # nothing listed at all: not an absence, a failure to look
     "INCONCLUSIVE": ("37", []),
@@ -493,6 +498,10 @@ assert not seen["INCONCLUSIVE"]["written"], (
     "the listing was empty: that is a probe that did not run, and dropping on it is the 2026-12-24 mistake again")
 assert not seen["GO"]["written"]
 assert not seen["FILES_ONLY"]["written"], "an asset that is here as files is not an absence and is not a drop"
+assert seen["FILES_READ"]["next"] == "V37_slc16a11_counts", (
+    "topic 37's cell reads the local-ancestry VCFs itself, so files-only is this topic's normal case and the gate "
+    f"should have run it: {seen['FILES_READ']}")
+assert not seen["FILES_READ"]["written"]
 print("\nthe parked gate: GO ran the topic's cell; INDEX, INCONCLUSIVE and files-only wrote nothing; DROPPED wrote "
       "the verdict")
 
