@@ -38,7 +38,9 @@ def p_assets():
 
     rel = LA.find_release()
     REL["path"] = rel
-    rows = [{"item": "local-ancestry release on the mount", "value": "not found" if rel is None else str(rel)}]
+    rows = [{"item": "local-ancestry release", "value": "not found" if rel is None else str(rel)},
+            {"item": "how it was found",
+             "value": "nothing to find" if rel is None else str(C.CFG.get("la_release_source") or "unknown")}]
     if rel is not None:
         grp = LA.groups(rel)
         REL["groups"] = grp

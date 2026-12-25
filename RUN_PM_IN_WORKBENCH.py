@@ -31,6 +31,9 @@ BUCKET = globals().get("BUCKET", "ruti_runs")   # workspace bucket resource; the
 # at all. Set BUCKET = "" and OUT_DIR to a folder on the app disk to run anyway. The app disk is not permanent:
 # copy the tables out, and add a bucket resource before a run is worth keeping.
 OUT_DIR = globals().get("OUT_DIR", "")
+# An explicit path to the local-ancestry release, for a workspace that keeps it somewhere the search does not look.
+# Empty is the normal case: the release is found on the mount and table 2 of V36 says where.
+LA_RELEASE = globals().get("LA_RELEASE", "")
 STAGE = globals().get("STAGE", "probe")         # "parked" = can THIS workspace run one parked topic? free, and
                                                 # it runs the topic's own cell when the answer is yes
                                                 # | "capability" = what is loaded AND which topics it can run, free
@@ -132,6 +135,8 @@ else:
     raise SystemExit("STOPPED: set BUCKET to a bucket resource of this workspace - `wb resource list`, a GCS_BUCKET "
                      "row whose stewardship is CONTROLLED, because a REFERENCED bucket is read-only - or, if there "
                      "is none, set BUCKET = \"\" and OUT_DIR to a folder on the app disk.")
+if LA_RELEASE:
+    C.CFG["la_release"] = str(LA_RELEASE)
 if root is not None:
     C.CFG["run_root"] = str(root)
     # One state folder for the whole screening run, one output folder per notebook. The extraction writes its
