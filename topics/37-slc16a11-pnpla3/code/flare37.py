@@ -535,9 +535,27 @@ def related_samples(aux):
         f = [x for x in listdir(f"{aux}/relatedness") if re.search(r"flag.*\.(tsv|csv|txt)$", x, re.I)]
         if not f:
             return None
-        t = pd.read_csv(io.BytesIO(read_all(f"{aux}/relatedness/{f[0]}")), sep=None, engine="python", dtype=str)
-    except (OSError, ValueError, subprocess.SubprocessError):
+        # The delimiter comes from the file's own first line, never from sniffing. `sep=None` with the python
+        # engine guesses, and on a one-column list it decides the "s" inside `sample_id` is the separator: the
+        # columns come back as ["Unnamed: 0", "ample_id"], neither matches the test below, and the headerless
+        # branch then returns a COLUMN NAME as if it were a sample ID. The caller cannot tell that from a real
+        # answer - V36_apoe_final_gate raises "relatedness manifest does not link" and the run stops on a manifest
+        # that was perfectly good. Demonstrated against a real file in tests/test_flare37_contract.py.
+        raw = read_all(f"{aux}/relatedness/{f[0]}")
+        if b"\x00" in raw:
+            return None                                   # not a text table: say so rather than guess
+        lines = [x for x in raw.decode("utf-8").splitlines() if x.strip()]
+        if not lines:
+            return set()                                  # present and empty is an answer, not a failure
+        head = lines[0]
+        sep = "\t" if "\t" in head else ("," if "," in head else (r"\s+" if re.search(r"\s", head.strip()) else None))
+        t = (pd.DataFrame({lines[0]: lines[1:]}, dtype=str) if sep is None else
+             pd.read_csv(io.StringIO("\n".join(lines) + "\n"), sep=sep, dtype=str,
+                         engine="python" if sep == r"\s+" else "c"))
+    except (OSError, ValueError, UnicodeDecodeError, subprocess.SubprocessError, pd.errors.ParserError):
         return None
+    if len(t.columns) == 0:
+        return set()
     col = next((c for c in t.columns if re.search(r"sample|research|person", str(c), re.I)), None)
     # A list without a header row has a sample ID where the column name should be.
     return set(t[col]) if col else {str(t.columns[0]), *t.iloc[:, 0]}
