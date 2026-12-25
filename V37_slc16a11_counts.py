@@ -114,24 +114,40 @@ def p_read():
         print("TOPIC 37: the local-ancestry release was not found, so the exposure cannot be read. Table 2 says "
               "which paths were tried; every later table in this cell is about the outcome side only.")
         return
-    genes = {}
+    # Two files, each for what it actually holds. The FLARE release carries only the markers FLARE modelled - in
+    # workspace 37 that was 4 sites across SLC16A11's 1.2 kb, with P443T, G340S and rs738409 absent, which left the
+    # PNPLA3 column of the funnel at zero. The genotypes therefore come from the v9 phased callset in the same aux
+    # folder, which is full density and phased, and FLARE is read only for the ancestry of each haplotype.
+    flare, phased = {}, {}
     for gene, chrom, snps in (("SLC16A11", "chr17", F.SLC16A11), ("PNPLA3", "chr22", F.PNPLA3)):
-        genes[gene] = F.read_gene(rel["lai"], chrom, snps)
-    OUT["genes"] = genes
+        pv = f"{rel['aux']}/{F.PHASED.format(chrom=chrom)}"
+        try:
+            phased[gene] = F.read_gene(rel["lai"], chrom, snps, vcf=pv, ancestry=False)
+        except (OSError, ValueError) as exc:
+            phased[gene] = {"error": f"{type(exc).__name__}: {exc}"}
+        if gene == "SLC16A11":                      # ancestry is a property of the chr17 haplotype; chr22 needs none
+            flare[gene] = F.read_gene(rel["lai"], chrom, snps)
+    OUT["flare"], OUT["phased"] = flare, phased
     rows = []
     for gene, chrom, snps in (("SLC16A11", "chr17", F.SLC16A11), ("PNPLA3", "chr22", F.PNPLA3)):
-        got = {s[0] for s in genes[gene]["snps"]}
+        gp, gf = phased.get(gene) or {}, flare.get(gene) or {}
+        in_p = {x[0] for x in gp.get("snps", ())}
+        in_f = {x[0] for x in gf.get("snps", ())}
         for rs, pos, ref, alt, prot, special in snps:
             rows.append({"gene": gene, "chromosome": chrom, "rs_number": rs, "position_GRCh38": pos,
                          "reference_and_risk_allele": f"{ref}>{alt}", "protein_change": prot,
                          "tells_the_risk_haplotype_apart": "yes" if special else "no (shared with the African one)",
-                         "in_the_file_with_these_alleles": "yes" if rs in got else "NO"})
-    C.show("5", "Each variant, as the release's own records confirm it or do not", pd.DataFrame(rows), counts=[],
-           note="Read back from the VCF's records, not taken from the coordinates written in this repo: a position "
-                "is only accepted when the record at it carries the reference and risk alleles this table names. "
+                         "in_the_phased_callset": "yes" if rs in in_p else "NO",
+                         "in_the_FLARE_release": "yes" if rs in in_f else ("NO" if gf else "not read for this gene")})
+    C.show("5", "Each variant, in each file, as their own records confirm it or do not", pd.DataFrame(rows),
+           counts=[],
+           note="Read back from each VCF's records, not taken from the coordinates written in this repo: a position "
+                "is only accepted when the record at it carries the reference and risk alleles this table names. The "
+                "genotypes come from the phased callset column; the FLARE column is there to show which sites the "
+                "two files share, because those sites are what the haplotype alignment in table 6b is proved on. "
                 "The positions were checked against gnomAD v4.1 (2026-12-24); the protein numbering is the one the "
                 "diabetes literature uses, and gnomAD's current transcript numbers these residues 24 lower.")
-    a = genes["SLC16A11"]
+    a = flare["SLC16A11"]
     C.show("6", "What the release says about itself, where this cell can check it", pd.DataFrame([{
         "samples_in_the_chr17_file": len(a["samples"]),
         "ancestry_codes_in_vcf_order": ", ".join(f"{i}={c}" for i, c in sorted(a["codes"].items())),
@@ -142,6 +158,78 @@ def p_read():
                         "VCF's own ##ANCESTRY line: these indices are what FLARE's AN1 and AN2 hold, and reading "
                         "them in the wrong order would relabel every ancestry silently. The sample count is the "
                         "admixed subset of v9, not the CDR's cohort, and it is the ceiling on this study.")
+
+    # ---- the one thing that makes the two files usable together ----------------------------------------------
+    # FLARE's AN1/AN2 describe ITS haplotype 1 and 2. Nothing in either file promises that the phased callset
+    # ordered the same person's haplotypes the same way, and if it did not, every ancestry would be attached to the
+    # wrong chromosome - silently, because both files are internally consistent. So it is proved here, at the sites
+    # the two files share, before any ancestry is carried across, and the study stops if it fails.
+    gp = phased.get("SLC16A11") or {}
+    al = {"share_as_is": float("nan"), "share_if_swapped": float("nan"), "sites": 0, "people": 0}
+    if gp.get("snps") and a.get("snps"):
+        both = [x[0] for x in a["snps"] if x[0] in {y[0] for y in gp["snps"]}]
+        who, i_f, i_p = np.intersect1d(a["samples"], gp["samples"], return_indices=True)
+        if both and len(who):
+            fi = [i for i, x in enumerate(a["snps"]) if x[0] in both]
+            pi = [i for i, x in enumerate(gp["snps"]) if x[0] in both]
+            gf_, gp_ = a["g"][np.ix_(fi)][:, :, i_f], gp["g"][np.ix_(pi)][:, :, i_p]
+            seen = (gf_ >= 0) & (gp_ >= 0)
+            al = {"sites": len(both), "people": int(len(who)),
+                  "share_as_is": float((gf_[seen] == gp_[seen]).mean()) if seen.any() else float("nan"),
+                  "share_if_swapped": float((gf_[seen] == gp_[:, ::-1][seen]).mean()) if seen.any() else float("nan")}
+    OUT["align"] = al
+    ok = al["share_as_is"] >= 0.99
+    C.show("6b", "Are the two files' haplotypes the same chromosome? Checked where they overlap", pd.DataFrame([{
+        "sites_in_both_files": al["sites"], "people_in_both_files": al["people"],
+        "haplotypes_agree_as_they_stand": "" if al["sites"] == 0 else f"{al['share_as_is']:.4f}",
+        "haplotypes_agree_if_1_and_2_are_swapped": "" if al["sites"] == 0 else f"{al['share_if_swapped']:.4f}",
+        "ancestry_can_be_carried_onto_the_phased_haplotype": "yes" if ok else "NO"}]), counts=[],
+        note="FLARE needs phased input and this callset is the obvious candidate for it, but 'obvious' is not "
+             "evidence: the genotypes at the shared sites are compared haplotype by haplotype, on the people both "
+             "files hold. Near 1 means the same chromosome is haplotype 1 in both and the ancestry call belongs to "
+             "the haplotype this cell builds. Near 0.5 would mean the two files phased independently, in which case "
+             "a per-haplotype ancestry adjustment is not available at all and this study stops here - it would not "
+             "be wrong by a little, it would be attaching ancestry at random. No table below is written unless this "
+             "says yes.")
+    if not ok:
+        print("TOPIC 37 STOPS: the phased callset's haplotypes do not line up with FLARE's (table 6b), so the "
+              "ancestry of a haplotype cannot be known. Nothing below this point is counted.")
+        OUT["genes"] = {}
+        return
+
+    # The analysis axis is the people both files hold: genotypes from the phased callset, ancestry from FLARE.
+    who, i_f, i_p = np.intersect1d(a["samples"], gp["samples"], return_indices=True)
+    anc = a["a"][0][:, i_f]                                   # ancestry per haplotype, at the gene
+    hide = (a["a"][:, :, i_f] != a["a"][0][:, i_f]).any(axis=0) | (a["a"][:, :, i_f] < 0).any(axis=0)
+    anc = np.where(hide, -1, anc).astype(np.int8)             # an ancestry switch inside the gene hides that
+    g17 = gp["g"][:, :, i_p]                                  # haplotype, as it did when FLARE supplied both
+    OUT["genes"] = {
+        "SLC16A11": {"samples": who, "codes": a["codes"], "codes_agree": a["codes_agree"],
+                     "sites_in_window": gp["sites_in_window"], "snps": gp["snps"], "g": g17,
+                     "a": np.repeat(anc[None, :, :], len(gp["snps"]), axis=0)},
+        "PNPLA3": None}
+    p22 = phased.get("PNPLA3") or {}
+    if p22.get("snps"):
+        _, j_who, j_p = np.intersect1d(who, p22["samples"], return_indices=True)
+        keep = np.full(len(who), -1, dtype=np.int64)
+        keep[j_who] = j_p
+        take = np.where(keep >= 0, keep, 0)
+        d = p22["g"][0][:, take].sum(axis=0).astype(np.int16)  # rs738409 dosage, 0-2
+        bad = (p22["g"][0][:, take] < 0).any(axis=0) | (keep < 0)
+        OUT["genes"]["PNPLA3"] = {"samples": who, "dosage": np.where(bad, -1, d).astype(np.int8),
+                                  "snps": p22["snps"]}
+    C.show("6c", "Where each side of the exposure was read", pd.DataFrame([
+        {"what": "SLC16A11 genotypes and phase", "file": "phasing/chr17.aou.v9.phased.filtered.vcf.bgz",
+         "samples": int(len(gp["samples"])), "sites_in_the_window": int(gp["sites_in_window"])},
+        {"what": "PNPLA3 rs738409 genotype", "file": "phasing/chr22.aou.v9.phased.filtered.vcf.bgz",
+         "samples": int(len(p22.get("samples", ()))), "sites_in_the_window": int(p22.get("sites_in_window", 0))},
+        {"what": "local ancestry of each haplotype", "file": "local_ancestry_inference/v9/local/chr17.anc.vcf.gz",
+         "samples": int(len(a["samples"])), "sites_in_the_window": int(a["sites_in_window"])},
+        {"what": "people this study can use", "file": "the three above, joined on sample ID",
+         "samples": int(len(who)), "sites_in_the_window": 0}]), counts=[],
+        note="The phased callset is all of v9; FLARE covers the putatively admixed subset only. The last row is the "
+             "intersection, and it is the denominator of every table below: a person with no local-ancestry call "
+             "cannot enter an analysis whose whole point is the ancestry of the risk haplotype.")
 C.part("3 reading the loci", p_read)
 
 
@@ -179,22 +267,26 @@ def p_frame():
     person = pd.to_numeric(ids, errors="coerce")
     cdr_ids = pd.Index(STATE["persons"]["person_id"].astype("int64"))
     joined = person.notna() & person.fillna(-1).astype("int64").isin(cdr_ids)
-    same_people = (pd.Series(p["samples"], dtype=str) == ids).all() if len(p["samples"]) == len(ids) else False
+    # Both genes now sit on one sample axis, built in part 3 by intersecting the three files on sample ID, so this
+    # is a check that the construction held rather than a check on the files' column order.
+    same_people = bool(p is not None and len(p["samples"]) == len(ids)
+                       and (pd.Series(p["samples"], dtype=str) == ids).all())
     C.show("8", "Do the release's sample IDs reach the CDR's person table?", pd.DataFrame([{
         "sample_ids_in_the_file": len(ids), "numeric_and_present_in_the_person_table": int(joined.sum()),
         "share": round(float(joined.mean()), 3),
-        "chr17_and_chr22_files_hold_the_same_samples_in_the_same_order": "yes" if same_people else "NO"}]),
+        "chr17_and_chr22_are_on_one_sample_axis": "yes" if same_people else "NO"}]),
         counts=["sample_ids_in_the_file", "numeric_and_present_in_the_person_table"],
         note="A sample ID that is not a person_id of this CDR cannot be given an outcome, so this share is the "
-             "study's real ceiling. The two chromosomes are checked against each other because the genotype at "
-             "PNPLA3 is matched to the haplotype at SLC16A11 by column position.")
+             "study's real ceiling. The sample count here is the intersection from table 6c, not the whole phased "
+             "callset. The two chromosomes are matched on sample ID in part 3, never on column position, because a "
+             "position match would hand people someone else's genotype with nothing in the output to show it.")
     if not joined.any():
         print("TOPIC 37: no sample ID in the release matches a person_id in this CDR. That is a failed join, not "
               "zero coverage: read table 8 before anything else.")
         return
     if not same_people:
-        print("NOTE: the two chromosomes' files do not hold the same samples in the same order, so PNPLA3 is matched "
-              "by sample ID rather than by column.")
+        print("NOTE: PNPLA3 is not on the same sample axis as SLC16A11, so nothing is conditioned on it; table 8 "
+              "says so and the conditional tables below will be empty.")
 
     hap = pd.DataFrame({"person_id": person.where(joined).astype("Int64"),
                         "five_snp": (k == "five_snp").sum(axis=1).astype("Int8"),
@@ -210,16 +302,16 @@ def p_frame():
     # PNPLA3 dosage, matched to the SLC16A11 columns BY SAMPLE ID, never by column position: table 8 reports
     # whether the two files agree on order, and if they ever did not, matching by position would hand people
     # someone else's genotype with nothing in the output to show it.
-    if len(p["g"]):
-        pn = pd.DataFrame({"dose": (p["g"][0] == 1).sum(axis=0), "called": (p["g"][0] >= 0).all(axis=0)},
-                          index=pd.Series(p["samples"], dtype=str)).reindex(ids.values)
-        hap["pnpla3"] = pd.to_numeric(pd.Series(pn["dose"].values), errors="coerce").astype("Int8").values
-        hap["pnpla3_called"] = pn["called"].fillna(False).to_numpy(dtype=bool)
+    if p is not None and same_people:
+        dose = pd.Series(p["dosage"])                      # built on this same axis in part 3; -1 means not called
+        hap["pnpla3"] = dose.where(dose >= 0).astype("Int8").values
+        hap["pnpla3_called"] = (dose >= 0).to_numpy(dtype=bool)
     else:
         hap["pnpla3"] = pd.array([pd.NA] * len(ids), dtype="Int8")
         hap["pnpla3_called"] = False
-        print("NOTE: rs738409 is not in the chr22 file with the alleles table 5 names, so PNPLA3 could not be read "
-              "and nothing can be conditioned on it.")
+        print("NOTE: rs738409 was not read from the phased chr22 callset with the alleles table 5 names, so "
+              "nothing can be conditioned on it. This is the gap that the FLARE release alone left: its thinned "
+              "marker set does not carry rs738409 at all.")
 
     d = hap.loc[joined].copy()
     d["person_id"] = d["person_id"].astype("int64")
@@ -390,10 +482,13 @@ def p_abandon():
           "NOT DECIDED: the exposure was not read, so no condition about it was tested" if not counted else
           "survives the counting stage")
     if counted:
-        print("PHASE ALIGNMENT: satisfied by construction. FLARE writes the phased genotype (GT) and the ancestry of "
-              "each haplotype (AN1, AN2) in the same record, so haplotype 1 of the genotype and haplotype 1 of the "
-              "ancestry are the same chromosome. Haplotypes whose ancestry changes inside the gene are reported in "
-              "table 7 and left out, which is the only part of this that could go wrong silently.")
+        al = OUT.get("align") or {}
+        print("PHASE ALIGNMENT: measured, not assumed. The genotypes come from the v9 phased callset and the "
+              "ancestry from FLARE, so haplotype 1 of the one has to be haplotype 1 of the other. Table 6b compares "
+              f"them at the {al.get('sites', 0)} site(s) both files hold, across {al.get('people', 0):,} people: "
+              f"they agree {al.get('share_as_is', float('nan')):.4f} as they stand. Nothing was counted unless that "
+              "reached 0.99. Haplotypes whose ancestry changes inside the gene are reported in table 7 and left "
+              "out, which is the only part of this that could still go wrong silently.")
     else:
         print(G.phase_check_note())
 C.part("7 abandon conditions", p_abandon)

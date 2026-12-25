@@ -46,3 +46,30 @@ caller that ignored the three haplotype-specific SNPs would invent the exposure 
 Tested offline against a hand-built BGZF+tabix fixture (`code/test_synthetic.py`), and the reader checked against
 pysam on a real 17 GB public gnomAD VCF (`tests/real_pysam_check.py`): same records, same counts, and the
 end-of-chromosome window that used to return HTTP 416 now reads clean. Still never run against All of Us data.
+
+## First real run in workspace 37, 2026-12-25 (CDR v9 `C2025Q4R6`, billing project `wb-strong-pumpkin-9374`)
+
+Ran. Gate **GO**, release read through `gcloud storage` from the bucket, and most of the study's assumptions are
+now facts rather than hopes:
+
+- **329,756** sample IDs in the chr17 file, **329,756** of them present in the CDR's person table: share **1.000**.
+  chr17 and chr22 hold the same samples in the same order.
+- The ancestry codes read from `ancestry_groups.tsv` agree with the VCF's own `##ANCESTRY` line.
+- Table 7 reproduced the reference-panel pattern on real data: `five_snp` 40,469 in AMR against 2,907 in EUR and
+  <=20 in AFR, while `two_snp` is 64,477 in AFR against 70 in AMR. The negative control behaved exactly as the
+  phased HGDP+1000G panel predicted, which is the strongest evidence yet that `classify` is calling what it claims.
+- Liver cases 33,312, cirrhosis 7,563, liver and diabetes together 14,292 - identical to RUTI, so the extraction is
+  stable across workspaces.
+
+**And it stopped, for a reason worth recording.** The FLARE release is a *thinned marker set*: only 4 sites in
+SLC16A11's 1.2 kb, with P443T, G340S and **rs738409 absent entirely**. The PNPLA3 column of the funnel was 0, so
+the conditional analysis - the only novel part of this topic - had nothing to condition on. The `five_snp` count
+above is therefore a three-SNP call (V113I plus the two shared), not the five-SNP haplotype.
+
+The fix was in the same `aux` folder: `phasing/chrN.aou.v9.phased.filtered.vcf.bgz` with `.tbi`, full density and
+phased, all 22 autosomes. Genotypes and phase now come from there and only the ancestry from FLARE, which raises
+the question that decides the study: **is haplotype 1 of the phased callset haplotype 1 of FLARE?** If not, every
+ancestry is attached to the wrong chromosome and both files stay internally consistent while the answer is noise.
+Table 6b measures it at the sites the two files share and the cell refuses to count anything below 0.99 agreement.
+The synthetic suite writes a deliberately swapped callset to prove that gate bites (agreement falls to 0.67, and
+the cell stops after 9 tables).
