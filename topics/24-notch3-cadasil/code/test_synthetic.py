@@ -4,7 +4,7 @@ RUN24.py is run whole, from the same exec a notebook uses, against a small inven
 SQL is parsed as BigQuery and translated, so a query that only a mock would accept fails here. Each failure case
 changes one thing in that CDR and must stop at its own gate, with no estimate printed.
 
-Usage: python topics/24-notch3-cadasil/code/test_synthetic.py [rules | completes [folder] | stops]
+Usage: python topics/24-notch3-cadasil/code/test_synthetic.py [rules | completes [folder] | stops | new]
 Needs: pandas numpy scipy statsmodels matplotlib duckdb sqlglot
 """
 import contextlib
@@ -588,5 +588,5 @@ if __name__ == "__main__":
     if part in ("all", "new"):
         test_new_blockers()
     if not DONE:
-        raise SystemExit("unknown part: use rules, completes, stops, or nothing")
+        raise SystemExit("unknown part: use rules, completes, stops, new, or nothing")
     print(f"topic 24, {part}: {len(DONE)} checks passed")

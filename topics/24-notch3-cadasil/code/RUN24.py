@@ -1,7 +1,6 @@
 """RUN24.py - topic 24, the whole study in one bounded run. The only file to start in the Workbench.
 
-    REPO = "/home/jupyter/repos/new24"; BUCKET = "ruti_runs"
-    exec(open(f"{REPO}/topics/24-notch3-cadasil/code/RUN24.py").read())
+The one notebook cell that starts it is in RUN-GUIDE.md, and only there.
 
 It asks one question: of the people who carry a cysteine-altering NOTCH3 variant AND already have a compatible
 cerebrovascular or small-vessel record, with at least a year of observation after CADASIL got its own code, how many
@@ -25,7 +24,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-REPO = Path(globals().get("REPO", Path.home() / "repos" / "new24"))
+REPO = Path(globals().get("REPO", Path.home() / "repos" / "new24-clean"))
 HERE = REPO / "topics" / "24-notch3-cadasil" / "code"
 for _p in (str(REPO), str(HERE)):
     if _p in sys.path:
