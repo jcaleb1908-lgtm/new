@@ -141,3 +141,83 @@ them — doing so would have discarded a real covariate.
 usable alleles. Table 6b has never had a shared informative marker to measure on, so whether a per-haplotype
 ancestry adjustment exists in All of Us v9 is unanswered. Nothing above changes that; it makes the answer legible
 when it arrives.
+
+### 2026-12-25, the finished package: one guarded cell, prespecified, fail-closed
+
+Topic 37 is now a single cell that decides for itself whether it may proceed. There is no separate diagnostic
+trip: the six exact-position status checks are the first thing it does, and every later stage is gated on them.
+
+**The plan is printed before the results.** Tables A1–A4 declare the population, the outcomes with their timing
+and event requirement, the covariates, and the exact list of analyses with the multiplicity correction. The
+analyses live in a `PLAN` constant that the fitting part **iterates**: table 13 is that plan, fitted, in its order.
+Adding an analysis is a diff to the code, not a decision taken after seeing a number, and the suite asserts that
+table 13's rows match table A4's row for row.
+
+**Six analyses, prespecified.** Primary: documented liver disease (a MASLD *proxy*, named as one) per SLC16A11
+risk haplotype, conditional on PNPLA3 rs738409. Secondary: the same within rs738409 non-carriers and carriers.
+Negative control: the African two-SNP haplotype, which shares two alleles and no risk-specific one — if liver
+disease tracks it as strongly, the exposure is reading ancestry rather than SLC16A11. Sensitivity: type 2 diabetes
+as a positive control, and cirrhosis as the severe end of the same outcome. Primary at alpha 0.05; the other five
+share a Bonferroni alpha of 0.01, negative control included, because a control that would be read as evidence is a
+hypothesis.
+
+**Stop or go, in table 15.** Nine gates, each failing closed — an unknown is a STOP, never a pass:
+
+| gate | stops when |
+| --- | --- |
+| local-ancestry release readable | no readable `ancestry_groups.tsv` at any candidate path |
+| all five SLC16A11 SNPs in the phased callset | fewer than five, for any reason table 5 gives |
+| PNPLA3 rs738409 in the phased callset | not read with the alleles table 5 names |
+| haplotype orientation agrees (6b) | no informative marker, or agreement below 0.99 |
+| per-sample phase continuity on both flanks (6d) | nobody agrees at every informative marker on both sides |
+| genome-wide ancestry linked | neither the PC table nor the rye estimates could be read |
+| relatedness filter applied | the release ships no flagged-sample list |
+| at least 1,000 cases with an ancestry call | fewer, counted or projected |
+| the primary analysis was estimable | the fit did not return `ok` |
+
+**Per-sample continuity, not a pooled share.** Table 6b is one figure over everybody and would look healthy for a
+file correctly phased for most people and switched for some. So continuity is required per participant and on
+**both** flanks: FLARE's own markers either side of the gene are looked up one position at a time in both files,
+and a participant is kept only if every informative marker agrees on each side. No informative marker on a side is
+"no evidence", which drops that participant.
+
+**Disclosure.** Every person count is declared for suppression, including the ones an integration review found
+undeclared: 6b's `people_in_both_files` and `informative_heterozygous_haplotype_pairs`, 6c's `samples`, and 6's
+`samples_in_the_chr17_file`. The two agreement shares in 6b are declared dependent on those counts and blank when
+either is hidden. No count is written into prose anywhere: table 15 carries a declared `people` column and a
+categorical `detail`, 9a's `result` is categorical, and the phase-alignment note names no figure. No exception
+message reaches output — `why()` maps a failure to its type and a fixed reason, because a storage client's message
+carries the URI it failed on. The suite runs an adversarial 12-person overlap and asserts that the counts print as
+`<=20`, the dependent shares blank, no table contains the exact overlap, and the verdict is STOP.
+
+**Two faults the tests found on the way.** The reference category for compositional covariates was chosen among
+all of them including constant-zero ones, so when an ancestry was absent from the analysed population the
+surviving columns still summed to a constant and the fit returned `LinAlgError`. And the fixture had built PNPLA3
+from the SLC16A11 haplotype array, making rs738409 a deterministic function of the exposure — so the conditional
+model, the whole point of this topic, had never once been exercised by the suite.
+
+#### The one-cell recipe
+
+Terminal:
+
+```
+cd ~/repos/new && git pull
+```
+
+Notebook, one cell:
+
+```
+REPO = "/home/jupyter/repos/new"
+BUCKET = ""
+OUT_DIR = "/home/jupyter/runs37"
+CDR = ""
+LA_RELEASE = ""
+MAX_GIB = 60
+STAGE = "parked"
+TOPIC = "37"
+NOTEBOOK = "parked37"
+exec(open(f"{REPO}/RUN_PM_IN_WORKBENCH.py").read())
+```
+
+Read **table 15** first; it names the gate that stopped it, or says GO. Send back
+`runs37/new_runs/parked37/tables/ALL_TABLES.txt`, masked, with nothing from `state/` and no `_INTERNAL` file.

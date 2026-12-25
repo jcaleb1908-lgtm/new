@@ -20,6 +20,7 @@ Usage: python topics/37-slc16a11-pnpla3/code/test_synthetic.py
 """
 import io
 import os
+import re
 import struct
 import shutil
 import sys
@@ -117,6 +118,16 @@ def write_global(d, chroms=(17, 22)):
                 fh.write(s + "\t" + "\t".join(f"{x:.4f}" for x in row) + "\n")
 
 
+def write_relatedness(aux, n_flagged=30):
+    """The release's flagged-related-samples list, so the selection filter has something to apply."""
+    os.makedirs(os.path.join(aux, "relatedness"), exist_ok=True)
+    with open(os.path.join(aux, "relatedness", "relatedness_flagged_samples.tsv"), "w") as fh:
+        fh.write("sample_id\n")
+        for sm in SAMPLES[:n_flagged]:
+            fh.write(sm + "\n")
+    return set(SAMPLES[:n_flagged])
+
+
 def write_genome_ancestry(aux, preds=True):
     """The two genome-wide files that sit beside the release: the PC table and the rye admixture estimates.
 
@@ -155,7 +166,25 @@ def genome_ancestry(aux):
     print(f"  genome-wide ancestry: PCs preferred, rye admixture as the fallback, each naming its file")
 
 
-def write_fixture(d, haps, snps, extra_sites=(7041000, 7042500, 7043500), drop=()):
+# Phase-informative markers either side of SLC16A11, written identically into both files. Each is heterozygous
+# for every sample with the ALT on haplotype 1, so an aligned pair of files agrees at all of them and a swapped
+# pair disagrees at all of them - which is what per-sample continuity across both flanks is reading.
+FLANK_UP, FLANK_DOWN = (6_980_000, 7_020_000), (7_120_000, 7_180_000)
+
+
+def flank_rows(fmt, swap=False, sides=(FLANK_UP, FLANK_DOWN), n_cols=None):
+    """VCF rows for the flank markers, in whichever FORMAT the file uses."""
+    out = []
+    for side in sides:
+        for pos in side:
+            gt = "0|1" if swap else "1|0"
+            cell = f"{gt}:2:2" if fmt.startswith("GT") else gt
+            out.append((pos, "\t".join([CHROM, str(pos), f"f{pos}", "A", "C", ".", "PASS", ".", fmt]
+                                        + [cell] * (n_cols or len(SAMPLES)))))
+    return out
+
+
+def write_fixture(d, haps, snps, extra_sites=(7041000, 7042500, 7043500), drop=(), flanks=True):
     """A FLARE-shaped VCF: the five SLC16A11 sites, some neighbours, and a record whose FORMAT is in another order.
 
     `drop` leaves those rs numbers out, which is how the real release behaves: FLARE writes only the markers it
@@ -183,6 +212,8 @@ def write_fixture(d, haps, snps, extra_sites=(7041000, 7042500, 7043500), drop=(
     for pos in extra_sites:
         rows.append((pos, "\t".join([CHROM, str(pos), f"x{pos}", "A", "C", ".", "PASS", ".", "GT:AN1:AN2"]
                                     + ["0|0:2:2"] * len(SAMPLES))))
+    if flanks and snps is F.SLC16A11:
+        rows += flank_rows("GT:AN1:AN2")
     rows.sort()
     # One writer for both chromosomes: which one follows from the SNP list it was given.
     chrom = CHROM if snps is F.SLC16A11 else "chr22"
@@ -204,13 +235,16 @@ def write_fixture(d, haps, snps, extra_sites=(7041000, 7042500, 7043500), drop=(
     return path, [r[0] for r in rows]
 
 
-def write_phased(aux, haps, snps, swap=False, filler=0, drop=(), wrong_ref=()):
+def write_phased(aux, haps, snps, swap=False, filler=0, drop=(), wrong_ref=(), flanks=True,
+                 flank_sides=(FLANK_UP, FLANK_DOWN), samples=None):
     """The v9 phased callset's shape: GT and no ancestry fields, every site, in `aux/phasing/`. The haplotypes are
     written in the SAME order as the FLARE fixture, because that is what the real files should do and what table 6b
     exists to prove; `swap_phase` below writes the other order to show the check can fail."""
     chrom = CHROM if snps is F.SLC16A11 else "chr22"
+    cols = list(SAMPLES if samples is None else samples)
+    keep_j = [SAMPLES.index(x) for x in cols]
     meta = ["##fileformat=VCFv4.2", '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">']
-    head = "\t".join(["#CHROM", "POS", "ID", "REF", "ALT", "QUAL", "FILTER", "INFO", "FORMAT"] + SAMPLES)
+    head = "\t".join(["#CHROM", "POS", "ID", "REF", "ALT", "QUAL", "FILTER", "INFO", "FORMAT"] + cols)
     rows = []
     for i, (rs, pos, ref, alt, _p, _s) in enumerate(snps):
         if rs in drop:                      # the position is simply not in this file
@@ -218,17 +252,20 @@ def write_phased(aux, haps, snps, swap=False, filler=0, drop=(), wrong_ref=()):
         if rs in wrong_ref:                 # the position is here, carrying alleles this study cannot use
             ref = "A" if ref != "A" else "G"
         cells = []
-        for j in range(len(SAMPLES)):
+        for j in keep_j:
             (k1, g1, _a1), (k2, g2, _a2) = haps[2 * j], haps[2 * j + 1]
             g1, g2 = (g2[i], g1[i]) if swap else (g1[i], g2[i])
             cells.append(".|." if "missing_gt" in (k1, k2) else
                          f"{g1}/{g2}" if "unphased" in (k1, k2) else f"{g1}|{g2}")
         rows.append((pos, "\t".join([chrom, str(pos), rs, ref, alt, ".", "PASS", ".", "GT"] + cells)))
+    if flanks and snps is F.SLC16A11:
+        rows += flank_rows("GT", swap=swap, sides=flank_sides, n_cols=len(cols))
     # `filler` records between the study's own SNPs, which is what a full-density callset looks like: none of them
     # is wanted, but a window spanning the five SNPs has to read every one of them.
     taken = {p for p, _ in rows}
-    spare = [p for p in range(min(taken) + 1, max(taken)) if p not in taken][:filler]
-    flat = "\t".join("0|0" for _ in SAMPLES)
+    gene = {p for p in taken if min(x[1] for x in snps) <= p <= max(x[1] for x in snps)}
+    spare = [p for p in range(min(gene) + 1, max(gene)) if p not in taken][:filler] if gene else []
+    flat = "\t".join("0|0" for _ in cols)
     for p in spare:
         rows.append((p, "\t".join([chrom, str(p), f"filler{p}", "A", "C", ".", "PASS", ".", "GT"]) + "\t" + flat))
     rows.sort()
@@ -272,6 +309,69 @@ def discovery(release):
     assert miss["lai"] is None and "not found under" in miss["how"], miss
     # And a mount_root that does not exist at all is the same answer, not a crash.
     assert F.find_aux(mount_root=os.path.join(empty, "nope"), uris=())["lai"] is None
+
+
+def contract(release):
+    """The reader's public shape, asserted rather than assumed.
+
+    Two topics now read this release through two different modules, and a convergence of the two is on the cards.
+    These are the names and keys the V37 cell depends on: a refactor that renames one of them should fail here
+    rather than in a Workbench run, where the cost of finding out is a person's afternoon."""
+    import inspect
+    for name, params in (("read_gene", ("lai", "chrom", "snps", "vcf", "ancestry", "per_site", "max_records")),
+                         ("phase_agreement", ("lai", "phased_vcf", "chrom", "positions")),
+                         ("flank_positions", ("lai", "chrom", "lo", "hi")),
+                         ("genome_ancestry", ("aux",)),
+                         ("classify", ("gene", "want")),
+                         ("fetch", ("vcf", "chrom", "beg", "end")),
+                         ("calls", ("record", "alt", "n_samples", "ancestry")),
+                         ("gt_pairs", ("record", "n_samples"))):
+        fn = getattr(F, name, None)
+        assert callable(fn), f"flare37.{name} is gone, and the V37 cell calls it"
+        sig = list(inspect.signature(fn).parameters)
+        for arg in params:
+            assert arg in sig, f"flare37.{name} no longer takes {arg}: {sig}"
+    g = F.read_gene(release, CHROM, F.SLC16A11)
+    for key in ("samples", "codes", "codes_agree", "sites_in_window", "status", "snps", "g", "a"):
+        assert key in g, f"read_gene no longer returns {key}"
+    assert set(g["status"]) == {x[0] for x in F.SLC16A11}, "status does not cover every SNP asked for"
+    assert g["g"].ndim == 3 and g["g"].shape[1] == 2, f"genotypes are not [SNP, haplotype, sample]: {g['g'].shape}"
+    assert F.PHASED.format(chrom="chr17").endswith(".vcf.bgz"), F.PHASED
+    print("  reader contract: every name, argument and returned key the cell depends on is present")
+
+
+def continuity(release, haps):
+    """Per-sample phase continuity, on each flank separately, which is what a pooled figure cannot give.
+
+    Three cases: both files aligned, so every informative marker agrees; the phased file swapped, so every one
+    disagrees; and a flank with no shared marker at all, where the answer must be "no evidence" rather than a
+    silent pass. The last is the one that matters - a sample with nothing to check on one side is dropped."""
+    aux = os.path.dirname(os.path.dirname(release))
+    up_pos, dn_pos = F.flank_positions(release, CHROM, min(x[1] for x in F.SLC16A11),
+                                       max(x[1] for x in F.SLC16A11))
+    assert up_pos and dn_pos, f"the fixture has no flanking markers to test with: {up_pos}, {dn_pos}"
+
+    write_phased(aux, haps, F.SLC16A11)
+    vcf = os.path.join(aux, "phasing", f"{CHROM}.aou.v9.phased.filtered.vcf.bgz")
+    up = F.phase_agreement(release, vcf, CHROM, up_pos)
+    dn = F.phase_agreement(release, vcf, CHROM, dn_pos)
+    assert up["markers_used"] and dn["markers_used"], f"no marker compared: {up}, {dn}"
+    assert (up["agree"] == up["seen"]).all() and (up["seen"] >= 1).all(), "aligned files disagree upstream"
+    assert (dn["agree"] == dn["seen"]).all() and (dn["seen"] >= 1).all(), "aligned files disagree downstream"
+
+    write_phased(aux, haps, F.SLC16A11, swap=True)
+    sw = F.phase_agreement(release, vcf, CHROM, up_pos)
+    assert sw["seen"].sum() and not sw["agree"].sum(), \
+        f"a swapped file still agreed on {int(sw['agree'].sum())} of {int(sw['seen'].sum())} markers"
+
+    # A flank the phased file does not cover: no marker is comparable, so nobody has evidence on that side.
+    write_phased(aux, haps, F.SLC16A11, flank_sides=(FLANK_UP,))
+    none = F.phase_agreement(release, vcf, CHROM, dn_pos)
+    assert none["markers_used"] == 0 and none["seen"].sum() == 0, \
+        f"a flank with no shared marker reported {none['markers_used']} markers and {int(none['seen'].sum())} seen"
+    print("  phase continuity: aligned agrees on both flanks, swapped agrees on none, an uncovered flank "
+          "reports no evidence")
+    write_phased(aux, haps, F.SLC16A11)
 
 
 def status(release, haps):
@@ -322,7 +422,7 @@ def dense(release, haps):
     write_phased(aux, haps, F.SLC16A11)                       # back to the plain fixture for the cell runs
 
 
-def cell(release, haps, swap=False):
+def cell(release, haps, swap=False, overlap=None):
     """The V37 cell itself, against that release and a synthetic CDR. BigQuery is mocked; nothing here is real.
 
     `swap` writes the phased callset with each person's two haplotypes the other way round, which is the failure
@@ -339,11 +439,17 @@ def cell(release, haps, swap=False):
     # fixture is thinned exactly as the real release is - P443T, G340S and rs738409 absent - and the phased callset
     # beside it carries every site, which is the arrangement the cell is now built for.
     aux = os.path.dirname(os.path.dirname(release))
-    write_fixture(release, haps, F.PNPLA3, extra_sites=(), drop=("rs738409",))
-    write_phased(aux, haps, F.SLC16A11, swap=swap)
-    write_phased(aux, haps, F.PNPLA3)
+    # PNPLA3 is a SEPARATE locus, so it gets its own genotypes. Reusing the SLC16A11 haplotype array made the
+    # rs738409 dosage a deterministic function of the exposure, which is collinear with it: the conditional model -
+    # the whole point of this topic - came back singular and was never actually exercised by the suite.
+    r22 = np.random.default_rng(822)
+    haps22 = [(k, (int(r22.integers(0, 2)),), a) for k, _g, a in haps]
+    write_fixture(release, haps22, F.PNPLA3, extra_sites=(), drop=("rs738409",))
+    write_phased(aux, haps, F.SLC16A11, swap=swap, samples=overlap)
+    write_phased(aux, haps22, F.PNPLA3)
     write_global(release)
     write_genome_ancestry(aux)
+    flagged = write_relatedness(aux)
 
     n = len(SAMPLES)
     pid = np.array([int(s) for s in SAMPLES])
@@ -379,6 +485,29 @@ def cell(release, haps, swap=False):
     assert not C.STATE["failed"], f"the cell failed a part: {C.STATE['failed']}"
     tables = os.path.join(run, "tables")
     got = sorted(f for f in os.listdir(tables) if f.startswith("V37_"))
+    if overlap is not None:
+        # ADVERSARIAL: the two files share only a handful of people, so every person count in the overlap tables
+        # is a small count. None of them may be printed, the ratios that rest on them must be blanked, and the
+        # cell must stop. This is the case where a figure written into prose instead of a declared column, or a
+        # share left beside a hidden denominator, would disclose the overlap exactly.
+        six = pd.read_csv(os.path.join(tables, "V37_6b.csv")).iloc[0]
+        assert str(six["people_in_both_files"]) == "<=20", \
+            f"an overlap of {len(overlap)} people was printed exactly: {six['people_in_both_files']}"
+        assert str(six["informative_heterozygous_haplotype_pairs"]) == "<=20", \
+            f"the informative-pair count was printed exactly: {six['informative_heterozygous_haplotype_pairs']}"
+        for col in ("haplotypes_agree_as_they_stand", "haplotypes_agree_if_1_and_2_are_swapped"):
+            assert str(six[col]).strip() in ("", "nan"), \
+                f"{col} survived beside a suppressed denominator: {six[col]!r}"
+        # And nowhere in any table does the exact overlap appear as a number.
+        for f in got:
+            body = open(os.path.join(tables, f)).read()
+            assert not re.search(rf"(?<![\d.]){len(overlap)}(?![\d.])", body), \
+                f"{f} contains the exact overlap {len(overlap)}"
+        fifteen = pd.read_csv(os.path.join(tables, "V37_15.csv"))
+        assert fifteen.iloc[-1]["verdict"] == "STOP", "a handful of shared people reached GO"
+        print(f"  adversarial small overlap: counts suppressed, dependent shares blanked, verdict "
+              f"{fifteen.iloc[-1]['verdict']}")
+        return
     if swap:
         # The gate must stop the cell: table 6b written and saying no, and nothing that depends on ancestry after it.
         six = pd.read_csv(os.path.join(tables, "V37_6b.csv"))
@@ -391,14 +520,47 @@ def cell(release, haps, swap=False):
             f"the swapped fixture should agree almost perfectly the other way round: {six.to_dict('records')}"
         assert int(six.iloc[0]["informative_heterozygous_haplotype_pairs"]) > 0, \
             "no informative marker was found, so the agreement figure means nothing"
+        fifteen = pd.read_csv(os.path.join(tables, "V37_15.csv"))
+        assert fifteen.iloc[-1]["verdict"] == "STOP", f"the summary says GO on a swapped file: {fifteen.iloc[-1]}"
         for t in ("V37_9.csv", "V37_10.csv"):
             assert t not in got, f"{t} was written although the haplotypes do not line up: {got}"
         print(f"topic 37 gate: swapped phase caught, agreement "
               f"{float(six.iloc[0]['haplotypes_agree_as_they_stand']):.3f}, {len(got)} tables and then it stopped")
         return
-    for t in ("V37_5.csv", "V37_6.csv", "V37_6b.csv", "V37_7.csv", "V37_8.csv", "V37_9.csv", "V37_10.csv",
-              "V37_11.csv", "V37_13.csv", "V37_14.csv"):
+    for t in ("V37_A1.csv", "V37_A2.csv", "V37_A3.csv", "V37_A4.csv", "V37_5.csv", "V37_6.csv", "V37_6b.csv",
+              "V37_6d.csv", "V37_7.csv", "V37_8.csv", "V37_9.csv", "V37_9a.csv", "V37_9b.csv", "V37_10.csv",
+              "V37_11.csv", "V37_13.csv", "V37_14.csv", "V37_15.csv"):
         assert t in got, f"{t} was not written: the cell stopped before it ({got})"
+    # The gates split into two kinds on this fixture, and the split is the point. Everything about whether the
+    # DATA can answer the question must pass; the gates about whether there is ENOUGH data must stop, because 600
+    # synthetic people cannot reach 1,000 cases and are not meant to. A fixture that reached GO would mean the
+    # power gates had stopped biting.
+    fifteen = pd.read_csv(os.path.join(tables, "V37_15.csv")).set_index("gate")
+    integrity = ["local-ancestry release readable", "all five SLC16A11 SNPs in the phased callset",
+                 "PNPLA3 rs738409 in the phased callset", "haplotype orientation agrees (table 6b)",
+                 "per-sample phase continuity on both flanks (table 6d)", "genome-wide ancestry linked",
+                 "relatedness filter applied"]
+    for g in integrity:
+        assert fifteen.loc[g, "verdict"] == "pass", f"{g}: {fifteen.loc[g].to_dict()}"
+    assert fifteen.loc[f"at least {1000:,} cases with an ancestry call", "verdict"] == "STOP", \
+        "600 synthetic people cleared a 1,000-case gate, so the gate is not reading the count"
+    assert fifteen.iloc[-1]["verdict"] == "STOP", "OVERALL says GO although a gate stopped"
+
+    # The relatedness filter removed exactly the flagged samples, and they are out of the analysed set.
+    nine_a = pd.read_csv(os.path.join(tables, "V37_9a.csv"))
+    removed = nine_a.loc[nine_a["check"].str.startswith("related"), "people_removed"].iloc[0]
+    assert int(float(str(removed).replace("<=20", "0"))) == len(flagged), \
+        f"{removed} removed against {len(flagged)} flagged"
+    # Table 13 is the plan, fitted: every analysis it declares and no analysis it does not.
+    thirteen = pd.read_csv(os.path.join(tables, "V37_13.csv"))
+    plan = pd.read_csv(os.path.join(tables, "V37_A4.csv"))
+    assert len(thirteen) == len(plan), \
+        f"table 13 fitted {len(thirteen)} analyses against the {len(plan)} table A4 declares"
+    assert list(thirteen["analysis"]) == list(plan["analysis"]), \
+        "table 13 is not the plan in the plan's own order, so something was added or reordered after the fact"
+    assert set(thirteen["family"]) == {"primary", "secondary", "negative_control", "sensitivity"}, \
+        f"the fitted families do not match the plan: {sorted(set(thirteen['family']))}"
+    assert thirteen["alpha"].nunique() == 2, "the multiplicity correction is not reaching the fitted table"
     # The join, the conditional table and the fit all have to have run on numbers, not on an empty frame.
     nine = pd.read_csv(os.path.join(tables, "V37_9.csv"))
     assert int(str(nine.iloc[0]["people_joined_to_the_CDR"]).replace("<=20", "0")) == n, nine.to_dict("records")
@@ -501,9 +663,12 @@ def main():
         assert "AN1" in str(exc), exc
 
     discovery(d)
+    contract(d)
     genome_ancestry(os.path.dirname(os.path.dirname(d)))
     status(d, haps)
+    continuity(d, haps)
     dense(d, haps)
+    cell(d, haps, overlap=SAMPLES[:12])
     cell(d, haps)
     # The same study, with the phased callset's haplotypes the other way round: the gate has to catch it.
     swapped = os.path.join(tempfile.mkdtemp(prefix="flare37_swap_"), "local_ancestry_inference", "v9")

@@ -277,6 +277,72 @@ def fetch(vcf, chrom, beg, end, size=None, max_records=200):
             yield [x.decode() for x in f[:9]] + [f[9] if len(f) > 9 else b""]
 
 
+def gt_pairs(record, n_samples):
+    """A bi-allelic record -> int8 [2, n_samples] of 0/1 per haplotype, -1 where missing, unphased or not 0/1.
+
+    For flanking markers there is no risk allele to name, so this reads the genotype as the file writes it. A
+    record with more than one ALT returns all -1: two files can split a multi-allelic site differently, and an
+    allele index does not mean the same thing in both."""
+    keys = record[8].split(":")
+    if "GT" not in keys:
+        return np.full((2, n_samples), -1, dtype=np.int8)
+    ig = keys.index("GT")
+    out = np.full((2, n_samples), -1, dtype=np.int8)
+    if "," in record[4]:
+        return out
+    code, uniq = pd.factorize(np.array(record[9].split(b"\t"), dtype=object))
+    if len(code) != n_samples:
+        raise ValueError(f"{len(code):,} sample columns against {n_samples:,} names in the header")
+    table = np.full((len(uniq), 2), -1, dtype=np.int8)
+    for j, cell in enumerate(uniq):
+        gt = cell.decode().rstrip("\r").split(":")[ig].split("|")
+        if len(gt) == 2 and set(gt) <= {"0", "1"}:
+            table[j, 0], table[j, 1] = int(gt[0]), int(gt[1])
+    return table[code].T
+
+
+def flank_positions(lai, chrom, lo, hi, width=200_000, n=6, max_records=900):
+    """Up to n FLARE marker positions on EACH side of (lo, hi), nearest the gene first.
+
+    The flanks are where per-sample phase continuity is tested. FLARE's own file is thinned, so a 200 kb window
+    holds tens of markers rather than thousands, and only their positions are taken here - the genotypes are read
+    one position at a time, from both files, by `phase_agreement`."""
+    vcf = f"{lai}/local/{chrom}.anc.vcf.gz"
+    size = object_size(vcf)
+    up = [int(r[1]) for r in fetch(vcf, chrom, max(1, lo - width), lo - 1, size, max_records=max_records)]
+    dn = [int(r[1]) for r in fetch(vcf, chrom, hi + 1, hi + width, size, max_records=max_records)]
+    return sorted(up)[-n:], sorted(dn)[:n]
+
+
+def phase_agreement(lai, phased_vcf, chrom, positions, samples_f=None, samples_p=None):
+    """Per-sample agreement between the two files' haplotype 1, at the given positions, one point lookup each.
+
+    A position counts for a sample only where BOTH files call it heterozygous 0/1 on the same REF and the same
+    single ALT: a homozygote reads the same whichever way round the haplotypes are written, and a multi-allelic
+    split is not comparable between files. Returns the FLARE sample order with per-sample agree and seen counts,
+    so the caller can judge each sample instead of pooling everyone into one number."""
+    fv = f"{lai}/local/{chrom}.anc.vcf.gz"
+    sz_f, sz_p = object_size(fv), object_size(phased_vcf)
+    sf = np.array(header(fv, sz_f)[1]) if samples_f is None else np.asarray(samples_f)
+    sp = np.array(header(phased_vcf, sz_p)[1]) if samples_p is None else np.asarray(samples_p)
+    who, i_f, i_p = np.intersect1d(sf, sp, return_indices=True)
+    agree = np.zeros(len(who), dtype=np.int32)
+    seen = np.zeros(len(who), dtype=np.int32)
+    used = 0
+    for pos in positions:
+        rf = next(iter(fetch(fv, chrom, pos, pos, sz_f, max_records=4)), None)
+        rp = next(iter(fetch(phased_vcf, chrom, pos, pos, sz_p, max_records=4)), None)
+        if rf is None or rp is None or rf[3] != rp[3] or rf[4] != rp[4] or "," in rf[4]:
+            continue
+        gf, gp = gt_pairs(rf, len(sf))[:, i_f], gt_pairs(rp, len(sp))[:, i_p]
+        het = (gf[0] != gf[1]) & (gf >= 0).all(axis=0) & (gp[0] != gp[1]) & (gp >= 0).all(axis=0)
+        seen += het
+        agree += het & (gf[0] == gp[0])
+        used += 1
+    return {"samples": who, "agree": agree, "seen": seen, "markers_used": used,
+            "markers_offered": len(list(positions))}
+
+
 # ------------------------------------------------------------------------------------------------- FLARE records
 def ancestry_codes(lai, meta):
     """{index: code} from ancestry_groups.tsv, and whether the VCF header's own ##ANCESTRY line agrees with it."""
@@ -290,7 +356,8 @@ def ancestry_codes(lai, meta):
 
 
 def calls(record, alt, n_samples, ancestry=True):
-    """One record -> int8 arrays g1, g2 (1 = the wanted ALT on that haplotype, 0 = not, -1 = missing or unphased) and
+    """One record -> int8 arrays g1, g2 (1 = the wanted ALT, 0 = the REFERENCE allele, 2 = SOME OTHER ALT, -1 =
+    missing or unphased) and
     a1, a2 (ancestry index, -1 = none). Few distinct cells exist, so each distinct text is parsed once.
 
     `ancestry=False` reads a plain phased callset, which carries GT and no ancestry: a1 and a2 come back 0, which
@@ -313,7 +380,10 @@ def calls(record, alt, n_samples, ancestry=True):
         p = cell.decode().rstrip("\r").split(":")
         gt = p[ig].split("|")
         if len(gt) == 2 and "." not in gt:
-            table[j, 0], table[j, 1] = int(gt[0] == want), int(gt[1] == want)
+            # Three states, not two. A haplotype carrying a third allele is NOT the reference haplotype, and
+            # collapsing it to 0 would let `classify` call it `reference` and put it in the unexposed group.
+            for col, al in ((0, gt[0]), (1, gt[1])):
+                table[j, col] = 0 if al == "0" else (1 if al == want else 2)
         for col, i in ((2, i1), (3, i2)):
             if 0 <= i < len(p) and p[i].isdigit():
                 table[j, col] = int(p[i])
@@ -415,7 +485,9 @@ def genome_ancestry(aux):
         raw = read_all(f"{aux}/ancestry/ancestry_preds.tsv")
     except (OSError, subprocess.SubprocessError) as exc:
         preds = None
-        why = f"{type(exc).__name__}: {exc}"
+        # The TYPE only. This string is returned to the caller and ends up in printed output, and an exception
+        # message from a storage client carries the URI it failed on.
+        why = f"{type(exc).__name__} reading ancestry_preds.tsv"
     else:
         preds, why = pd.read_csv(io.BytesIO(raw), sep="\t", dtype=str), ""
     if preds is not None and len(preds.columns):
@@ -431,7 +503,7 @@ def genome_ancestry(aux):
                 return out, f"ancestry_preds.tsv, {packed} unpacked into {wide.shape[1]} PCs"
         if pcs:
             return preds[[ident] + pcs].set_index(ident).astype(float), f"ancestry_preds.tsv, {len(pcs)} PCs"
-        why = f"ancestry_preds.tsv has no principal-component column; it holds {list(preds.columns)[:8]}"
+        why = "ancestry_preds.tsv has no principal-component column"
 
     q = pd.read_csv(io.BytesIO(read_all(f"{aux}/admixture_estimates/aou_admixture_estimates_rye_v9.Q")),
                     sep=r"\s+", header=None)
