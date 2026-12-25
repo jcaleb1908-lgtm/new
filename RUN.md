@@ -239,7 +239,7 @@ also need `genocore.py` and `wbres.py`.
 | 36 APOE ε4 × local ancestry | `V36_apoe_counts.py` | `topics/36-apoe-local-ancestry/` | The local-ancestry call per haplotype, phased with rs429358 and rs7412 |
 | 37 SLC16A11 \| PNPLA3 | `V37_slc16a11_counts.py` | `topics/37-slc16a11-pnpla3/` | The v9 local-ancestry release attached to the workspace. Phase is solved: `code/flare37.py` reads the FLARE VCFs, which carry phased GT and per-haplotype ancestry in the same record |
 | 19 CPIC mismatch audit | none yet | `topics/19-cpic-local-ancestry/` | Star alleles (CYP2D6 needs copy number) and local ancestry |
-| 20 mtDNA and microvascular disease | `V20_mtdna_counts.py` | `topics/20-mtdna-microvascular/` | A per-person haplogroup table in `snpindel/aux/mitochondria/`; the cell looks for it before it queries anything. Run it with `STAGE = "topic"`: the parked gate reads INDEX for any release that ships as files |
+| 20 mtDNA and microvascular disease | `V20_mtdna_counts.py` | `topics/20-mtdna-microvascular/` | **Ran 2026-12-25: the data is there, the haplogroup question is already answered (null) in the Million Veteran Program.** One more run, with `STAGE = "topic"`, decides whether copy number and heteroplasmy can replace it |
 | 24 NOTCH3 (CADASIL) | `V24_notch3_counts.py` | `topics/24-notch3-cadasil/` | Nothing new to load: the same two tables topic 23 reads |
 
 Shared across all of them: `RUN_PM_IN_WORKBENCH.py` (the only cell pasted into a notebook), `P00_probe.py`,
@@ -287,7 +287,7 @@ named asset, or data-is-here-but-the-exposure-needs-more-than-BigQuery. It is th
 | Topic | What it is waiting for |
 | --- | --- |
 | 19 CPIC mismatch by local ancestry | Star alleles (CYP2D6 needs copy number) **and** local ancestry. No cell yet |
-| 20 mtDNA and microvascular disease | The contents of `snpindel/aux/mitochondria/`, never listed yet. `V20_mtdna_counts.py` reads them off the mount and stops, for free, if there is no per-person haplogroup table |
+| 20 mtDNA and microvascular disease | Nothing to load. The haplogroup study is dropped on novelty; a copy-number and heteroplasmy study is the possible replacement. See its `VERDICT.md` |
 | 24 NOTCH3 (CADASIL) penetrance | Nothing new to load: it needs V23's fixed carrier query to come back, then curated cysteine-altering EGFr-domain variants |
 | 36 APOE ε4 × local ancestry | The local-ancestry call per haplotype, phased with rs429358 and rs7412. `V36_apoe_counts.py` prints the coverage and the smallest detectable difference before anything is fitted |
 | 37 SLC16A11 conditional on PNPLA3 | The same local-ancestry asset. Phase no longer blocks it: the FLARE VCFs carry phased GT with the per-haplotype ancestry call, so `V37_slc16a11_counts.py` now counts the liver cases, calls the haplotype and reads the ancestry of the risk haplotype itself |

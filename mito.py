@@ -1,9 +1,10 @@
 """Reading the All of Us v9 mitochondrial release without a cluster.
 
-The release keeps mitochondrial calls in <bucket>/v9/wgs/short_read/snpindel/aux/mitochondria/ (the folder was seen on
-2026-12-24, its contents were not). What is inside is NOT documented anywhere this repo could read, so nothing here
-assumes a file name or a column: it lists the folder, reads the release's own readme, and recognises a per-person table
-by its header. A Hail MatrixTable is reported and left alone, because reading one is a cluster job.
+The release keeps mitochondrial calls in <bucket>/v9/wgs/short_read/snpindel/aux/mitochondria/. The first real run
+(2026-12-25) found filtered_annotated/aou_filtered_metadata.tsv (one row per person: haplogroup, mito_cn, contamination,
+a NUMT false-positive tier) and an indexed VCF, plus two Hail tables. It came with no readme, so nothing here assumes a
+file name: a per-person table is recognised by its header. A Hail MatrixTable is reported and left alone, because
+reading one is a cluster job.
 
 Sample IDs are participant-level. They stay in memory; only counts leave the cell, through aou_core's masking.
 """
@@ -21,38 +22,37 @@ import localanc as LA
 import wbres as W
 
 WANT = {"mito": r"^(mitochondria|mitochondrial|mito|mtdna)$", "ancestry": r"^(ancestry|ancestries)$",
-        "relatedness": r"^relatedness$"}
+        "relatedness": r"^relatedness$", "qc": r"^qc$"}
 HAIL_RX = r"\.(mt|ht|vds)$"
 TABLE_RX = r"\.(tsv|csv|txt)(\.(gz|bgz))?$"
 VCF_RX = r"\.vcf\.(gz|bgz)$"
 ID_RX = r"^(research_id|person_id|participant_id|sample_id|sample|s|entity:.*id)$"
 HAP_RX = r"haplo_?(group|type)|^hap$|^hg$"
-CN_RX = r"(copy_?number|mt_?dna_?cn|^mt_?cn$|^cn$)"
-CONTAM_RX = r"contam"
+CN_RX = r"(copy_?number|mt_?dna_?cn|^mt_?cn$|^mito_?cn$|^cn$)"
 MASK_RX = r"(?<![\d,.])\d{7,}(?![\d,])"     # a bare number as long as a research ID
 
 
 def find_dirs(mount_root=None):
-    """{'mito': Path, 'ancestry': Path, 'relatedness': Path} on the mounted buckets. Breadth first, and it only enters
-    folders wbres.DEEPER_RX names: ~/workspace mounts millions of files, so an ungated walk can take hours."""
+    """{'mito', 'ancestry', 'relatedness', 'qc': Path} on the mounted buckets, all four from ONE release: the last three
+    are taken only from the folder that holds the mitochondrial release. The bucket keeps v7, v8 and v9 side by side,
+    and the first real run paired v9 haplogroups with v7 ancestry, which silently dropped more than half the people.
+    Breadth first, and it only enters folders wbres.DEEPER_RX names: ~/workspace mounts millions of files, so an
+    ungated walk can take hours."""
     root = Path(os.path.expanduser(str(mount_root or C.CFG.get("mount_root") or LA.MOUNT_ROOT)))
-    out = {}
     if not root.is_dir():
-        return out
+        return {}
     todo = deque((p, 1) for p in sorted(root.iterdir()) if p.is_dir())
-    while todo and len(out) < len(WANT):
+    while todo:
         d, level = todo.popleft()
         try:
             subs = sorted(e.name for e in os.scandir(d) if e.is_dir())
         except OSError:
             continue
-        for n in subs:
-            hit = next((k for k, rx in WANT.items() if re.match(rx, n, re.I)), None)
-            if hit:
-                out.setdefault(hit, d / n)
-            elif level < W.DEEP_DEPTH and re.match(W.DEEPER_RX, n, re.I):
-                todo.append((d / n, level + 1))
-    return out
+        if any(re.match(WANT["mito"], n, re.I) for n in subs):
+            return {k: d / next(n for n in subs if re.match(rx, n, re.I)) for k, rx in WANT.items()
+                    if any(re.match(rx, n, re.I) for n in subs)}
+        todo.extend((d / n, level + 1) for n in subs if level < W.DEEP_DEPTH and re.match(W.DEEPER_RX, n, re.I))
+    return {}
 
 
 def listing(folder, depth=4, cap=2000):
@@ -130,14 +130,14 @@ def read_people(folder, rel, id_col, columns):
     return d.reset_index(drop=True), n_rows
 
 
-def small_table(folder, value_rx, name):
-    """person_id and one value column out of the first table in `folder` that has both (ancestry, relatedness)."""
+def small_table(folder, value_rx, name, file_rx=""):
+    """person_id and one value column out of the first table in `folder` that has both (ancestry, extraction method)."""
     if folder is None:
         return None
-    for rel, cols in headers(folder, listing(folder, depth=2)):
-        i, v = pick(cols, ID_RX), (pick(cols, value_rx) if value_rx else None)
-        if i and (v or not value_rx):
-            return read_people(folder, rel, i, {name: v} if v else {})[0]
+    for rel, cols in headers(folder, [f for f in listing(folder, depth=2) if re.search(file_rx, f[0], re.I)]):
+        i, v = pick(cols, ID_RX), pick(cols, value_rx)
+        if i and v and i != v:
+            return read_people(folder, rel, i, {name: v})[0]
     return None
 
 

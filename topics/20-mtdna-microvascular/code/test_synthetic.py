@@ -1,5 +1,6 @@
-"""Offline test of V20 (mtDNA and diabetic microvascular disease). Synthetic people and an invented release; nothing
-here has touched the CDR, and the release's real file names and columns are unknown, so several shapes are tried.
+"""Offline test of V20 (mtDNA and diabetic microvascular disease). Synthetic people; nothing here has touched the CDR.
+The "full" release copies the file names, columns and v7-beside-v9 layout the first real run reported (2026-12-25); the
+others are invented shapes.
 
 Usage: python topics/20-mtdna-microvascular/code/test_synthetic.py
 """
@@ -25,9 +26,10 @@ AUX = ("controlled-data", "v9", "wgs", "short_read", "snpindel", "aux")
 rng = np.random.default_rng(20)
 N = 60_000
 pid = np.arange(3_000_001, 3_000_001 + N)
-anc = rng.choice(["eur", "afr", "eas"], N, p=[0.60, 0.38, 0.02])
+anc = rng.choice(["eur", "afr", "eas", "sas"], N, p=[0.60, 0.355, 0.02, 0.025])
 POOL = {"eur": ["H1a", "H3b", "HV0a", "U3a", "U5b", "K1a", "J1c", "T2b", "V7", "X2b"], "afr": ["L0a", "L1b", "L2a1", "L3e"],
-        "eas": ["N9a1", "D4", "M7b"]}
+        "eas": ["N9a1", "D4", "M7b"], "sas": ["M5a", "M3a", "M2a", "R5a"]}
+METHOD = np.where(np.arange(N) % 3 == 0, "Autogen", "Chemogen")
 hap = np.array([rng.choice(POOL[a]) for a in anc], dtype=object)
 RATE = {"dm_renal": 0.30, "dm_neuro": 0.30, "dm_retina": 0.15, "ckd": 0.35, "esrd": 0.05, "dm_t1": 0.08}
 CODE = {"dm": "E11.9", "dm_t1": "E10.9", "dm_renal": "E11.22", "dm_neuro": "E11.42", "dm_retina": "E11.319",
@@ -54,8 +56,14 @@ def bq(dm_share, log):
             a = pd.Timestamp("2018-01-01")
             out = [pd.DataFrame({"person_id": pid[dm], "set_key": "dm", "first_date": a,
                                  "last_date": np.where(once[dm], a, a + pd.Timedelta(days=300)), "n_records": 2})]
+            u = rng.random(N)
             for k, r in RATE.items():
                 s = dm & (rng.random(N) < r)
+                # Every sas person with a kidney code has nephropathy, bar a dozen: table 7 must hide nephropathy.
+                if k == "dm_renal":
+                    s = np.where(anc == "sas", dm & (u < 0.40), s)
+                if k in ("ckd", "esrd"):
+                    s = np.where(anc == "sas", (k == "ckd") & dm & (u >= 0.40) & (u < 0.44), s)
                 out.append(pd.DataFrame({"person_id": pid[s], "set_key": k, "first_date": a,
                                          "last_date": a, "n_records": 1}))
             return pd.concat(out, ignore_index=True)
@@ -63,7 +71,21 @@ def bq(dm_share, log):
     return bqcheck.checked(run)
 
 
-def release(name, people=True, ancestry=True, vcf=True, hail=False, id_name="s", gz=True):
+def side_files(aux, who, labels):
+    """The ancestry, relatedness and qc folders of one release."""
+    for f in ("ancestry", "relatedness", "qc"):
+        os.makedirs(os.path.join(aux, f))
+    pd.DataFrame({"research_id": who, "ancestry_pred": labels, "pca_features": "[0.1]"}).to_csv(
+        os.path.join(aux, "ancestry", "ancestry_preds.tsv"), sep="\t", index=False)
+    pd.DataFrame({"sample_id": who[:3000]}).to_csv(
+        os.path.join(aux, "relatedness", "relatedness_flagged_samples.tsv"), sep="\t", index=False)
+    pd.DataFrame({"research_id": who, "qc_flag": "none"}).to_csv(
+        os.path.join(aux, "qc", "all_samples.tsv"), sep="\t", index=False)
+    pd.DataFrame({"research_id": pid, "dna_extraction_method": METHOD}).to_csv(
+        os.path.join(aux, "qc", "dna_extraction_method.tsv"), sep="\t", index=False)
+
+
+def release(name, people=True, ancestry=True, vcf=True, hail=False, id_name="s", gz=True, real=False, covered=N):
     root = os.path.join(TMP, name)
     aux = os.path.join(root, *AUX)
     mt = os.path.join(aux, "mitochondria", "v9")
@@ -73,19 +95,21 @@ def release(name, people=True, ancestry=True, vcf=True, hail=False, id_name="s",
     if hail:
         os.makedirs(os.path.join(mt, "chrM.mt", "entries", "rows"))
     if people:
-        pd.DataFrame({id_name: pid, "major_haplogroup": hap, "mtdna_copy_number": rng.normal(200, 30, N).round(1)}).to_csv(
-            os.path.join(mt, "samples.tsv" + (".bgz" if gz else "")), sep="\t", index=False,
-            compression="gzip" if gz else None)
+        cn = (rng.normal(200, 20, N) + 100 * (METHOD == "Autogen")).round(1)
+        t = pd.DataFrame({id_name: pid, "major_haplogroup": hap, "mito_cn" if real else "mtdna_copy_number": cn})
+        if real:                                                         # the header the real run reported
+            t.insert(1, "participant_id", pid)
+            t = t.assign(contamination=0.001, contam_high_het="false",
+                         numt_fp_risk_tier=np.where(np.arange(N) < 10, "high", "low"))
+        t.to_csv(os.path.join(mt, "samples.tsv" + (".bgz" if gz else "")), sep="\t", index=False,
+                 compression="gzip" if gz else None)
     if vcf:
         for f in ("chrM.vcf.bgz", "chrM.vcf.bgz.tbi"):
             open(os.path.join(mt, f), "w").close()
     if ancestry:
-        os.makedirs(os.path.join(aux, "ancestry"))
-        pd.DataFrame({"research_id": pid, "ancestry_pred": anc, "pca_features": "[0.1]"}).to_csv(
-            os.path.join(aux, "ancestry", "ancestry_preds.tsv"), sep="\t", index=False)
-        os.makedirs(os.path.join(aux, "relatedness"))
-        pd.DataFrame({"sample_id": pid[:3000]}).to_csv(
-            os.path.join(aux, "relatedness", "relatedness_flagged_samples.tsv"), sep="\t", index=False)
+        side_files(aux, pid[:covered], anc[:covered])
+    # An older release sits beside v9 in the real bucket and sorts first. Its labels are wrong here on purpose.
+    side_files(os.path.join(root, AUX[0], "v7", *AUX[2:]), pid[: N // 2], "eur")
     return root
 
 
@@ -136,8 +160,10 @@ for h, want in (("H1a", "H"), ("HV0a", "HV"), ("L2a1", "L2"), ("L3e", "L3"), ("U
                 (np.nan, "unassigned"), ("NA", "unassigned"), ("H", "H")):
     assert M.major(h) == want, f"{h} -> {M.major(h)}, not {want}"
 
-v, log, tdir, txt, ns = run("full", release("full"))
-assert v.startswith("CONTINUE"), v
+v, log, tdir, txt, ns = run("full", release("full", real=True))
+assert v.startswith("SIZE OK"), v
+assert {p.parts[-6] for p in ns["REL"]["dirs"].values()} == {"v9"}, f"mixed releases: {ns['REL']['dirs']}"
+assert abs(ns["REL"]["ancestry_share"] - 1) < 1e-9, "the v7 ancestry file was read for a v9 release"
 assert "535,662 samples" in txt and "example id #" in txt, "the readme was not printed, or its ID was not masked"
 people = ns["OUT"]["people"]
 assert not people["person_id"].isin(pid[:3000]).any(), "flagged relatives were kept"
@@ -146,6 +172,7 @@ t8 = pd.read_csv(os.path.join(tdir, "V20_8.csv"), keep_default_na=False)
 assert not [c for c in t8.columns if "with" in c or "cases" in c], "the haplogroup table shows an outcome count"
 # One cell of table 8 by hand, from the closed form, so a wrong denominator (all ancestries, not one) cannot pass.
 g = people[people["ancestry"].eq("eur")]
+assert (people.set_index("person_id")["ancestry"] == pd.Series(anc, index=pid).loc[people["person_id"]]).all()
 k, n, s = g["major"].eq("H").sum(), len(g), g["nephropathy"].mean()
 from scipy.stats import norm  # noqa: E402
 zz = norm.ppf(1 - 0.025 / ns["OUT"]["tests"]) + 0.84
@@ -155,13 +182,29 @@ assert abs(float(row["smallest_OR_nephropathy"]) - want) < 0.006, (row.to_dict()
 t9 = pd.read_csv(os.path.join(tdir, "V20_9.csv"), keep_default_na=False).set_index("haplogroup")
 assert t9.loc["U3", "could_test_it"] == "yes", t9.loc["U3"].to_dict()
 assert int(t9.loc["H3", "diabetes"]) == int(g["hap"].eq("H3b").sum()), "H3 did not count H3 subclades only"
+# A detectable odds ratio can be solved for the complication count, so a count table 7 hides must blank it in table 8.
+t7 = pd.read_csv(os.path.join(tdir, "V20_7.csv"), keep_default_na=False).set_index("ancestry")
+sas = people[people["ancestry"].eq("sas")]
+assert 1 <= sas["any_kidney"].sum() - sas["nephropathy"].sum() <= 20 < sas["nephropathy"].sum(), "the case is not set up"
+assert t7.loc["sas", "with_nephropathy"] == "<=20", t7
+leak = t8[t8["ancestry"].eq("sas") & t8["smallest_OR_nephropathy"].astype(str).ne("")]
+assert leak.empty, f"a hidden count can be solved for: {leak}"
+t13 = pd.read_csv(os.path.join(tdir, "V20_13.csv"), keep_default_na=False)
+tier = t13[t13["field"].str.contains("NUMT")]
+assert set(tier["people"].astype(str)) == {"<=20"}, f"ten people in one tier are recoverable: {t13}"
+t14 = pd.read_csv(os.path.join(tdir, "V20_14.csv"), keep_default_na=False).set_index("dna_extraction_method")
+med = {k: float(v.split(" / ")[1]) for k, v in t14["copy_number_p25_p50_p75"].items()}
+assert abs(med["Autogen"] - 300) < 2 and abs(med["Chemogen"] - 200) < 2, med
 t10 = pd.read_csv(os.path.join(tdir, "V20_10.csv"), keep_default_na=False)
 assert t10["carriers"].astype(str).tolist() == ["900", "600", "300"], t10
-want = [int(people["person_id"].isin(pid[lo:3900]).sum()) for lo in (3000, 3300, 3600)]
+everyone = ns["OUT"]["release"]
+want = [int(everyone.loc[everyone["person_id"].isin(pid[lo:3900]), "dm"].sum()) for lo in (3000, 3300, 3600)]
 assert min(want) > 20 and t10["with_diabetes"].astype(int).tolist() == want, (t10, want)
 
 v, log, *_ = run("plain_ids", release("plain_ids", id_name="research_id", gz=False))
-assert v.startswith("CONTINUE"), v
+assert v.startswith("SIZE OK"), v
+v, *_ = run("part_ancestry", release("part_ancestry", covered=N // 2))
+assert v.startswith("INCONCLUSIVE: the ancestry file covers only 50%"), v
 v, log, _, txt, _ = run("hail_only", release("hail_only", people=False, vcf=False, hail=True))
 assert v.startswith("NOT WITHOUT A CLUSTER") and not log, "a release with only a Hail table must cost nothing"
 assert "Hail table" in txt and "entries" not in txt

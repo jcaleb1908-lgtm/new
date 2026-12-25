@@ -4,6 +4,7 @@
 #   2. does it hold a per-person haplogroup table, or only a Hail table that needs a cluster?
 #   3. do its sample IDs join to person_id, and how many of those people have diabetes and each complication?
 #   4. how small an effect could each haplogroup show, WITHIN one ancestry?
+#   5. can copy number and heteroplasmy be used, and how many carry m.3243A>G? (what a genotyping array cannot give)
 #
 # It never prints how many people of one haplogroup have a complication. That is the study's result, and it must not
 # be seen before the protocol is written: table 7 uses the complication rate of the whole ancestry group instead.
@@ -24,6 +25,7 @@ RC = globals().get("RUN_CONTROL", {})
 REL, OUT = {}, {}
 MIN_CELL = 21               # fewer expected people with the outcome than this is not a comparison
 MIN_CASES = 500             # people with diabetic nephropathy AND a haplogroup, below which the study is dropped
+MIN_ANCESTRY = 0.90         # an ancestry file covering less of the release than this belongs to another release
 MAX_OR = 1.30               # the best corrected detectable odds ratio must be at least this small. A design choice:
                             # the claims of 2 to 8 come from samples of a few hundred, and the biobank scans found
                             # no common-variant effect of that size
@@ -82,7 +84,8 @@ def p_people():
     rel, id_col, hap_col = REL["person"]
     cols = dict(REL["heads"])[rel]
     d, n_rows = M.read_people(REL["dirs"]["mito"], rel, id_col,
-                              {"hap": hap_col, "cn": M.pick(cols, M.CN_RX), "contam": M.pick(cols, M.CONTAM_RX)})
+                              {"hap": hap_col, "cn": M.pick(cols, M.CN_RX), "tier": M.pick(cols, r"numt.*(tier|risk)"),
+                               "high_het": M.pick(cols, r"contam_high_het")})
     d["major"] = d["hap"].map(M.major)
     REL["ids"] = d["person_id"]
     state = X.ensure(X.needs(dx=("dm", "dm_t1", "dm_renal", "dm_neuro", "dm_retina", "ckd", "esrd"), visits=False),
@@ -100,12 +103,19 @@ def p_people():
              "it, or of low-level heteroplasmy, needs the release's extraction-method file as a covariate.")
     d = d.loc[known & d["major"].ne("unassigned")].copy()
     flow = [("in the release, in this CDR, with a haplogroup", len(d))]
+    dx = state["dx"]
+    dm = set(dx.loc[dx["set_key"].eq("dm") & dx["last_date"].gt(dx["first_date"]), "person_id"])
+    cx = set(dx.loc[dx["set_key"].isin([k for y in ("nephropathy", "neuropathy", "retinopathy") for k in OUTCOMES[y]]),
+                    "person_id"]) & dm
+    d["dm"], d["cx"] = d["person_id"].isin(dm), d["person_id"].isin(cx)
+    OUT["release"] = d.copy()                   # everyone, before ancestry and relatives: parts 4 and 5 use it
 
     anc = M.small_table(REL["dirs"].get("ancestry"), r"^ancestry_pred$|^ancestry$|predicted_ancestry", "ancestry")
     REL["has_ancestry"] = anc is not None
     if anc is not None:
         d = d.merge(anc, on="person_id", how="left")
         d["ancestry"] = d["ancestry"].fillna("").str.lower()
+        REL["ancestry_share"] = float(d["ancestry"].ne("").mean())
         d = d.loc[d["ancestry"].ne("")]
         flow.append(("with a predicted genetic ancestry", len(d)))
     else:
@@ -122,10 +132,7 @@ def p_people():
     else:
         print("NOTE: no flagged-relatives file was read, so relatives are still in these counts.")
 
-    dx = state["dx"]
-    dx = dx.loc[dx["person_id"].isin(set(d["person_id"]))]
-    dm = dx.loc[dx["set_key"].eq("dm") & dx["last_date"].gt(dx["first_date"])]
-    d = d.loc[d["person_id"].isin(set(dm["person_id"]))].copy()
+    d = d.loc[d["dm"]].drop(columns=["dm", "cx"]).copy()
     flow.append(("with diabetes codes on two or more dates", len(d)))
     for name, keys in {**OUTCOMES, "any_kidney": ("dm_renal", "ckd", "esrd"), "type1_code": ("dm_t1",)}.items():
         d[name] = d["person_id"].isin(set(dx.loc[dx["set_key"].isin(keys), "person_id"])).astype(int)
@@ -134,13 +141,17 @@ def p_people():
     OUT["people"] = d
     t = d.groupby("ancestry").agg(diabetes=("person_id", "size"), **{f"with_{k}": (k, "sum") for k in
                                   ("nephropathy", "any_kidney", "neuropathy", "retinopathy", "esrd")}).reset_index()
-    C.show("7", "Diabetes and its complications, by genetic ancestry", t.sort_values("diabetes", ascending=False),
+    t7 = C.show("7", "Diabetes and its complications, by genetic ancestry", t.sort_values("diabetes", ascending=False),
            counts=[c for c in t.columns if c != "ancestry"], group_cols=[],
            partitions=[("diabetes", c) for c in t.columns if c.startswith("with_")] +
                       [("with_any_kidney", "with_nephropathy"), ("with_any_kidney", "with_esrd")],
            note="Nephropathy, neuropathy and retinopathy are the diabetes-specific codes (E08-E13 with .2, .4 and .3x; "
                 "250.4, 250.6, 357.2, 362.0). any_kidney adds chronic kidney disease and ESRD codes of any cause. One "
                 "code counts, at any time: a protocol would add eGFR and albuminuria, and date the complication.")
+    # A detectable odds ratio is a function of the complication count, so it can be solved for it. Where table 7 hides
+    # a count, tables 8 and 9 must not print the figure that gives it back.
+    OUT["hidden"] = {(r["ancestry"], c[5:]) for _, r in t7.iterrows() for c in t7.columns
+                     if c.startswith("with_") and "<=20" in (str(r[c]), str(r["diabetes"]))}
 C.part("2 the people", p_people)
 
 
@@ -162,7 +173,8 @@ def p_power():
             r = {"ancestry": anc, "haplogroup": h, "diabetes": int(k), "_n": n}
             for y in main:
                 share = g[y].mean()
-                r[f"_{y}"] = share if k * share >= MIN_CELL and (n - k) * share >= MIN_CELL else np.nan
+                ok = (anc, y) not in OUT["hidden"] and k * share >= MIN_CELL and (n - k) * share >= MIN_CELL
+                r[f"_{y}"] = share if ok else np.nan
             rows.append(r)
     t = pd.DataFrame(rows)
     tests = int(t[[f"_{y}" for y in main]].notna().sum().sum())
@@ -188,7 +200,7 @@ def p_power():
            note="Haplogroup against everyone else in the same ancestry group, 80% power, two-sided 0.05 divided by the "
                 "number of tests. Uses the ancestry group's overall complication rate, never the haplogroup's own. "
                 "Ignores covariates, so the real figure is worse. An odds ratio below 1 reads as its inverse. Blank: "
-                f"fewer than {MIN_CELL} expected with the outcome.")
+                f"fewer than {MIN_CELL} expected with the outcome, or table 7 hides its count.")
     if not REL.get("has_ancestry"):
         print("WARNING: no ancestry file was read. Haplogroup follows ancestry, so table 8 is not usable as a design.")
 
@@ -197,7 +209,7 @@ def p_power():
         g = d.loc[d["ancestry"].eq(anc)]
         k = int(g["hap"].astype(str).str.contains(rx, regex=True).sum()) if len(g) else 0
         share = g[y].mean() if len(g) else np.nan
-        ok = k > 0 and k * share >= MIN_CELL
+        ok = k > 0 and (anc, y) not in OUT["hidden"] and k * share >= MIN_CELL
         m = _mde(len(g), share, k / len(g), 1.96) if ok else np.nan
         target = np.nan if pd.isna(pub) else max(pub, 1 / pub)
         rows.append({"haplogroup": name, "ancestry": anc, "outcome": y, "diabetes": k, "published_OR": pub,
@@ -222,11 +234,11 @@ def p_3243():
         C.show("10", "m.3243A>G", pd.DataFrame([{"status": f"not readable: {type(exc).__name__}: "
                                                  f"{W.safe_name(str(exc)[:120])}"}]), counts=[])
         return
-    if "ids" in REL:
-        c = c.loc[c["person_id"].isin(set(REL["ids"]))]
-    d = OUT.get("people")
-    dm = set() if d is None else set(d["person_id"])
-    cx = set() if d is None else set(d.loc[d[["nephropathy", "neuropathy", "retinopathy"]].any(axis=1), "person_id"])
+    d = OUT.get("release")
+    if d is None:
+        return
+    c = c.loc[c["person_id"].isin(set(d["person_id"]))]
+    dm, cx = set(d.loc[d["dm"], "person_id"]), set(d.loc[d["cx"], "person_id"])
     rows, last = [], None
     for cut in (0.0, 0.05, 0.10):
         p = set(c.loc[c["level"].ge(cut), "person_id"])
@@ -238,9 +250,43 @@ def p_3243():
         last = now
     C.show("10", "m.3243A>G carriers", pd.DataFrame(rows), counts=["carriers", "with_diabetes", "with_a_complication"],
            partitions=[("carriers", "with_diabetes"), ("with_diabetes", "with_a_complication")],
-           note="Diabetes here means the study population of table 6. A cut-off whose row would reveal a small "
+           note="Everyone in the release with a haplogroup, relatives and every ancestry included, so not the "
+                "population of table 6. Diabetes: codes on two or more dates. A cut-off whose row would reveal a small "
                 "difference from the row above is left out. Blood level falls with age, so it understates the tissue.")
 C.part("4 m.3243A>G", p_3243)
+
+
+def p_quality():
+    """Copy number and heteroplasmy: are they usable? Never against a complication, which would be a result."""
+    d = OUT.get("release")
+    if d is None:
+        return
+    rows = []
+    for col, name in (("tier", "NUMT false-positive risk tier"), ("high_het", "contamination by high heteroplasmy")):
+        if col in d and d[col].nunique() <= 12:         # more levels than this is a measurement, not a label
+            g = d.assign(level=d[col].fillna("missing")).groupby("level")["dm"].agg(["size", "sum"])
+            rows += [{"field": name, "level": W.safe_name(str(k)), "people": int(r["size"]),
+                      "with_diabetes": int(r["sum"])} for k, r in g.iterrows()]
+    if rows:
+        C.show("13", "The release's own quality labels", pd.DataFrame(rows), counts=["people", "with_diabetes"],
+               group_cols=["field"], partitions=[("people", "with_diabetes")],
+               note="As labelled by the release. Everyone with a haplogroup, relatives included.")
+    if "cn" not in d:
+        return
+    meth = M.small_table(REL["dirs"].get("qc"), r"extraction|method|chemistry", "method", file_rx=r"extraction")
+    d = d.merge(meth, on="person_id", how="left") if meth is not None else d.assign(method=np.nan)
+    d["method"] = d["method"].fillna("not in the file" if meth is not None else "no extraction-method file read")
+    if d["method"].nunique() > 12:
+        print("WARNING: the extraction-method column has more than 12 values, so it was not read as a label.")
+        return
+    t = pd.DataFrame([{"dna_extraction_method": W.safe_name(str(k)), "people": len(g),
+                       "with_diabetes": int(g["dm"].sum()),
+                       "copy_number_p25_p50_p75": C.pctl(g["cn"])} for k, g in d.groupby("method")])
+    C.show("14", "mtDNA copy number by DNA extraction method", t, counts=["people", "with_diabetes"], group_cols=[],
+           partitions=[("people", "with_diabetes")], deps={"copy_number_p25_p50_p75": ["people"]},
+           note="If the medians differ by method, copy number has to be compared within one method. Blood copy number "
+                "also follows the white-cell and platelet counts.")
+C.part("5 quality", p_quality)
 
 
 def p_decide():
@@ -265,15 +311,19 @@ def p_decide():
                    "does hold")
     elif not REL.get("has_ancestry"):
         verdict = "INCONCLUSIVE: no ancestry file was read, and haplogroup without ancestry measures ancestry"
+    elif REL.get("ancestry_share", 0) < MIN_ANCESTRY:
+        verdict = (f"INCONCLUSIVE: the ancestry file covers only {REL['ancestry_share']:.0%} of the release, so it "
+                   "belongs to another release")
     elif t["met"].eq("ABANDON").any() or not OUT.get("tests"):
         verdict = "ABANDON"
     else:
-        verdict = "CONTINUE to a protocol, on the haplogroups table 8 can test"
+        verdict = "SIZE OK for the haplogroups in table 8. Not a go-ahead: VERDICT.md says the question is answered"
     C.show("11", "Abandon conditions for topic 20", t, counts=[],
-           note="Data and size only. Whether the question is still open is in the topic's VERDICT.md.")
+           note="Data and size only. The size is there, but the haplogroup question was already answered in a larger "
+                "cohort: read the topic's VERDICT.md before writing anything.")
     C.show("12", "Decision for topic 20", pd.DataFrame([{"verdict": verdict}]), counts=[])
     print("TOPIC 20:", verdict)
     C.STATE["v20_verdict"] = verdict
-C.part("5 decision", p_decide)
+C.part("6 decision", p_decide)
 C.end()
 ##### END V20 #####
