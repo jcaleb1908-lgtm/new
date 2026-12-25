@@ -73,3 +73,32 @@ ancestry is attached to the wrong chromosome and both files stay internally cons
 Table 6b measures it at the sites the two files share and the cell refuses to count anything below 0.99 agreement.
 The synthetic suite writes a deliberately swapped callset to prove that gate bites (agreement falls to 0.67, and
 the cell stops after 9 tables).
+
+### 2026-12-25, the second real run: the gate fired, and not for the reason it names
+
+Table 6b came back `ancestry_can_be_carried_onto_the_phased_haplotype: NO` — but with `sites_in_both_files: 0`
+and `people_in_both_files: 0`, and table 5 reporting **all five SLC16A11 SNPs absent from the phased callset**
+while rs738409 on chr22 was present. So 6b measured no disagreement; it had nothing to measure, and "near 0.5
+means the two files phased independently" was never the finding.
+
+The cause was this cell's own reading, not the data. `read_gene` fetched **one window spanning the five SNPs**,
+`chr17:7041768-7043011`, 1,244 bp, against `fetch`'s default 200-record cap. In a thinned FLARE file that window
+is 4 records; in the full-density phased callset it is hundreds, so `fetch` raised as designed, `p_read` caught it
+into `{"error": ...}`, and every SNP printed `NO`. PNPLA3's window is a single base, one record, which is exactly
+why chr22 read cleanly and chr17 did not.
+
+Three things changed, none of them to the cap, which was right to refuse:
+
+- `read_gene(..., per_site=True)` reads each SNP's own position — five point lookups instead of one window that
+  would pull ~160 MB of dense records to use five of them.
+- Table **6a** prints what each file returned, and any read error, **above** the gate. The error text used to sit
+  in table 6c, three tables below a gate that had already returned, so the one fact that explained the stop was
+  the one fact the output withheld.
+- The stop message now distinguishes "the two files share no site here, so there was nothing to align" from
+  "the haplotypes do not line up", instead of asserting the second whenever the first is true.
+
+`code/test_synthetic.py` writes a callset with 250 filler records between the five SNPs: the spanning window
+breaches the cap and the five point lookups read five records. It fails against the old reader.
+
+**Topic 37 is not decided.** Whether the per-haplotype ancestry adjustment is available in v9 is still unanswered
+— 6b has never had shared sites to measure on.

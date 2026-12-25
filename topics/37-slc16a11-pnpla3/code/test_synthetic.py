@@ -166,7 +166,7 @@ def write_fixture(d, haps, snps, extra_sites=(7041000, 7042500, 7043500), drop=(
     return path, [r[0] for r in rows]
 
 
-def write_phased(aux, haps, snps, swap=False):
+def write_phased(aux, haps, snps, swap=False, filler=0):
     """The v9 phased callset's shape: GT and no ancestry fields, every site, in `aux/phasing/`. The haplotypes are
     written in the SAME order as the FLARE fixture, because that is what the real files should do and what table 6b
     exists to prove; `swap_phase` below writes the other order to show the check can fail."""
@@ -182,6 +182,13 @@ def write_phased(aux, haps, snps, swap=False):
             cells.append(".|." if "missing_gt" in (k1, k2) else
                          f"{g1}/{g2}" if "unphased" in (k1, k2) else f"{g1}|{g2}")
         rows.append((pos, "\t".join([chrom, str(pos), rs, ref, alt, ".", "PASS", ".", "GT"] + cells)))
+    # `filler` records between the study's own SNPs, which is what a full-density callset looks like: none of them
+    # is wanted, but a window spanning the five SNPs has to read every one of them.
+    taken = {p for p, _ in rows}
+    spare = [p for p in range(min(taken) + 1, max(taken)) if p not in taken][:filler]
+    flat = "\t".join("0|0" for _ in SAMPLES)
+    for p in spare:
+        rows.append((p, "\t".join([chrom, str(p), f"filler{p}", "A", "C", ".", "PASS", ".", "GT"]) + "\t" + flat))
     rows.sort()
     blocks = [("\n".join(meta + [head]) + "\n").encode()] + [(r[1] + "\n").encode() for r in rows]
     data, offs = bgzf(blocks)
@@ -223,6 +230,33 @@ def discovery(release):
     assert miss["lai"] is None and "not found under" in miss["how"], miss
     # And a mount_root that does not exist at all is the same answer, not a crash.
     assert F.find_aux(mount_root=os.path.join(empty, "nope"), uris=())["lai"] is None
+
+
+def dense(release, haps):
+    """A full-density phased callset, which is the shape of the real one and the shape that broke the run.
+
+    Five SNPs over 1,244 bp with 250 records between them: one window spanning them breaches fetch's record cap,
+    and each SNP's own position is a single record. Workspace 37, 2026-12-25: the cell read one window, fetch
+    raised as designed, p_read caught it, every SNP reported absent, and table 6b reported 0 shared sites - which
+    reads as 'the files phased differently' and is nothing of the kind. per_site is what this proves."""
+    aux = os.path.dirname(os.path.dirname(release))
+    write_phased(aux, haps, F.SLC16A11, filler=250)
+    vcf = os.path.join(aux, "phasing", f"{CHROM}.aou.v9.phased.filtered.vcf.bgz")
+
+    try:
+        F.read_gene(release, CHROM, F.SLC16A11, vcf=vcf, ancestry=False)
+    except ValueError as exc:
+        assert "more than 200 records" in str(exc), f"the window failed for the wrong reason: {exc}"
+    else:
+        raise AssertionError("a window over a dense callset read 255 records under a 200 cap")
+
+    g = F.read_gene(release, CHROM, F.SLC16A11, vcf=vcf, ancestry=False, per_site=True)
+    assert [x[0] for x in g["snps"]] == [x[0] for x in F.SLC16A11], \
+        f"per_site missed a SNP the file holds: {[x[0] for x in g['snps']]}"
+    assert g["sites_in_window"] == len(F.SLC16A11), \
+        f"per_site read {g['sites_in_window']} records for five positions, so it is still reading a window"
+    print(f"  dense callset: one window raises over the cap, five point lookups read {g['sites_in_window']} records")
+    write_phased(aux, haps, F.SLC16A11)                       # back to the plain fixture for the cell runs
 
 
 def cell(release, haps, swap=False):
@@ -382,6 +416,7 @@ def main():
         assert "AN1" in str(exc), exc
 
     discovery(d)
+    dense(d, haps)
     cell(d, haps)
     # The same study, with the phased callset's haplotypes the other way round: the gate has to catch it.
     swapped = os.path.join(tempfile.mkdtemp(prefix="flare37_swap_"), "local_ancestry_inference", "v9")

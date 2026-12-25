@@ -121,8 +121,8 @@ def p_read():
     flare, phased = {}, {}
     for gene, chrom, snps in (("SLC16A11", "chr17", F.SLC16A11), ("PNPLA3", "chr22", F.PNPLA3)):
         pv = f"{rel['aux']}/{F.PHASED.format(chrom=chrom)}"
-        try:
-            phased[gene] = F.read_gene(rel["lai"], chrom, snps, vcf=pv, ancestry=False)
+        try:                        # per_site: five point lookups, because this callset is full density
+            phased[gene] = F.read_gene(rel["lai"], chrom, snps, vcf=pv, ancestry=False, per_site=True)
         except (OSError, ValueError) as exc:
             phased[gene] = {"error": f"{type(exc).__name__}: {exc}"}
         if gene == "SLC16A11":                      # ancestry is a property of the chr17 haplotype; chr22 needs none
@@ -153,11 +153,29 @@ def p_read():
         "ancestry_codes_in_vcf_order": ", ".join(f"{i}={c}" for i, c in sorted(a["codes"].items())),
         "vcf_header_agrees_with_ancestry_groups_tsv": {True: "yes", False: "NO", None: "no ##ANCESTRY line"}[
             a["codes_agree"]],
-        "sites_read_in_the_SLC16A11_window": a["sites_in_window"]}]),
+        }]),
         counts=[], note="The ancestry codes are read from ancestry_groups.tsv at run time and checked against the "
                         "VCF's own ##ANCESTRY line: these indices are what FLARE's AN1 and AN2 hold, and reading "
                         "them in the wrong order would relabel every ancestry silently. The sample count is the "
                         "admixed subset of v9, not the CDR's cohort, and it is the ceiling on this study.")
+
+    # What each file actually returned, BEFORE the gate reads it. Table 6b can only report 0 shared sites when a
+    # read failed, which is not the same finding as two files that phased differently, and the difference decides
+    # whether topic 37 is over or merely mis-read. Workspace 37, 2026-12-25: the chr17 window read raised, p_read
+    # caught it into {"error": ...}, and every SNP printed absent with the reason three tables further down, where
+    # the gate had already returned. So it is printed here, where it is read.
+    rows = []
+    for name, gene_d in (("FLARE local ancestry", flare.get("SLC16A11") or {}),
+                         ("v9 phased callset, chr17", phased.get("SLC16A11") or {}),
+                         ("v9 phased callset, chr22", phased.get("PNPLA3") or {})):
+        rows.append({"file": name,
+                     "records_read_at_this_gene": "" if "error" in gene_d else gene_d.get("sites_in_window", ""),
+                     "of_this_study_s_SNPs_found": "" if "error" in gene_d else len(gene_d.get("snps", ())),
+                     "the_read_failed_with": gene_d.get("error", "")})
+    C.show("6a", "What each file returned at these positions", pd.DataFrame(rows), counts=[],
+           note="A blank count beside a failure means nothing was read, not that nothing is there. The phased "
+                "callset is read one position at a time: its records carry a field per sample, so the window that "
+                "spans SLC16A11's five SNPs is cheap in a thinned file and hundreds of megabytes in this one.")
 
     # ---- the one thing that makes the two files usable together ----------------------------------------------
     # FLARE's AN1/AN2 describe ITS haplotype 1 and 2. Nothing in either file promises that the phased callset
@@ -192,8 +210,12 @@ def p_read():
              "be wrong by a little, it would be attaching ancestry at random. No table below is written unless this "
              "says yes.")
     if not ok:
-        print("TOPIC 37 STOPS: the phased callset's haplotypes do not line up with FLARE's (table 6b), so the "
-              "ancestry of a haplotype cannot be known. Nothing below this point is counted.")
+        print("TOPIC 37 STOPS: " + ("the two files share no site here, so there was nothing to align: table 6a says "
+                                    "what each file returned, and whether a read failed. This is not a finding about "
+                                    "phasing." if al["sites"] == 0 else
+                                    "the phased callset's haplotypes do not line up with FLARE's (table 6b), so the "
+                                    "ancestry of a haplotype cannot be known.")
+              + " Nothing below this point is counted.")
         OUT["genes"] = {}
         return
 

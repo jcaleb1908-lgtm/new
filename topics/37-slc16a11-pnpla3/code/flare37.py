@@ -320,29 +320,37 @@ def calls(record, alt, n_samples, ancestry=True):
     return table[code].T
 
 
-def read_gene(lai, chrom, snps, vcf=None, ancestry=True):
+def read_gene(lai, chrom, snps, vcf=None, ancestry=True, per_site=False, max_records=200):
     """Everything the study needs at one gene: which SNPs the file holds, and per sample the risk allele and the
     ancestry on each of the two haplotypes at each SNP. Arrays are [SNP, haplotype, sample].
 
     `vcf` reads some other phased file instead of the release's own, and `ancestry=False` says that file carries no
     AN1/AN2. That is how this study gets its genotypes: the FLARE release holds only the markers FLARE modelled - in
     v9 that is 4 sites across SLC16A11's 1.2 kb, with P443T, G340S and rs738409 absent (workspace 37, 2026-12-25) -
-    so the genotypes come from `phased/chrN.aou.v9.phased.filtered.vcf.bgz` and only the ancestry from FLARE."""
+    so the genotypes come from `phased/chrN.aou.v9.phased.filtered.vcf.bgz` and only the ancestry from FLARE.
+
+    `per_site` reads each SNP's own position instead of one window spanning them all, and a dense file needs it.
+    SLC16A11's five SNPs span 1,244 bp; in a thinned FLARE file that window is 4 records, but in the full-density
+    phased callset it is hundreds, every one of them a line per 329,756 samples. One window would either breach
+    `max_records` or pull ~160 MB to use five records of it (workspace 37, 2026-12-25: the window read raised, the
+    cell caught it, and all five SNPs reported absent). Five point lookups read five records' bytes."""
     vcf = vcf or f"{lai}/local/{chrom}.anc.vcf.gz"
     size = object_size(vcf)
     meta, samples = header(vcf, size)
     codes, agree = ancestry_codes(lai, meta) if ancestry else ({}, None)
     pos = {s[1]: s for s in snps}
     found, g, a, sites = {}, [], [], 0
-    for r in fetch(vcf, chrom, min(pos), max(pos), size):
-        sites += 1
-        s = pos.get(int(r[1]))
-        if s is None or r[3] != s[2] or s[3] not in r[4].split(",") or s[0] in found:
-            continue
-        g1, g2, a1, a2 = calls(r, s[3], len(samples), ancestry=ancestry)
-        found[s[0]] = len(g)
-        g.append((g1, g2))
-        a.append((a1, a2))
+    windows = [(p, p) for p in sorted(pos)] if per_site else [(min(pos), max(pos))]
+    for beg, end in windows:
+        for r in fetch(vcf, chrom, beg, end, size, max_records=max_records):
+            sites += 1
+            s = pos.get(int(r[1]))
+            if s is None or r[3] != s[2] or s[3] not in r[4].split(",") or s[0] in found:
+                continue
+            g1, g2, a1, a2 = calls(r, s[3], len(samples), ancestry=ancestry)
+            found[s[0]] = len(g)
+            g.append((g1, g2))
+            a.append((a1, a2))
     return {"samples": np.array(samples), "codes": codes, "codes_agree": agree, "sites_in_window": sites,
             "snps": [s for s in snps if s[0] in found],
             "g": np.array([g[found[s[0]]] for s in snps if s[0] in found], dtype=np.int8),
