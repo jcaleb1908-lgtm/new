@@ -181,7 +181,7 @@ a part in the first run, came back whole.
 
 | Topic | Where it stands now |
 | --- | --- |
-| **23 TTR / FH recognition** | Feasibility evaluated; numerical cohort results retained in the Workbench. |
+| **23 TTR / FH recognition** | Ran whole, and cleared every floor. **Dropped 2026-12-25, not on the counts**: each half is already published, the TTR half in All of Us itself, and codes cannot support the comparison. The runner refuses the cell. See its VERDICT.md |
 | **27 discrimination** | A real null: PR 1.008 (0.991-1.025) on 91,625. The first run's null was an artefact; this one is the finding |
 | **29 central obesity** | Reversed by table 4b: PR 1.186 (1.122-1.253) within normal BMI. 3.9% / 7.3% / 9.4% across the three body-shape groups |
 | **21 GLP-1 vs SGLT2** | All three measures agree now: PR 0.833, IRR 0.869, HR 0.827. Still flagged not estimable by one thin gender-identity level, now fixed |

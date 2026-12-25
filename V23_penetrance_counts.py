@@ -109,9 +109,9 @@ def p_variants():
 C.part("2 pathogenic variants", p_variants)
 
 
-def _nested(shown, other):
-    """A count to print beside another that contains it, or is inside it. Hidden when the two differ by 1 to 20."""
-    return np.nan if 1 <= abs(shown - other) <= C.hide_max() else shown
+def _nested(shown, *others):
+    """A count to print beside others that contain it, or are inside it. Hidden when it differs from any by 1 to 20."""
+    return np.nan if any(1 <= abs(shown - o) <= C.hide_max() for o in others) else shown
 
 
 def _arm(v, name):
@@ -171,9 +171,9 @@ def p_people():
             rows += [{"arm": arm, "measure": f"of those, {k}",
                       "persons": _nested(len(seen.intersection(ix)), len(seen))} for k, ix in signs[arm]]
             if arm == "TTR V142I":
-                hf = seen.intersection(signs[arm][0][1])
+                hf, amy = seen.intersection(signs[arm][0][1]), seen.intersection(signs[arm][1][1])
                 rows.append({"arm": arm, "measure": "heart failure and also an amyloidosis code",
-                             "persons": _nested(len(hf.intersection(signs[arm][1][1])), len(hf))})
+                             "persons": _nested(len(hf.intersection(amy)), len(hf), len(amy))})
         else:
             n = int(a["carriers"].sum() * share)
             OUT[arm] = (n, np.nan, "projected")
@@ -182,7 +182,7 @@ def p_people():
            note=("Counted person by person." if who is not None else
                  f"PROJECTED: carriers times the {100 * share:.0f} percent of all participants who have an EHR visit. No "
                  "person-level genotype was read, so nothing here says how many carriers have the disease.") +
-                " An empty cell differs from the row it sits inside by 1 to 20 people.")
+                " An empty cell differs from a row it sits inside by 1 to 20 people.")
 C.part("3 the carriers", p_people)
 
 

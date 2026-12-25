@@ -76,6 +76,8 @@ ON_HOLD = {
                         "modelled",
     "V20B_mtcn_counts": "the copy-number replacement for topic 20 is NOT APPROVED and waits for Jonathan's separate "
                         "approval",
+    "V23_penetrance_counts": "topic 23 is DROPPED: each half is already published, and diagnosis codes cannot support "
+                             "a TTR-against-FH comparison",
 }
 FOLDERS = {
     "01": "01-cholecystectomy-pathways",      "02": "02-persistent-postop-opioid",
