@@ -10,6 +10,7 @@ a topic with no laboratory values must never touch `measurement`, which is the e
 Every number is invented. Nothing here has touched the CDR. Usage: python tests/run_offline_standalone.py
 """
 import glob
+import gzip
 import os
 import re
 import sys
@@ -26,6 +27,7 @@ sys.path.insert(0, HERE)
 import aou_core as C  # noqa: E402
 import bqcheck  # noqa: E402
 import fake_wb  # noqa: E402
+import localanc as LA  # noqa: E402
 import pmcore as P  # noqa: E402
 
 rng = np.random.default_rng(23)
@@ -221,6 +223,80 @@ NO_MEASUREMENT = {"V01_cholecystectomy", "V02_postop_opioid_counts", "V03_fnd_co
                   "V34_biospecimen", "V36_apoe_counts", "V37_slc16a11_counts"}
 MEASUREMENT_LABELS = tuple(f"{k} values" for k in P.LABS) + ("enrolment physical measurements",
                                                              "measurement concepts by name")
+
+# ---------------------------------------------------------------- the local-ancestry release, on a fake mount
+# Topic 36's exposure is a tabix slice of a 121 GiB VCF through a mounted bucket. This builds a release with the
+# shape the real one has - the version nested inside the asset folder, local/ and global/ beside each other, the
+# ancestry codes in their own table - and puts a `tabix` on PATH that answers from files in it. The cell then runs
+# against the real code path: shutil.which, subprocess, the header, the index's contig names and the region query.
+LA_SAMPLES = [str(i) for i in range(1, 201)]          # person_ids 1..200, so the join to the person table holds
+LA_ANCHOR, LA_WINDOW = 44908000, (44906000, 44908000, 44909500)
+LA_ROOT = os.path.join(TMP, "mount")
+_rel = os.path.join(LA_ROOT, "vwb-aou-datasets-controlled-v9", "wgs", "short_read", "snpindel", "aux",
+                    "local_ancestry_inference", "v9")
+os.makedirs(os.path.join(_rel, "local"), exist_ok=True)
+os.makedirs(os.path.join(_rel, "global"), exist_ok=True)
+os.makedirs(os.path.join(_rel, ".fake"), exist_ok=True)
+with open(os.path.join(_rel, "ancestry_groups.tsv"), "w") as fh:
+    fh.write("vcf_ancestry_index\tancestry_code\tname\n0\teas\tEast Asian\n1\tamr\tAdmixed American\n"
+             "2\teur\tEuropean\n3\tafr\tAfrican\n4\tsas\tSouth Asian\n")
+with open(os.path.join(_rel, "sample_ids.txt"), "w") as fh:
+    fh.write("\n".join(LA_SAMPLES) + "\n")
+# Three backgrounds, each over the disclosure floor, so the abandon condition on "two backgrounds with 21+" passes
+# on real counts rather than on an assumption: 90 eur/eur, 70 amr/amr, 40 amr/eur.
+_pairs = [("2", "2")] * 90 + [("1", "1")] * 70 + [("1", "2")] * 40
+_records = []
+for _pos in LA_WINDOW:
+    _cells = "\t".join(f"0|1:{a}:{b}" for a, b in _pairs)
+    _records.append(f"chr19\t{_pos}\trs{_pos}\tT\tC\t.\tPASS\t.\tGT:AN1:AN2\t{_cells}")
+open(os.path.join(_rel, ".fake", "records"), "w").write("\n".join(_records) + "\n")
+open(os.path.join(_rel, ".fake", "contigs"), "w").write("chr19\n")
+open(os.path.join(_rel, ".fake", "header"), "w").write(
+    '##fileformat=VCFv4.2\n##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
+    '##FORMAT=<ID=AN1,Number=1,Type=Integer,Description="Ancestry of first haplotype">\n'
+    '##FORMAT=<ID=AN2,Number=1,Type=Integer,Description="Ancestry of second haplotype">\n')
+for _name in ("chr19.anc.vcf.gz", "chr19.anc.vcf.gz.tbi"):
+    open(os.path.join(_rel, "local", _name), "wb").write(b"")
+with gzip.open(os.path.join(_rel, "global", "chr19.global.anc.gz"), "wt") as fh:
+    fh.write("SAMPLE\teas\tamr\teur\tafr\tsas\n")
+    for _s in LA_SAMPLES:
+        fh.write(f"{_s}\t0.01\t0.40\t0.50\t0.08\t0.01\n")
+_bin = os.path.join(TMP, "bin")
+os.makedirs(_bin, exist_ok=True)
+with open(os.path.join(_bin, "tabix"), "w") as fh:
+    fh.write('#!/bin/sh\n'
+             'case "$1" in\n'
+             '  -l) cat "$(dirname "$2")/../.fake/contigs" ;;\n'
+             '  -H) cat "$(dirname "$2")/../.fake/header" ;;\n'
+             '  *) cat "$(dirname "$1")/../.fake/records" ;;\n'
+             'esac\n')
+os.chmod(os.path.join(_bin, "tabix"), 0o755)
+os.environ["PATH"] = _bin + os.pathsep + os.environ["PATH"]
+C.CFG["mount_root"] = LA_ROOT
+
+_found = LA.find_release()
+assert _found is not None and os.path.basename(str(_found)) == "v9", f"find_release: {_found}"
+assert LA.cohort_size(_found) == len(LA_SAMPLES), "cohort_size did not count sample_ids.txt"
+assert list(LA.groups(_found)["code"]) == ["eas", "amr", "eur", "afr", "sas"], "ancestry order was not read"
+_vcf = LA.chrom_file(_found, "chr19")
+assert _vcf is not None, "chr19 has a file and an index and was not found"
+assert LA.format_keys(LA.header(_vcf)) == ["GT", "AN1", "AN2"], "FORMAT keys were not read from the header"
+_lines = LA.slice_region(_vcf, "chr19", 44905000, 44910000)
+_calls, _skipped = LA.parse_records(_lines, LA_SAMPLES, LA.groups(_found))
+assert not _skipped and len(_calls) == len(LA_SAMPLES) * len(LA_WINDOW), f"parse_records: {len(_calls)} {_skipped}"
+assert set(_calls["anc_hap1"]) <= {"amr", "eur"}, "an ancestry index was not mapped to its code"
+_glob = LA.global_proportions(_found, "chr19", samples=LA_SAMPLES[:5])
+assert _glob is not None and len(_glob) == 5 and "amr" in _glob.columns, "global proportions were not read"
+# A renamed per-haplotype field must stop the cell, not be read as something else.
+_bad, _why = LA.parse_records(["chr19\t1\t.\tT\tC\t.\t.\t.\tGT:DS\t" + "\t".join(["0|1:1.0"] * 200)],
+                              LA_SAMPLES, LA.groups(_found))
+assert _bad.empty and _why, "a FORMAT with no ancestry field was read anyway"
+# A record whose sample columns do not match the sample list is a join error, not a count of zero.
+_mis, _why2 = LA.parse_records(["chr19\t1\t.\tT\tC\t.\t.\t.\tGT:AN1:AN2\t0|1:1:2\t0|1:2:2"],
+                               LA_SAMPLES, LA.groups(_found))
+assert _mis.empty and any("sample columns" in k for k in _why2), f"column mismatch was not caught: {_why2}"
+print("\nlocal ancestry: the release is found on the mount, its codes, header, index and window are read, and a "
+      "renamed field or a column mismatch stops the count instead of silently zeroing it")
 
 fails = []
 for cell in CELLS:
