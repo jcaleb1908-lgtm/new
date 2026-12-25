@@ -153,12 +153,12 @@ def _fake_bq(sql, params, label):
         key = label.split()[0]
         return pd.DataFrame({"concept_id": [7_000_001], "concept_code": P.LABS[key]["loinc"][0],
                              "concept_name": {"ast": "Aspartate aminotransferase", "alt": "Alanine aminotransferase",
-                                              "platelet": "Platelet count", "hba1c": "Hemoglobin A1c",
+                                              "platelet": "Platelet count", "wbc": "Leukocytes in Blood", "hba1c": "Hemoglobin A1c",
                                               "ldl": "LDL cholesterol"}[key]})
     if label.endswith(" values") and label.split()[0] in P.LABS:
         key = label.split()[0]
         s = rng.random(N) < 0.5
-        lo, hi = {"ast": (15, 140), "alt": (12, 150), "platelet": (90, 350),
+        lo, hi = {"ast": (15, 140), "alt": (12, 150), "platelet": (90, 350), "wbc": (4, 11),
                   "hba1c": (5, 12), "ldl": (60, 240)}[key]
         return pd.DataFrame({"person_id": pid[s], "d": t0[s] + pd.Timedelta(days=30),
                              "v": rng.uniform(lo, hi, s.sum())})
@@ -212,7 +212,7 @@ def _fake_bq(sql, params, label):
 RUN_CONTROL = {"new_run": False, "pm_src_rx": r"^PPI", "ehr_src_rx": r"^EHR site", "max_gib": 1}
 CELLS = ("V01_cholecystectomy", "V02_postop_opioid_counts", "V03_fnd_counts", "V05_ms_cardiometabolic",
          "V09_fib4_gap", "V10_zoster_phn", "V11_derm_neuropathy",
-         "P00C_capability", "V17_prodromal_counts", "V20_mtdna_counts", "V21_glp1_vs_sglt2",
+         "P00C_capability", "V17_prodromal_counts", "V20_mtdna_counts", "V20B_mtcn_counts", "V21_glp1_vs_sglt2",
          "V23_penetrance_counts", "V24_notch3_counts", "V25_ibd_delay", "V26_sglt2_vs_dpp4", "V27_discrimination", "V29_central_obesity",
          "V34_biospecimen", "V36_apoe_counts", "V37_slc16a11_counts")
 
@@ -266,10 +266,15 @@ with gzip.open(os.path.join(_rel, "global", "chr19.global.anc.gz"), "wt") as fh:
 _aux = os.path.dirname(os.path.dirname(_rel))
 os.makedirs(os.path.join(_aux, "mitochondria"), exist_ok=True)
 os.makedirs(os.path.join(_aux, "ancestry"), exist_ok=True)
-pd.DataFrame({"s": pid, "haplogroup": np.where(pid % 2 == 0, "H1a", "L2a1")}).to_csv(
+pd.DataFrame({"s": pid, "haplogroup": np.where(pid % 2 == 0, "H1a", "L2a1"), "mito_cn": 150 + pid % 50}).to_csv(
     os.path.join(_aux, "mitochondria", "haplogroups.tsv"), sep="\t", index=False)
 pd.DataFrame({"research_id": pid, "ancestry_pred": np.where(pid % 3 == 0, "afr", "eur")}).to_csv(
     os.path.join(_aux, "ancestry", "ancestry_preds.tsv"), sep="\t", index=False)
+os.makedirs(os.path.join(_aux, "qc"), exist_ok=True)
+pd.DataFrame({"research_id": pid, "dna_extraction_method": np.where(pid % 3 == 0, "Autogen", "Chemagen")}).to_csv(
+    os.path.join(_aux, "qc", "dna_extraction_method.tsv"), sep="\t", index=False)
+pd.DataFrame({"research_id": pid, "biosample_collection_date": t0.strftime("%Y-%m-%d")}).to_csv(
+    os.path.join(_aux, "qc", "genomics_metrics.tsv"), sep="\t", index=False)
 _bin = os.path.join(TMP, "bin")
 os.makedirs(_bin, exist_ok=True)
 with open(os.path.join(_bin, "tabix"), "w") as fh:
