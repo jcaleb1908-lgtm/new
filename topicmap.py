@@ -4,8 +4,8 @@ One source of truth for three readers: the runner (which cell to execute), `P00C
 can run) and `P00G_parked_gate.py` (whether a parked topic's own workspace has what it was waiting for). These
 used to be three lists in three files, which is how a topic ends up runnable in one table and blocked in another.
 
-Nothing here is a verdict. A topic's `topics/<n>/VERDICT.md` says whether it is worth doing; this file says only
-what has to be loaded before the question can be asked at all.
+This is historical resource/cell metadata, with current no-run holds in ON_HOLD. See the dated run queue and
+portfolio archive for scientific dispositions. Loaded assets do not authorize a run.
 """
 
 # The cell that IS each topic. The key is what goes in TOPIC.
@@ -77,6 +77,28 @@ ON_HOLD = {
     "V20B_mtcn_counts": "the copy-number replacement for topic 20 is NOT APPROVED and waits for Jonathan's separate "
                         "approval",
 }
+# Portfolio decision registry, 2026-12-25. These are dispositions, not availability tests.
+# Keep the historical metadata/cells for synthetic tests and PR integration. The shared runner
+# resolves both a topic number and a direct legacy cell name through this hold table before work.
+ON_HOLD.update({
+    "15": "CLOSED: sickle cell trait already removed from the working tree",
+    "V15_sickle_trait_counts": "CLOSED: sickle cell trait literature overlap",
+    **{t: "DROPPED: historical screening exclusion" for t in (
+        "04", "06", "07", "08", "12", "13", "14", "16", "18", "22", "28", "30", "31", "32", "33", "35")},
+    "V01_cholecystectomy": "PARKED: original question superseded; replacement protocol not approved",
+    "V02_postop_opioid_counts": "DROPPED: direct cohort/estimand overlap",
+    "V05_ms_cardiometabolic": "DROPPED: original framing superseded",
+    "V09_fib4_gap": "DROPPED: direct published overlap",
+    "V11_derm_neuropathy": "DROPPED: invalid cohort phenotype and overlap",
+    "V17_prodromal_counts": "DROPPED: longitudinal power/measurement requirements",
+    "V21_glp1_vs_sglt2": "DROPPED: both outcome comparisons covered",
+    "V23_penetrance_counts": "DROPPED: prior publication and nonidentifiable comparison",
+    "V25_ibd_delay": "DROPPED: recorded pathway measurement and differential ascertainment",
+    "V26_sglt2_vs_dpp4": "DROPPED: direct active-comparator publication",
+    "V27_discrimination": "DROPPED: same cohort and both disease-control measures covered",
+    "V29_central_obesity": "DROPPED: same-release and pooled-cohort overlap",
+})
+
 FOLDERS = {
     "01": "01-cholecystectomy-pathways",      "02": "02-persistent-postop-opioid",
     "03": "03-fnd-diagnostic-odyssey",        "05": "05-ms-cardiometabolic",
