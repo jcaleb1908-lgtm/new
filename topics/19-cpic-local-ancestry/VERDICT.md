@@ -227,7 +227,36 @@ Topic 19's data is not blocked and needs no Hail or new dataset. The original br
 published form adds nothing, and the ancestry-accuracy framing that was meant to make it novel is withdrawn. What
 remains is the narrow CYP2D6 PM/UM - codeine/tramadol recorded prescribing-opportunity question, and its
 feasibility is decided by `V19G.1` and by nothing in this file. If too few eligible opportunities exist, the
-original topic is dropped rather than widened. No protocol, and no model, before that decision.
+original topic is dropped rather than widened.
 
-CODE: `V19_cpic_counts.py` (co-occurrence screen only), `code/pgx19.py`, and `V19_cyp2d6_gate.py` on
-`codex/parked-feasibility-gates` (the live instrument, not merged here).
+## Decision, 2026-12-25: narrow conditional study, analysis prepared before data
+
+Jonathan settled the scope - topic 19 stays a **narrow conditional study**, not a general CPIC mismatch or
+calling-accuracy claim - judged the independent gate valid, and authorised preparing the whole analysis
+**before** any data are seen. That is why a full protocol now exists for a topic whose feasibility is still
+undecided: writing it first is what makes it a preregistration rather than a description of whatever the
+numbers turn out to be.
+
+- **`PROTOCOL.md` v1.0** - preregistration. Estimand, eligibility, index and observation definitions,
+  denominator, intervals, six sensitivity analyses, sparse-strata and missingness rules, limitations,
+  disclosure safeguards and a deviations policy, all fixed in advance. Section 2 lists, as commitments, the
+  seven claims the design cannot support.
+- **`V19A_cyp2d6_opportunity.py`** - the analysis cell. It imports every eligibility rule, the strict
+  phenotype normaliser, the coherence check, the locus ancestry read and the RxNorm expansion from the gate,
+  and **estimates nothing unless the gate returns `CONTINUE_TO_PROTOCOL`**.
+- **`RUN-RECIPE.md`** - one terminal command, one notebook cell, one file back, and the fixed response to
+  every non-GO gate decision.
+- **`DEVIATIONS.md`** - empty, as it should be, and required to be written in before any changed run.
+- **`tests/test_v19a_opportunity.py`** - 17 tests, including the Wilson interval pinned to statsmodels to
+  nine decimal places and a test that fails if any future estimate column ships without a suppression
+  dependency.
+
+The coordinate check that previously needed its own visit now runs **inside the same execution**, against
+`variant_annotation_table_CDRv9` rather than NCBI, and the analysis refuses to proceed if the gate's window
+does not contain the annotated span.
+
+Still true, and unchanged by any of it: no result exists, the protocol is unsigned, STUDY-LIFECYCLE stage 4
+is not complete, and the CPIC citation needs a human check against the published guideline before signature.
+
+CODE: `PROTOCOL.md`, `V19A_cyp2d6_opportunity.py`, `V19_cyp2d6_gate.py` (imported, not duplicated),
+`code/pgx19.py`, and `V19_cpic_counts.py` (co-occurrence screen only, superseded for this question).
