@@ -17,6 +17,7 @@ TOPIC_CELLS = {
     "17": "V17_prodromal_counts",       "21": "V21_glp1_vs_sglt2",
     "23": "V23_penetrance_counts",      "25": "V25_ibd_delay",
     "26": "V26_sglt2_vs_dpp4",          "27": "V27_discrimination",
+    "19": "V19_cpic_counts",
     "20": "V20_mtdna_counts",           "24": "V24_notch3_counts",
     "29": "V29_central_obesity",        "34": "V34_biospecimen",
     "36": "V36_apoe_counts",            "37": "V37_slc16a11_counts",

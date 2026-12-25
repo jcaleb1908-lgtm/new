@@ -124,6 +124,41 @@ RX = {
     "sglt2": ["empagliflozin", "dapagliflozin", "canagliflozin", "ertugliflozin"],  # 21, 26
     "dpp4": ["sitagliptin", "saxagliptin", "linagliptin", "alogliptin"],            # 26
     "zoster_antiviral": ["valacyclovir", "acyclovir", "famciclovir"],               # 10
+    # ---------------------------------------------------------------------------------- topic 19, CPIC pairs
+    # One family per pharmacogene in the v9 star-allele release that has CPIC prescribing guidance, named for the
+    # gene so a cell can pair "actionable phenotype in gene G" with "exposure to a drug G acts on" without a second
+    # lookup table. Ingredient names only, like every family above: this CDR has no dispensing data and `days_supply`
+    # is mostly missing, so a row means a prescription was written, never that a pill was taken (RUTI lesson D).
+    #
+    # UNVERIFIED. These pairs are written from memory of the CPIC guidelines; cpicpgx.org is outside this session's
+    # network allowlist, so no list below was checked against the published tables. Before any protocol, whoever
+    # runs this checks each family against CPIC's current drug-gene pair list, which is versioned and does change.
+    # V19 prints that warning beside its own counts so it cannot be read past.
+    "cpic_cyp2c19": ["clopidogrel", "voriconazole", "omeprazole", "esomeprazole", "lansoprazole", "dexlansoprazole",
+                     "pantoprazole", "rabeprazole", "citalopram", "escitalopram", "sertraline", "amitriptyline",
+                     "clomipramine", "doxepin", "imipramine", "trimipramine"],
+    "cpic_cyp2d6": ["codeine", "tramadol", "atomoxetine", "fluvoxamine", "paroxetine", "nortriptyline",
+                    "amitriptyline", "desipramine", "imipramine", "doxepin", "clomipramine", "trimipramine",
+                    "tamoxifen", "ondansetron", "tropisetron", "metoprolol", "risperidone", "aripiprazole",
+                    "pimozide", "venlafaxine", "vortioxetine"],
+    "cpic_slco1b1": ["simvastatin", "atorvastatin", "rosuvastatin", "pravastatin", "lovastatin", "fluvastatin",
+                     "pitavastatin"],
+    "cpic_dpyd": ["fluorouracil", "capecitabine", "tegafur"],
+    "cpic_tpmt": ["azathioprine", "mercaptopurine", "thioguanine"],
+    "cpic_nudt15": ["azathioprine", "mercaptopurine", "thioguanine"],
+    "cpic_cyp2c9": ["warfarin", "celecoxib", "phenytoin", "flurbiprofen", "ibuprofen", "meloxicam", "piroxicam",
+                    "lornoxicam", "tenoxicam", "siponimod"],
+    "cpic_vkorc1": ["warfarin"],
+    "cpic_cyp4f2": ["warfarin"],
+    "cpic_cyp3a5": ["tacrolimus"],
+    "cpic_cyp2b6": ["efavirenz", "methadone"],
+    "cpic_ugt1a1": ["irinotecan", "atazanavir"],
+    "cpic_abcg2": ["rosuvastatin"],
+    "cpic_cftr": ["ivacaftor"],
+    "cpic_g6pd": ["rasburicase", "primaquine", "tafenoquine", "dapsone", "nitrofurantoin", "methylthioninium",
+                  "methylene blue", "pegloticase"],
+    "cpic_ryr1": ["succinylcholine", "sevoflurane", "desflurane", "isoflurane", "halothane", "enflurane"],
+    "cpic_cacna1s": ["succinylcholine", "sevoflurane", "desflurane", "isoflurane", "halothane", "enflurane"],
     "neuropathic_pain": ["gabapentin", "pregabalin", "duloxetine", "amitriptyline", "nortriptyline"],    # 10, 12
     "opioid": [                 # 2: ingredients only. Dose and days supply are not usable in this CDR
         "oxycodone", "hydrocodone", "morphine", "hydromorphone", "oxymorphone", "codeine", "tramadol",
