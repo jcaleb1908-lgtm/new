@@ -39,7 +39,7 @@ import notch3core as N  # noqa: E402
 import pmcore as P  # noqa: E402
 import wbres as W  # noqa: E402
 
-CDR = globals().get("CDR", "wb-silky-artichoke-2408.C2025Q4R6")     # v9 Controlled Tier
+CDR = globals().get("CDR", "")       # resolve the v9 dataset in this workspace, never another workspace default
 BUCKET = globals().get("BUCKET", "ruti_runs")
 OUT_DIR = globals().get("OUT_DIR", "")                              # only for a workspace with no bucket of its own
 MAX_GIB = globals().get("MAX_GIB", 600)       # refused above this, per query. 600 GiB is about USD 3.70 at list price
@@ -145,8 +145,11 @@ def gate_transcript():
     ann = [t for t in W.find(r"((?<![a-z])vat(?![a-z])|variant_?annotation|annotation_table)")
            if t.col(r"^gene_?symbol$") and t.col(r"^transcript$", r"^transcript_?id$", r"^feature$")
            and t.col(r"^aa_?change$", r"protein_?change|hgvsp") and t.col(r"^vid$", r"^variant_?id$")]
+    ann = list({t.fq: t for t in ann}.values())
     if not check("1 transcript", "annotation table with gene, transcript, protein change and variant ID", bool(ann)):
         raise Stop("STOP: no loaded table annotates variants by transcript")
+    if not check("1 transcript", "one unambiguous annotation table", len(ann) == 1):
+        raise Stop("STOP: several annotation tables match; the release cannot be identified uniquely")
     t = ann[0]
     c = dict(vid=t.col(r"^vid$", r"^variant_?id$"), gene=t.col(r"^gene_?symbol$"),
              tx=t.col(r"^transcript$", r"^transcript_?id$", r"^feature$"),
@@ -168,13 +171,15 @@ def gate_transcript():
             [C.S("gene", "STRING", N.GENE)], "NOTCH3 on the MANE transcript")
     v["status"] = v["tx"].map(N.transcript_status)
     seen = ", ".join(sorted(set(v["tx"].astype(str)))) or "none"
-    v = v.loc[v["status"].isin(["exact", "unversioned"])]
+    v = v.loc[v["status"].eq("exact")]  # unversioned/another version cannot establish exact MANE identity
     if not check("1 transcript", "exact MANE Select transcript ENST00000263388.7 / NM_000435.3", len(v) > 0,
                  f"found: {seen}"):
         raise Stop("STOP: the annotation table does not carry the exact MANE transcript of NOTCH3")
-    ens = v["tx"].astype(str).str.startswith("ENST")
-    v = v.loc[ens] if ens.any() else v              # one source, so one variant is not annotated twice
-    bad_vid = ~v["vid"].astype(str).str.match(r"^(chr)?19-[0-9]+-[ACGT]+-[ACGT]+$")
+    # Keep both exact MANE aliases: one source may omit an otherwise valid
+    # variant. curate() reconciles biologically identical annotations and
+    # refuses contradictions; no variant is counted twice.
+    vid_fields = v["vid"].astype(str).str.extract(r"^(?:chr)?19-([1-9][0-9]*)-([ACGT]+)-([ACGT]+)$")
+    bad_vid = vid_fields.isna().any(axis=1) | vid_fields[1].eq(vid_fields[2])
     if not check("1 transcript", "variant IDs read chromosome 19-position-ref-alt", not bad_vid.any()):
         raise Stop("STOP: some NOTCH3 variant IDs are not on chromosome 19 or are written differently")
     cur = N.curate(v, dom, seq)
@@ -187,6 +192,15 @@ def gate_transcript():
     pc = is_variant(ex, N.POSITIVE_CONTROL).any()
     if not check("1 transcript", "positive control p.Arg1231Cys is in the exposure", bool(pc)):
         raise Stop("STOP: the commonest published variant is missing, so the extraction is not complete")
+    # Linkage uses the annotation counts for the exact accepted transcript.
+    # Missing/conflicting counts for an exposure variant cannot be ignored.
+    counts = v.loc[v["vid"].isin(cur.loc[cur["class"].isin([N.EXPOSURE, N.LINKER]), "vid"]),
+                   ["vid", "listed"]]
+    numeric = pd.to_numeric(counts["listed"], errors="coerce")
+    ok_counts = (numeric.notna().all() and numeric.ge(0).all() and numeric.mod(1).eq(0).all()
+                 and counts.assign(listed=numeric).groupby("vid")["listed"].nunique().le(1).all())
+    if not check("1 transcript", "valid and consistent listed counts for eligible variants", bool(ok_counts)):
+        raise Stop("STOP: the annotation counts are missing, invalid or contradictory")
     G.update(cur=cur, listed=v.groupby("vid")["listed"].max())
     k = cur["class"].value_counts()
     number = {x: "0" if not k.get(x, 0) else f"<={MASK}" if k[x] <= MASK else f"{int(k[x]):,}" for x in N.CLASSES}
@@ -203,8 +217,11 @@ def gate_linkage():
     want = cur.loc[cur["class"].isin([N.EXPOSURE, N.LINKER])].copy()
     per = [t for t in W.find(r"variant_?to_?person|person_?variant") if t.col(r"^vid$", r"variant_?id")
            and t.col(r"person_?ids?$")]
+    per = list({t.fq: t for t in per}.values())
     if not check("2 linkage", "variant-to-person table", bool(per)):
         raise Stop("STOP: no table links variants to people")
+    if not check("2 linkage", "one unambiguous participant-linkage table", len(per) == 1):
+        raise Stop("STOP: several linkage tables match; the release cannot be identified uniquely")
     t = per[0]
     vid, pc = t.col(r"^vid$", r"variant_?id"), t.col(r"person_?ids?$")
     # The person list is an ARRAY in some builds and a RECORD holding list/element in v9 (topic 23, 2026-12-24).
@@ -216,18 +233,42 @@ def gate_linkage():
         src = f"SELECT t.{vid} AS vid, t.{pc} AS person_id FROM {t.fq} t"
     who = ask(f"{src} WHERE t.{vid} IN UNNEST(@vids)", [C.A("vids", "STRING", sorted(want["vid"].astype(str)))],
               "NOTCH3 carriers by person")
-    who["person_id"] = pd.to_numeric(who["person_id"], errors="coerce")
-    who = who.dropna(subset=["person_id"]).astype({"person_id": "int64"}).drop_duplicates(["vid", "person_id"])
+    ids = pd.to_numeric(who["person_id"], errors="coerce")
+    if not check("2 linkage", "participant keys are valid positive integers",
+                 bool(ids.notna().all() and ids.gt(0).all() and ids.mod(1).eq(0).all())):
+        raise Stop("STOP: variant-to-person linkage contains invalid participant keys")
+    who["person_id"] = ids.astype("int64")
+    who = who.drop_duplicates(["vid", "person_id"])
     got = who.groupby("vid")["person_id"].nunique()
-    exp = listed.reindex(want["vid"]).fillna(0).astype(float)
-    exp = exp[exp > 0]
-    found = float(exp.index.isin(got.index).mean()) if len(exp) else 0.0
-    ratio = float(got.reindex(exp.index).fillna(0).sum() / exp.sum()) if exp.sum() else 0.0
-    a = check("2 linkage", f"at least {LINK_FOUND:.0%} of listed variants are linked to people", found >= LINK_FOUND)
-    b = check("2 linkage", f"linked carriers are {LINK_LOW:.0%}-{LINK_HIGH:.0%} of the listed carriers",
-              LINK_LOW <= ratio <= LINK_HIGH)
+
+    def linkage_ok(variants):
+        exp = listed.reindex(variants["vid"]).astype(float)
+        linked = got.reindex(exp.index).fillna(0)
+        if (exp.eq(0) & linked.gt(0)).any():
+            return False, False
+        exp = exp[exp > 0]
+        if not len(exp):
+            return False, False
+        found = float(exp.index.isin(got.index).mean())
+        ratio = float(got.reindex(exp.index).fillna(0).sum() / exp.sum())
+        return found >= LINK_FOUND, LINK_LOW <= ratio <= LINK_HIGH
+
+    # The pre-specified gate belongs to the primary exposure, not a mixture of
+    # exposure and linker-only variants. Linker coverage may not rescue failed
+    # primary linkage. Record it separately for S7.
+    exposure = want.loc[want["class"].eq(N.EXPOSURE)]
+    a0, b0 = linkage_ok(exposure)
+    a = check("2 linkage", f"at least {LINK_FOUND:.0%} of listed exposure variants are linked to people", a0)
+    b = check("2 linkage", f"linked exposure carriers are {LINK_LOW:.0%}-{LINK_HIGH:.0%} of listed carriers", b0)
     if not (a and b):
         raise Stop("STOP: carriers in the person table do not match the annotation table's own counts")
+    linkers = want.loc[want["class"].eq(N.LINKER)]
+    positive_linkers = listed.reindex(linkers["vid"]).gt(0).any()
+    # No listed linker carriers implies no added population, not a failure.
+    # If linker coverage is incomplete, S7 is explicitly unavailable instead
+    # of silently classifying a partially linked group.
+    G["linker_ok"] = (all(linkage_ok(linkers)) if positive_linkers
+                      else not got.reindex(linkers["vid"]).fillna(0).gt(0).any())
     who = who.merge(want[["vid", "class", "ref", "pos", "alt", "tier"]], on="vid")
     G["who"] = who
 
@@ -251,7 +292,8 @@ def gate_diagnosis():
     for fam, rx in FAMILIES.items():
         src.update({int(i): fam for i in codes.loc[codes["concept_code"].astype(str).str.contains(rx), "concept_id"]})
     maps = ask(MAPS_SQL, [C.A("ids", "INT64", sorted(src))], "standard concepts the codes map to")
-    std, refused = {int(i): "cadasil" for i in sno["concept_id"]}, []
+    sno_src = {int(i): "cadasil" for i in sno["concept_id"]}
+    std, refused = {int(i): "cadasil" for i in sno.loc[sno["standard_concept"].eq("S"), "concept_id"]}, []
     for sid, cid, nm in zip(maps["source_id"], maps["concept_id"], maps["concept_name"]):
         fam = src[int(sid)]
         if int(cid) in std or fam == "cadasil":          # a broad mapping of I67.850 is never taken as CADASIL
@@ -268,13 +310,17 @@ def gate_diagnosis():
          note=f"No counts. {len(set(refused))} standard concept(s) that a code maps to were refused because their "
               "names do not say what the code says; such records still count through the source code.")
     cut = C.S("cutoff", "DATE", CUTOFF)
-    rec = ask(RECORD_SQL, [C.A("std", "INT64", sorted(std)), C.A("src", "INT64", sorted(src)), cut], "diagnosis records")
+    rec = ask(RECORD_SQL, [C.A("std", "INT64", sorted(std)),
+                           C.A("src", "INT64", sorted(set(src) | set(sno_src))), cut], "diagnosis records")
     # A record that came with an ICD code is judged by that code. The standard concept speaks only for the rest.
     by_src = rec["scid"].map(lambda x: src.get(int(x)) if pd.notna(x) else None)
     is_icd = rec["source_vocabulary"].isin(["ICD9CM", "ICD10CM"])
     by_std = rec["cid"].map(lambda x: std.get(int(x)) if pd.notna(x) else None)
-    rec["set"] = by_src.where(is_icd, by_std)
-    rec.loc[by_std.eq("cadasil"), "set"] = "cadasil"      # accepted by name, so it is CADASIL whatever came with it
+    by_sno_src = rec["scid"].map(lambda x: sno_src.get(int(x)) if pd.notna(x) else None)
+    # A qualifying named SNOMED source is evidence in its own right. Otherwise
+    # use the standard concept only without an ICD source. An out-of-scope ICD
+    # code must never become CADASIL merely because its standard mapping says so.
+    rec["set"] = by_src.where(is_icd, by_sno_src.combine_first(by_std))
     rec["by_code"] = by_src.eq("cadasil")
     rec = rec.dropna(subset=["set"])
     for k in ("first_date", "last_date"):
@@ -320,10 +366,10 @@ def gate_denominator():
     obs_sym = observed(first)
     pop = ex.intersection(obs_sym)
     G.update(ex=ex, first=first, obs_all=obs_all, obs_sym=obs_sym, pop=pop)
-    G["released"] = {PRIMARY + "|den": f"{len(pop):,}"} if len(pop) > MASK else {}
+    # Gate output is categorical; do not bypass the joined ledger with a
+    # denominator in prose, especially if the analysis later fails.
     if not check("4 denominator", f"at least {MIN_DENOMINATOR} carriers with a compatible record and a year of "
-                 "observation", len(pop) >= MIN_DENOMINATOR,
-                 f"{len(pop):,} people" if len(pop) > MASK else f"<={MASK} people"):
+                 "observation", len(pop) >= MIN_DENOMINATOR):
         raise Stop(f"STOP: fewer than {MIN_DENOMINATOR} observed carriers have a compatible record. Even a masked "
                    "numerator could then not show that fewer than half are recorded. Drop the topic")
 
@@ -337,6 +383,7 @@ def sensitivity_sets():
     founder = is_variant(e, N.POSITIVE_CONTROL) | is_variant(e, N.EAST_ASIAN_FOUNDER)
     birth = G["person"]["birth"]
     age = (first.reindex(pop).clip(lower=pd.Timestamp(ERA)) - birth.reindex(pop)).dt.days / 365.25
+    age = age.where(age.ge(0))  # an impossible negative age is missing, not young
     return {
         "S1 two years of observation": ex.intersection(observed(first, 730)),
         "S2 any later visit, no minimum": ex.intersection(observed(first, 1)),
@@ -345,7 +392,7 @@ def sensitivity_sets():
         "S5 adding migraine with aura and haemorrhage": ex.intersection(observed(first_of(list(FAMILIES)))),
         "S6 without p.Arg1231Cys or p.Arg544Cys": pop.difference(e.loc[founder, "person_id"]),
         "S7 adding cysteine changes between repeats":
-            pd.Index(who["person_id"].unique()).intersection(G["obs_sym"]),
+            pd.Index(who["person_id"].unique()).intersection(G["obs_sym"]) if G.get("linker_ok") else None,
         "S8 under 65 when both could be recorded": age.index[age.lt(65)],
     }
 
@@ -355,6 +402,8 @@ def fetch_context():
     p = ask(P.PERSON_SQL, [], "person table")
     p["birth"] = C.to_date(p["birth_datetime"])
     G["person"] = p.set_index("person_id")
+    if not G["person"].index.is_unique or not G["pop"].isin(G["person"].index).all():
+        raise RuntimeError("primary population does not link uniquely to person records")
     cb = [t for t in W.find(r"\|cb_search_person$") if t.col(r"^has_whole_genome_variant$")]
     G["wgs"] = None
     if cb:
@@ -374,13 +423,15 @@ def analyse():
             ("secondary", "F2 of P: carriers of any other variant", pop.difference(common), dx),
             ("secondary", "Q1 all observed carriers", ex.intersection(obs_all), dx)]
     if wgs is not None:
-        rows += [("secondary", "Q2 non-carriers with a compatible record", wgs.difference(G["who"]["person_id"])
-                  .intersection(obs_sym), dx),
-                 ("secondary", "Q3 people with CADASIL recorded who carry the exposure", dx.intersection(wgs), ex)]
+        if G.get("linker_ok"):
+            rows.append(("secondary", "Q2 non-carriers with a compatible record", wgs.difference(G["who"]["person_id"])
+                         .intersection(obs_sym), dx))
+        rows.append(("secondary", "Q3 people with CADASIL recorded who carry the exposure", dx.intersection(wgs), ex))
     high = pd.Index(who.loc[who["tier"].eq("high"), "person_id"].unique())
     rows += [("secondary", "Q4 high-risk repeats, compatible record", pop.intersection(high), dx),
              ("secondary", "Q5 all other repeats, compatible record", pop.difference(high), dx)]
-    rows += [("sensitivity", k, v, dx) for k, v in sensitivity_sets().items()]
+    s_sets = sensitivity_sets()
+    rows += [("sensitivity", k, v, dx) for k, v in s_sets.items() if v is not None]
     rows += [("sensitivity", "S9 numerator from I67.850 alone", pop, G["cadasil_code"])]
 
     everyone = pd.Index(np.unique(np.concatenate([np.asarray(x, dtype="int64") for x in
@@ -403,6 +454,7 @@ def analyse():
     d = person.reindex(pop)
     index_date = G["first"].reindex(pop).clip(lower=pd.Timestamp(ERA))
     d["age"] = (index_date - d["birth"]).dt.days / 365.25
+    d["age"] = d["age"].where(d["age"].ge(0))
     d["years"] = (G["visits"]["last_visit"].reindex(pop) - index_date).dt.days / 365.25
     race = P.race_ethnicity(person.loc[person.index.isin(pop)].reset_index()).set_index("person_id")
     lv = race["race"].where(race["race"].isin(["White", "Black or African American", "Asian", "Not reported"]),
@@ -429,6 +481,14 @@ def analyse():
     if wgs is None:
         out.append({"role": "secondary", "analysis": "Q2, Q3 (need the sequenced denominator)", "numerator": "not run",
                     "denominator": "not run", "percent": "", "ci95": "", "result": "no sequencing flag was found"})
+    elif not G.get("linker_ok"):
+        out.append({"role": "secondary", "analysis": "Q2 non-carriers with a compatible record",
+                    "numerator": "not run", "denominator": "not run", "percent": "", "ci95": "",
+                    "result": "linker-only carrier exclusion could not be verified"})
+    if s_sets["S7 adding cysteine changes between repeats"] is None:
+        out.append({"role": "sensitivity", "analysis": "S7 adding cysteine changes between repeats",
+                    "numerator": "not run", "denominator": "not run", "percent": "", "ci95": "",
+                    "result": "linker-only carrier linkage incomplete"})
     est = pd.DataFrame(out)
     show("7", "Share with CADASIL recorded", est, ["numerator", "denominator"],
          note="Primary: P, one test, no multiplicity adjustment. All other rows are descriptive and unadjusted. P pools "
@@ -490,39 +550,58 @@ def sentence(r, dominated):
 
 
 def model(L, d, recorded):
-    """Supporting: what goes with being recorded. Fitted only with ten people on each side per prespecified term."""
+    """Supporting model: check the actual complete-case sample, fit internally, then review disclosure."""
     num, need = PRIMARY + "|num", 10 * 4
-    x, n = L.n(num), len(d)
-    if not L.visible(num) or min(x, n - x) < max(need, MASK + 1):
-        show("9", "Correlates of a recorded diagnosis", pd.DataFrame([{"model": "modified Poisson", "status":
-             f"not fitted: fewer than {need} people on one side, or a side is masked"}]))
-        return
-    import statsmodels.api as sm
-    X = pd.DataFrame({"age, per 10 years": d["age"] / 10, "female": d["sex"].eq("Female").astype(float),
+    sex = d["sex"].map({"Female": 1.0, "Male": 0.0})
+    X = pd.DataFrame({"age, per 10 years": d["age"] / 10, "female": sex,
                       "observation, per year": d["years"],
                       "variant other than p.Arg1231Cys": d["not p.Arg1231Cys"]}).astype(float)
     y = pd.Series(X.index.isin(recorded), index=X.index).astype(float)
-    ok = X.notna().all(axis=1)
-    two = X.loc[ok, ["female", "variant other than p.Arg1231Cys"]]
-    few = min(two.sum().min(), (1 - two).sum().min()) <= MASK
-    Z = sm.add_constant(X.loc[ok] - X.loc[ok].mean())
+    ok = X.notna().all(axis=1) & np.isfinite(X).all(axis=1)
+    x, n = int(y.loc[ok].sum()), int(ok.sum())
+    if min(x, n - x) < need:
+        show("9", "Correlates of a recorded diagnosis", pd.DataFrame([{"model": "modified Poisson", "status":
+             "not fitted: complete-case event/non-event support below the prespecified floor"}]))
+        return
+    import statsmodels.api as sm
+    Z = sm.add_constant(X.loc[ok] - X.loc[ok].mean(), has_constant="add")
+    cond = float(np.linalg.cond(Z))
+    if not np.isfinite(cond) or np.linalg.matrix_rank(Z) != Z.shape[1]:
+        show("9", "Correlates of a recorded diagnosis", pd.DataFrame([{"model": "modified Poisson", "status":
+             "not estimable: rank-deficient design"}]))
+        return
     try:
         f = sm.GLM(y[ok], Z, family=sm.families.Poisson()).fit(cov_type="HC1")
-        good = bool(f.converged) and np.isfinite(f.bse).all() and f.params.drop("const").abs().max() < 10 and not few
-        cond, over = float(np.linalg.cond(Z)), float((f.fittedvalues > 1).mean())
+        good = bool(f.converged) and np.isfinite(f.bse).all() and f.params.drop("const").abs().max() < 10
+        over = float((f.fittedvalues > 1).mean())
     except Exception as exc:
-        good, cond, over = False, np.nan, np.nan
+        good, over = False, np.nan
         print(f"model not estimable: {type(exc).__name__}")
     if not good:
         show("9", "Correlates of a recorded diagnosis",
              pd.DataFrame([{"model": "modified Poisson", "status": "not estimable: diagnostics failed"}]))
         return
     ci = np.exp(f.conf_int())
+    model_rows = pd.DataFrame([{"term": k, "prevalence ratio": float(np.exp(f.params[k])),
+                                "lo95": float(ci.loc[k, 0]), "hi95": float(ci.loc[k, 1])}
+                               for k in X.columns])
+    internal("model", model_rows)
+    # Disclosure review is distinct from statistical support. A valid fit stays
+    # inside even when the release ledger hides the primary event count or a
+    # binary predictor/outcome cell has insufficient disclosure support.
+    small = False
+    for k in ("female", "variant other than p.Arg1231Cys"):
+        tab = pd.crosstab(X.loc[ok, k], y.loc[ok]).reindex(index=[0.0, 1.0], columns=[0.0, 1.0], fill_value=0)
+        small = small or bool(tab.le(MASK).any().any())
+    if not L.visible(num) or small:
+        show("9", "Correlates of a recorded diagnosis", pd.DataFrame([{"model": "modified Poisson", "status":
+             "estimated internally; withheld by disclosure review"}]))
+        return
     show("9", "Correlates of a recorded diagnosis", pd.DataFrame(
-        [{"term": k, "prevalence ratio": f"{np.exp(f.params[k]):.2f}", "ci95": f"{ci.loc[k, 0]:.2f}-{ci.loc[k, 1]:.2f}"}
-         for k in X.columns]), note=f"Modified Poisson, HC1 errors, complete cases. Converged; condition number "
-                                    f"{cond:.0f}; fitted values above 1: {'none' if over == 0 else 'some'}. "
-                                    "Associations with being recorded, not causes of it.")
+         [{"term": k, "prevalence ratio": f"{np.exp(f.params[k]):.2f}", "ci95": f"{ci.loc[k, 0]:.2f}-{ci.loc[k, 1]:.2f}"}
+          for k in X.columns]), note=f"Modified Poisson, HC1 errors, complete cases. Converged; condition number "
+                                     f"{cond:.0f}; fitted values above 1: {'none' if over == 0 else 'some'}. "
+                                     "Associations with being recorded, not causes of it.")
 
 
 def figure(est, path):
@@ -559,8 +638,9 @@ def earlier_releases():
     """Counts printed by earlier runs of this file, and whether the withdrawn cell left any output beside them."""
     base = G["run"].parent
     old = [json.loads(f.read_text()) for f in sorted(base.glob("*/internal_unmasked/released_INTERNAL.json"))]
+    old = [x for x in old if x]  # a categorical STOP is not a previous numerical release
     legacy = [f for f in base.parent.glob("topic24*/**/ALL_TABLES.txt") if base not in f.parents]
-    return ([], False) if EARLIER_NEVER_LEFT else (old, bool(legacy))
+    return ([], False, True) if EARLIER_NEVER_LEFT else (old, bool(legacy), bool(old))
 
 
 def release():
@@ -568,8 +648,18 @@ def release():
     run, hold = G["run"], G["run"] / "internal_unmasked" / "holding"
     out = run / "release"
     order = {"0": 0, "10": 1}
+    if out.exists():
+        print("RELEASE BLOCKED. This run already has a release directory; do not replace it.")
+        return ["existing release directory"]
+    cdr_before_render = C.CFG["cdr"]
     try:
+        # A repeat of release() after an attestation can reuse the internal
+        # analysis without a second paid execution. The holding area belongs
+        # solely to this run and is regenerated, not appended to.
+        if hold.exists():
+            shutil.rmtree(hold)
         C.CFG["run_dir"] = str(hold)
+        C.CFG["cdr"] = "C2025Q4R6"  # the public release version, not the workspace's private project name
         with contextlib.redirect_stdout(io.StringIO()):
             C.begin("V24R", "NOTCH3: is CADASIL recorded in carriers who have the disease?")
             for tid, title, df, _, note in sorted(HELD, key=lambda h: order.get(h[0], 1 + int(h[0]))):
@@ -578,24 +668,34 @@ def release():
         text = (hold / "tables" / "ALL_TABLES.txt").read_text()
         tables = {tid: pd.read_csv(hold / "tables" / f"V24R_{tid}.csv", dtype=str, keep_default_na=False)
                   for tid, *_ in HELD}
-        old, legacy = earlier_releases()
+        old, legacy, history_known = earlier_releases()
         now = G.get("released", {})
+        expected = {h[0]: h[2] for h in HELD}
         bad = N.release_problems(text, tables, G.get("ledger"), {h[0]: h[3] for h in HELD}, plotted,
-                                 G.get("sentence", ""), old, now)
-        if legacy:
+                                 G.get("sentence", ""), old, now, expected=expected)
+        if now and not history_known:
+            bad.append("earlier export history is unconfirmed; the investigator must confirm it before release")
+        if legacy and now:
             bad.append("output of the withdrawn V24 cell is in this bucket and could be subtracted from this one")
     except Exception as exc:
         bad = [f"the review itself failed ({type(exc).__name__})"]
     finally:
         C.CFG["run_dir"] = str(run)
+        C.CFG["cdr"] = cdr_before_render
     if bad:
         print("\nRELEASE BLOCKED. Nothing may be copied out of this run. Reasons:\n  - " + "\n  - ".join(bad))
         return bad
-    out.mkdir(parents=True)
-    shutil.copy(hold / "tables" / "ALL_TABLES.txt", out)
-    if plotted:
-        shutil.copy(hold / "tables" / "FIG1_recorded_share.png", out)
-    (run / "internal_unmasked" / "released_INTERNAL.json").write_text(json.dumps(now))
+    try:
+        out.mkdir(parents=True, exist_ok=False)
+        shutil.copy(hold / "tables" / "ALL_TABLES.txt", out)
+        if plotted:
+            shutil.copy(hold / "tables" / "FIG1_recorded_share.png", out)
+        (run / "internal_unmasked" / "released_INTERNAL.json").write_text(json.dumps(now))
+    except Exception as exc:
+        if out.exists():
+            shutil.rmtree(out, ignore_errors=True)
+        print(f"RELEASE BLOCKED. Writing the reviewed release failed ({type(exc).__name__}); copy nothing.")
+        return ["release write failed"]
     print(text)
     print("Release review passed. Read the files below yourself; copying them out is your decision.")
     for f in sorted(out.iterdir()):
@@ -605,10 +705,32 @@ def release():
 
 
 # ------------------------------------------------------------------------------------------------------ the run
+def resolve_cdr():
+    """Use the exact v9 Controlled Tier dataset linked in this workspace."""
+    if C.CFG.get("q_override"):  # only the offline synthetic test harness
+        if not re.fullmatch(r"[^.]+\.C2025Q4R6", CDR):
+            raise SystemExit("STOPPED before any query: synthetic v9 CDR not specified")
+        return CDR
+    C.CFG["cdr"] = ""           # do not let list_resources append an old runner's CDR
+    try:
+        r = W.list_resources()
+        candidates = {f"{p}.{d}" for p, d in zip(r["project"], r["dataset"])
+                      if pd.notna(p) and str(p) and d == "C2025Q4R6"}
+    except Exception:
+        raise SystemExit("STOPPED before any query: could not resolve the workspace's v9 CDR")
+    if CDR:
+        if CDR not in candidates:
+            raise SystemExit("STOPPED before any query: supplied CDR is not the linked v9 dataset")
+        return CDR
+    if len(candidates) != 1:
+        raise SystemExit("STOPPED before any query: one unambiguous linked v9 CDR is required")
+    return next(iter(candidates))
+
+
 def set_up():
     code = hashlib.sha256(b"".join(f.read_bytes() for f in sorted(HERE.rglob("*"))
                                    if f.suffix in (".py", ".tsv", ".fasta"))).hexdigest()[:12]
-    C.CFG.update(project="NOTCH3-24", version=VERSION, hide_max=MASK, footnote_extra=f"code {code}", cdr=CDR)
+    C.CFG.update(project="NOTCH3-24", version=VERSION, hide_max=MASK, footnote_extra=f"code {code}", cdr=resolve_cdr())
     if not C.CFG.get("run_dir"):
         base = C.bucket_mount(BUCKET) if BUCKET else Path(OUT_DIR).expanduser() if OUT_DIR else None
         if base is None:
@@ -640,7 +762,7 @@ def main():
         # The message can quote a query or a value, so only its kind goes into the file that leaves.
         for k in ("est", "sentence", "ledger"):                  # a half-made analysis is not a result
             G.pop(k, None)
-        G["released"] = {k: v for k, v in G.get("released", {}).items() if k == PRIMARY + "|den"}    # gate 4 prints it
+        G["released"] = {}  # no numerical release if the analysis was incomplete
         HELD[:] = [h for h in HELD if h[0] in ("2", "4")]
         DECISION.update(value=f"ERROR in {step}", reading="", why=f"{type(exc).__name__}. Not a result. Nothing below was decided")
         print(f"\nFAILED in {step}: {type(exc).__name__}: {str(exc)[:400]}\nThis message stays in the notebook.")

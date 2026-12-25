@@ -53,15 +53,18 @@ of observation after the index date, which is the primary denominator.
 
 | Item | Fixed value |
 | --- | --- |
-| Transcript | MANE Select **ENST00000263388.7 = NM_000435.3**, exact version. Another version stops the run |
+| Transcript | MANE Select **ENST00000263388.7 = NM_000435.3**, exact version. Unversioned IDs or another transcript version cannot establish the exact MANE identity |
 | Protein | UniProtKB Q9UM47-1 = ENSP00000263388.1 = NP_000426.2, 2,321 residues |
 | Checksum | SHA-256 `de1abe5d688aabf4a87f460e9042587a2b972609f005b01d860b95e1ad1b70a1`; CRC64 `3E70EC12A59CD638`. A changed file stops the run |
 | Repeats | `code/ref/egfr_domains.tsv`, UniProtKB entry version 238. All 34 contain exactly six cysteines; the linkers contain none |
 | Named exception | p.Arg544Cys sits in the linker between repeats 13 and 14 and is an established pathogenic variant, so it is included by name. No other linker change is |
 
-One row per variant and transcript is read; transcripts are never joined into one string. The protein change must match a
+One row per variant and transcript is read; transcripts are never joined into one string. Identical parsed changes
+on the two exact MANE aliases are reconciled by variant ID, without discarding variants found only on either alias.
+Contradictory annotations are refused. The protein change must match a
 whole missense expression, so frameshift, stop, extension, synonymous, in-frame, multiple or foreign-protein annotations
-cannot pass. A missense string whose consequence field says frameshift or stop is refused. Each variant's reference
+cannot pass. If a protein accession includes a version, it must equal the exact canonical cross-reference in the
+header. A missense string whose consequence field says frameshift or stop is refused. Each variant's reference
 residue must equal the canonical residue at that position. Refused variants are counted by reason, never guessed.
 
 The annotation table's own MANE columns are **not** used: All of Us lists them as faulty in v9 until its fix of
@@ -109,8 +112,8 @@ The run stops at the first failure, prints the reason, and estimates nothing. Th
 
 | Gate | Must be true | If not |
 | --- | --- | --- |
-| 1 Transcript | Annotation table present; exact MANE transcript; chromosome 19 variant IDs; at least 99% of missense reference residues match the canonical protein over at least 100 residues; p.Arg1231Cys, the commonest published variant, is found | STOP |
-| 2 Linkage | Variant-to-person table present; at least 95% of listed exposure variants linked; linked carriers 90-110% of the annotation table's own participant counts | STOP |
+| 1 Transcript | Annotation table present; exact MANE transcript; chromosome 19 variant IDs; at least 99% of distinct missense reference-residue positions match the canonical protein over at least 100 positions; p.Arg1231Cys, the commonest published variant, is found | STOP |
+| 2 Linkage | Variant-to-person table present; at least 95% of listed exposure variants linked; linked exposure carriers 90-110% of the annotation table's own participant counts; linker-only sensitivity is assessed independently and cannot rescue failed exposure linkage | STOP |
 | 3 Diagnosis | I67.850 exists under its name; more than 20 people in the whole release have CADASIL recorded | STOP |
 | 4 Denominator | EHR visits readable; **at least 56** people in the primary denominator | STOP and drop the topic |
 
@@ -137,17 +140,21 @@ in a publishable form. What larger denominators allow, if the numerator is maske
 | --- | --- | --- |
 | F1, F2 | P, split into carriers of p.Arg1231Cys and all others | Whether P is one founder variant's result |
 | Q1 | All carriers observed a year after their first visit since October 2018 | Comparison with earlier cohorts |
-| Q2 | Sequenced non-carriers with a compatible record, same observation rule | How often the code is used without this genotype. People carrying only a cysteine change between repeats are in neither group |
+| Q2 | Sequenced non-carriers with a compatible record, same observation rule | How often the code is used without this genotype. People carrying only a cysteine change between repeats are in neither group. If linker-only carriers cannot be linked reliably, Q2 is not run |
 | Q3 | Sequenced people with CADASIL recorded; numerator: carry the exposure | How often the code is backed by a variant this method can see |
 | Q4, Q5 | P, split into high-risk repeats and all others | Whether the record names the severe end |
 
 **Sensitivity (each changes one thing about P).** S1 two years of observation. S2 any later visit. S3 compatible records
 on two different dates. S4 vascular dementia or white-matter record only. S5 adding migraine with aura and haemorrhage.
-S6 without p.Arg1231Cys or p.Arg544Cys. S7 adding cysteine changes in linkers. S8 under 65 at index. S9 numerator from I67.850 alone.
+S6 without p.Arg1231Cys or p.Arg544Cys. S7 adding cysteine changes in linkers (not run if their linkage is incomplete).
+S8 under 65 at index. S9 numerator from I67.850 alone.
 
 **Supporting model.** Which characteristics go with being recorded: modified Poisson, HC1 errors, with age (per 10 years),
 sex, years of observation, and variant other than p.Arg1231Cys. These four are fixed; none is added or dropped after
-seeing data. Fitted only if at least 40 people are on each side, i.e. 10 per term. Complete cases.
+seeing data. Fitted only if at least 40 people are on each outcome side among the actual complete cases, i.e. 10 per term.
+For the sex term, female versus male is the fixed binary contrast; missing or other sex is not imputed to male.
+Fits violating the rank or convergence diagnostics are not estimable. Valid fits may remain internal if binary
+predictor-by-outcome support or the joined ledger prevents safe release.
 
 **Multiplicity.** One primary claim, one test, no adjustment. Everything else is reported as descriptive, in full, with no
 p-values and no claim attached, whichever way it falls.
@@ -216,13 +223,16 @@ the kind of problem without a value. The review checks:
 | Check | Blocks the release when |
 | --- | --- |
 | Every table | A rendered table was not reviewed; an identifier, path or error text is present |
-| Counts | A count of people was not cleared, or a small one appears in words |
+| Counts | A count of people was not cleared for its exact output cell, or a small one appears in words |
 | Percentages and intervals | Any depends on a hidden count (each row is recomputed from its own printed text) |
 | Figure and sentence | Either holds a number the reviewed table does not |
 | Subtraction | Any mix of printed counts, across all tables, gives 1-20 people (exact arithmetic, a second method) |
-| Earlier releases | An earlier run printed different counts, or the withdrawn V24 cell left output beside this one |
+| Earlier releases | Numerical release is blocked if earlier export history is unconfirmed, an earlier numerical release printed different counts, or the withdrawn V24 cell left output beside this one |
 
-Passing is not permission. The PI reads the files and decides whether they are copied out.
+Passing is not permission. The PI reads the files and decides whether they are copied out. The investigator may
+confirm that no earlier outputs left the Workbench only if that is true. A blocked final release can be reviewed
+and re-rendered from the same in-memory analysis without a further extraction. A categorical STOP has no
+participant counts to release.
 
 Rules for what is shown:
 

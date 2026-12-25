@@ -43,7 +43,7 @@ def ok(name, cond, extra=""):
 
 # ------------------------------------------------------------------------------------------------ the rules alone
 def test_rules():
-    P_ = {"p.Arg182Cys": ("missense", "R", 182, "C"), "ENSP00000263388.2:p.(Arg182Cys)": ("missense", "R", 182, "C"),
+    P_ = {"p.Arg182Cys": ("missense", "R", 182, "C"), "ENSP00000263388.1:p.(Arg182Cys)": ("missense", "R", 182, "C"),
           "NP_000426.2:p.(Cys183Arg)": ("missense", "C", 183, "R"), "p.R182C": ("missense", "R", 182, "C")}
     for s, want in P_.items():
         ok(f"parses {s}", N.parse_protein(s) == want)
@@ -54,7 +54,8 @@ def test_rules():
                    "p.Met1?": "other protein change", "p.Ter2322CysextTer9": "other protein change",
                    '"p.Arg182Cys" "p.Arg90Cys"': "refused: several annotations",
                    "p.Arg182Cys;p.Arg90Cys": "refused: several annotations",
-                   "ENSP00000999999.1:p.(Arg182Cys)": "refused: another protein", "": "no protein change",
+                   "ENSP00000999999.1:p.(Arg182Cys)": "refused: another protein",
+                   "ENSP00000263388.2:p.(Arg182Cys)": "refused: another protein", "": "no protein change",
                    "c.1234+5G>A": "no protein change"}.items():
         ok(f"does not read {s!r} as missense", N.parse_protein(s)[0] == cls, N.parse_protein(s)[0])
     # The withdrawn V24 cell searched inside the string, which is how a frameshift entered its exposure.
@@ -85,9 +86,12 @@ def test_rules():
     ok("a cysteine past repeat 34 is outside", "outside" in one(["p.Arg1400Cys"])["class"])
     ok("a cysteine-sparing change is not exposure", one(["p.Arg75Pro"])["class"] == "other missense")
     ok("two different rows for one variant are refused", "several" in one(["p.Arg182Cys", "p.Arg90Cys"])["class"])
+    ok("MANE aliases with identical protein change reconcile", one([
+       "ENSP00000263388.1:p.(Arg182Cys)","NP_000426.2:p.(Arg182Cys)"])["class"] == N.EXPOSURE)
     ok("a stop consequence refuses a missense string", "contradicts" in one(["p.Arg182Cys"],
                                                                          "missense_variant&stop_gained")["class"])
     ok("one wrong reference residue refuses that variant", "canonical" in one(["p.Gly182Cys"])["class"])
+    ok("position zero is refused", "canonical" in one(["p.Arg0Cys"])["class"])
     ok("tier of EGFr 11 is high", one(["p.Arg449Cys"])["tier"] == "high")
 
     ok("minimum denominator is 56", N.min_denominator() == 56 and N.cp(20, 56)[1] < .5 <= N.cp(20, 55)[1])
@@ -151,23 +155,23 @@ def world(recorded=0.05, carriers=700, sick=0.25, nested=True, seed=24):
         rows.append((f"19-{pos0 + len(rows)}-G-A", N.GENE, tx, prot, cons, count))
     for p in range(45, 1370, 9):
         if SEQ[p - 1] not in "CA":
-            add(f"ENSP00000263388.2:p.({THREE[SEQ[p - 1]]}{p}Ala)", "missense_variant", 3)
+            add(f"ENSP00000263388.1:p.({THREE[SEQ[p - 1]]}{p}Ala)", "missense_variant", 3)
     share = {1231: .55, 544: .12, 1006: .12, 182: .11, 1261: .10}
     want = {}
     for p, s in share.items():
         ref = SEQ[p - 1]
         want[len(rows)] = int(carriers * s)
-        add(f"ENSP00000263388.2:p.({THREE[ref]}{p}{'Arg' if ref == 'C' else 'Cys'})", "missense_variant",
+        add(f"ENSP00000263388.1:p.({THREE[ref]}{p}{'Arg' if ref == 'C' else 'Cys'})", "missense_variant",
             int(carriers * s))
     want[len(rows)] = 30
-    add("ENSP00000263388.2:p.(Ser157Cys)", "missense_variant", 30)                  # between repeats
-    add("ENSP00000263388.2:p.(Arg90CysfsTer5)", "frameshift_variant", 400)          # the legacy cell's mistake
-    add("ENSP00000263388.2:p.(Arg110Ter)", "stop_gained", 60)
+    add("ENSP00000263388.1:p.(Ser157Cys)", "missense_variant", 30)                  # between repeats
+    add("ENSP00000263388.1:p.(Arg90CysfsTer5)", "frameshift_variant", 400)          # the legacy cell's mistake
+    add("ENSP00000263388.1:p.(Arg110Ter)", "stop_gained", 60)
     add("ENST00000263388.7:c.99C>T(p.(Ala33=))", "synonymous_variant", 900)
     add(None, "intron_variant", 5000)
     vat = pd.DataFrame(rows, columns=["vid", "gene_symbol", "transcript", "aa_change", "consequence", "gvs_all_sc"])
     other = vat.iloc[:40].assign(transcript="ENST00000601011.1", aa_change="ENSP00000473138.1:p.(Arg12Cys)")
-    refseq = vat.assign(transcript="NM_000435.3", aa_change=vat["aa_change"].str.replace("ENSP00000263388.2",
+    refseq = vat.assign(transcript="NM_000435.3", aa_change=vat["aa_change"].str.replace("ENSP00000263388.1",
                                                                                       "NP_000426.2"))
     T["vat"] = pd.concat([vat, other, refseq], ignore_index=True)
     # people: exposure carriers do not overlap, so listed and linked counts agree
@@ -298,7 +302,8 @@ def run(T, drop=(), lose=None, folder=None, extra=None):
         con.execute(f"DROP TABLE {lose}")
     C.CFG.update(q_override=answer(con, labels), run_dir=str(tmp), state_dir=None)
     W.find = listing(T, drop)
-    ns = {"REPO": str(REPO), "KEEP_MODULES": True, "CDR": "proj.C2025Q4R6", **(extra or {})}
+    ns = {"REPO": str(REPO), "KEEP_MODULES": True, "CDR": "proj.C2025Q4R6",
+          "EARLIER_NEVER_LEFT": folder is None, **(extra or {})}
     log = io.StringIO()
     with contextlib.redirect_stdout(log):
         exec(compile((HERE / "RUN24.py").read_text(), "RUN24.py", "exec"), ns)
@@ -394,7 +399,7 @@ def test_release(T, tmp, ns, n):
     est, G = tables["7"], ns["G"]
     drawn = [(a, p, c) for a, p, c in zip(est["analysis"], est["percent"], est["ci95"]) if c]
     good = dict(text=text, tables=tables, ledger=G["ledger"], people={h[0]: h[3] for h in ns["HELD"]}, plotted=drawn,
-                sentence=G["sentence"], before=[], now=G["released"])
+                sentence=G["sentence"], before=[], now=G["released"], expected={h[0]: h[2] for h in ns["HELD"]})
 
     def caught(name, says, **change):
         bad = N.release_problems(**{**good, **change})
@@ -407,6 +412,9 @@ def test_release(T, tmp, ns, n):
     ok("release review passes the clean run", N.release_problems(**good) == [])
     caught("a small count in a table", "not cleared", tables=cell("7", "numerator", "7"))
     caught("a large count the ledger never cleared", "not cleared", tables=cell("6", "people", "701"))
+    other = next(v for v in good["now"].values() if v != tables["6"].iloc[0]["people"])
+    caught("another cleared count copied into the wrong cell", "differs from its reviewed cell",
+           tables=cell("6", "people", other))
     caught("a percentage beside a hidden count", "hidden count", tables=cell("7", "percent", "5.1"))
     caught("an interval that is not the common bound", "hidden count", tables=cell("7", "ci95", "below 9.9%"))
     caught("a figure that differs", "figure", plotted=[("P", "5.1", "2.0-9.0")] + drawn[1:])
@@ -450,6 +458,9 @@ def test_stops():
     T = world(); T["vat"]["transcript"] = T["vat"]["transcript"].replace({"ENST00000263388.7": "ENST00000263388.6",
                                                                           "NM_000435.3": "NM_000435.2"})
     stops("another transcript version", T, "1", "exact MANE", last=vq)
+    T = world(); T["vat"]["transcript"] = T["vat"]["transcript"].replace(
+        {"ENST00000263388.7":"ENST00000263388", "NM_000435.3":"NM_000435"})
+    stops("unversioned transcripts cannot identify exact MANE", T, "1", "exact MANE", last=vq)
     T = world(); T["vat"]["aa_change"] = T["vat"]["aa_change"].str.replace(
         r"\((\w{3})(\d+)(Ala|Cys|Arg)\)", lambda m: f"({m[1]}{int(m[2]) + 1}{m[3]})", regex=True)
     stops("numbering shifted by one residue", T, "1", "not numbered", last=vq)
@@ -460,6 +471,14 @@ def test_stops():
     T = world(); k = T["vat"].loc[T["vat"]["aa_change"].astype(str).str.contains("1231"), "vid"].iloc[0]
     T["link"][k] = T["link"][k][:100]
     stops("linkage loses carriers", T, "2", "do not match", last=lq)
+    # Over-linkage in the linker-only sensitivity must not rescue loss of the
+    # founder from the primary exposure; the pooled old ratio could pass.
+    T = world()
+    founder = T["vat"].loc[T["vat"]["aa_change"].astype(str).str.contains("1231"),"vid"].iloc[0]
+    linker = T["vat"].loc[T["vat"]["aa_change"].astype(str).str.contains("Ser157Cys"),"vid"].iloc[0]
+    T["link"][founder] = T["link"][founder][150:]
+    T["link"][linker] += list(range(8000000,8000150))
+    stops("linker-only overlinkage cannot rescue primary linkage", T, "2", "do not match", last=lq)
     T = world(); T["link"] = {"chr" + k: v for k, v in T["link"].items()}
     stops("the two tables write variant IDs differently", T, "2", "do not match", last=lq)
     T = world(); T["concept"].loc[0, "concept_name"] = "Something else"
@@ -478,6 +497,83 @@ def test_stops():
     ok("its message is not in the copied file", "condition_occurrence" not in text and "condition_occurrence" in log)
 
 
+def test_new_blockers():
+    # A conflicting ICD source takes precedence over a named CADASIL standard
+    # mapping; named SNOMED source can separately establish a record.
+    T = world()
+    # One qualifying variant is present only on the exact RefSeq MANE alias.
+    # Selecting all Ensembl rows and discarding RefSeq would lose its carriers.
+    only_refseq = T["vat"]["aa_change"].astype(str).str.contains("Arg182Cys") & T["vat"]["transcript"].eq("ENST00000263388.7")
+    T["vat"] = T["vat"].loc[~only_refseq]
+    no = int(next(p for p in T["exposed"] if p not in T["said"]))
+    yes = int(next(p for p in T["exposed"] if p != no and p not in T["said"]))
+    T["condition_occurrence"] = pd.concat([T["condition_occurrence"], pd.DataFrame({
+        "person_id":[no,yes], "condition_concept_id":[11,17], "condition_source_concept_id":[6,11],
+        "condition_start_date":pd.to_datetime(["2021-05-05","2021-05-05"])})],ignore_index=True)
+    T["said"] = np.append(T["said"],yes)
+    d, text, tmp, labels, ns, log = run(T)
+    ok("ICD precedence prevents conflicting mapped CADASIL", no not in ns["G"]["cadasil"])
+    ok("named SNOMED source is recognized even if broad standard mapping", yes in ns["G"]["cadasil"])
+    ok("source conflict and named source match independent outcome truth", set(ns["G"]["cadasil"]) == set(T["said"]))
+    ok("exact RefSeq-only MANE variants are retained", len(ns["G"]["ex"]) == len(T["exposed"]))
+    ok("public release does not print the workspace project ID", "proj.C2025Q4R6" not in text)
+    disclosure(tmp,ns)
+
+    # Linker coverage failing by itself does not change the primary estimand,
+    # but S7 and the linker-defined noncarrier exclusion cannot be reported.
+    T = world()
+    linker = T["vat"].loc[T["vat"]["aa_change"].astype(str).str.contains("Ser157Cys"),"vid"].iloc[0]
+    T["link"][linker] = []
+    d,text,tmp,labels,ns,log = run(T)
+    est = table(tmp,"7").set_index("analysis")
+    ok("incomplete linker sensitivity leaves primary intact", d["value"].startswith("COMPLETE") and
+       est.loc["S7 adding cysteine changes between repeats","result"] == "linker-only carrier linkage incomplete")
+    ok("incomplete linker sensitivity blocks noncarrier reference",
+       est.loc["Q2 non-carriers with a compatible record","numerator"] == "not run")
+
+    # Export history unconfirmed: complete calculation is retained, but no
+    # release is made. Attestation afterwards rerenders without more queries.
+    T = world()
+    d,text,tmp,labels,ns,log = run(T,extra={"EARLIER_NEVER_LEFT":False})
+    ok("unknown export history prevents first numerical release",
+       text == "" and "earlier export history" in log)
+    previous_queries = list(labels)
+    ns["EARLIER_NEVER_LEFT"] = True
+    with contextlib.redirect_stdout(io.StringIO()):
+        bad = ns["release"]()
+    ok("verified never-exported attestation allows release without rerun", bad == [] and
+       (tmp/"release"/"ALL_TABLES.txt").exists() and labels == previous_queries)
+
+    # Complete-case support, not the full cohort's event count, gates the supporting model.
+    m = pd.DataFrame({"age":np.arange(120,dtype=float)+20,"years":1.5+np.arange(120)/100,
+                      "sex":["Female","Male"]*60,"not p.Arg1231Cys":[0,1,1,0]*30})
+    m.loc[:20,"age"] = np.nan
+    before = len(ns["HELD"])
+    ns["model"](None,m,pd.Index(range(60)))
+    ok("model gate checks events among complete cases", len(ns["HELD"]) == before+1 and
+       "complete-case" in ns["HELD"][-1][2].iloc[0]["status"])
+
+    # Resource resolver never silently accepts a different CDR.
+    old_override = C.CFG.get("q_override")
+    old_list = W.list_resources
+    old_cdr = ns["CDR"]
+    try:
+        C.CFG["q_override"] = None
+        W.list_resources = lambda:pd.DataFrame({"project":["linked"],"dataset":["C2025Q4R6"]})
+        ns["CDR"] = ""
+        ok("one linked v9 CDR is resolved", ns["resolve_cdr"]() == "linked.C2025Q4R6")
+        ns["CDR"] = "unlinked.C2025Q4R6"
+        try:
+            ns["resolve_cdr"]()
+            raise AssertionError("unlinked CDR was accepted")
+        except SystemExit:
+            ok("unlinked explicit CDR is refused",True)
+    finally:
+        C.CFG["q_override"] = old_override
+        W.list_resources = old_list
+        ns["CDR"] = old_cdr
+
+
 if __name__ == "__main__":
     # "rules", "completes" or "stops" runs one part, so the three can run side by side; no argument runs all.
     # "completes <folder>" also copies the invented run's two output files there, to look at.
@@ -489,6 +585,8 @@ if __name__ == "__main__":
         test_completes(sys.argv[2] if len(sys.argv) > 2 else None)
     if part in ("all", "stops"):
         test_stops()
+    if part in ("all", "new"):
+        test_new_blockers()
     if not DONE:
         raise SystemExit("unknown part: use rules, completes, stops, or nothing")
     print(f"topic 24, {part}: {len(DONE)} checks passed")

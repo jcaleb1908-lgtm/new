@@ -14,7 +14,7 @@ REF = Path(__file__).resolve().parent / "ref"
 GENE = "NOTCH3"
 # MANE Select. UniProt Q9UM47 cross-references all of these to one another (entry version 238).
 MANE_TX = {"ENST00000263388": "ENST00000263388.7", "NM_000435": "NM_000435.3"}
-MANE_PROTEINS = {"ENSP00000263388", "NP_000426"}
+MANE_PROTEINS = {"ENSP00000263388": "ENSP00000263388.1", "NP_000426": "NP_000426.2"}
 PROTEIN_LENGTH = 2321
 PROTEIN_SHA256 = "de1abe5d688aabf4a87f460e9042587a2b972609f005b01d860b95e1ad1b70a1"
 # p.Arg544Cys is an established CADASIL founder variant in East Asia, and residue 544 is the single residue between
@@ -26,7 +26,7 @@ EAST_ASIAN_FOUNDER = ("R", 544, "C")
 
 AA = dict(Ala="A", Arg="R", Asn="N", Asp="D", Cys="C", Gln="Q", Glu="E", Gly="G", His="H", Ile="I", Leu="L", Lys="K",
           Met="M", Phe="F", Pro="P", Ser="S", Thr="T", Trp="W", Tyr="Y", Val="V")
-_MISSENSE = re.compile(r"(?:([A-Z]{2,4}_?[0-9]+)(?:\.[0-9]+)?:)?p\.(?:\(([A-Z][a-z]{2})([0-9]+)([A-Z][a-z]{2})\)|"
+_MISSENSE = re.compile(r"(?:([A-Z]{2,4}_?[0-9]+(?:\.[0-9]+)?):)?p\.(?:\(([A-Z][a-z]{2})([0-9]+)([A-Z][a-z]{2})\)|"
                        r"([A-Z][a-z]{2})([0-9]+)([A-Z][a-z]{2}))")
 _MISSENSE_1 = re.compile(r"p\.\(?([ACDEFGHIKLMNPQRSTVWY])([0-9]+)([ACDEFGHIKLMNPQRSTVWY])\)?")
 # Consequence terms that contradict "one amino acid replaced by another".
@@ -92,8 +92,10 @@ def parse_protein(text):
     if not m:
         return "other protein change" if body else "no protein change", None, None, None
     acc, ref, pos, alt = m.group(1), m.group(2) or m.group(5), m.group(3) or m.group(6), m.group(4) or m.group(7)
-    if acc and acc not in MANE_PROTEINS:
-        return "refused: another protein", None, None, None
+    if acc:
+        base, _, version = acc.partition(".")
+        if base not in MANE_PROTEINS or (version and acc != MANE_PROTEINS[base]):
+            return "refused: another protein", None, None, None
     if ref not in AA or alt not in AA:
         return "other protein change", None, None, None
     if ref == alt:
@@ -112,15 +114,19 @@ def curate(raw, dom, seq):
     Two rows for one variant that disagree are refused, not resolved: there is no rule for which one is right."""
     rows = []
     for vid, g in raw.groupby("vid", sort=True):
-        prot = sorted({str(x) for x in g["protein"].dropna()})
-        cls, ref, pos, alt = parse_protein(prot[0] if len(prot) == 1 else ";".join(prot) if prot else "")
+        # The exact MANE Ensembl and RefSeq transcripts encode the same protein.
+        # Compare their parsed annotation, not the accession prefix string.
+        # A genuinely contradictory or missing annotation is still refused.
+        parsed = {parse_protein(x) for x in g["protein"].fillna("")}
+        cls, ref, pos, alt = (next(iter(parsed)) if len(parsed) == 1 else
+                               ("refused: several annotations", None, None, None))
         terms = {t for x in g["consequence"].dropna() for t in re.split(r"[^a-z0-9_]+", str(x).lower()) if t}
         egfr, tier = 0, ""
         if cls == "missense" and (terms & _NOT_MISSENSE or "missense_variant" not in terms):
             cls = "refused: consequence contradicts missense"
         elif cls == "missense":
             egfr, tier = egfr_of(pos, dom)
-            if pos > len(seq) or seq[pos - 1] != ref:
+            if not 1 <= pos <= len(seq) or seq[pos - 1] != ref:
                 cls = "refused: reference residue is not the canonical one"
             elif (ref == "C") == (alt == "C"):
                 cls = "other missense"
@@ -138,8 +144,12 @@ def reference_agreement(v, seq):
     """(share of parsed missense whose reference residue is the canonical protein's, distinct positions checked).
     Another isoform or a shift by one residue agrees at about one position in ten, so this separates cleanly."""
     m = v.loc[v["ref"].notna()]
-    ok = [int(p) <= len(seq) and seq[int(p) - 1] == r for p, r in zip(m["pos"], m["ref"])]
-    return (float(np.mean(ok)) if ok else 0.0), int(m["pos"].nunique())
+    # One residue position contributes once. Repeated alternate variants at one
+    # position must not dominate the reference-alignment gate.
+    ok = pd.Series([1 <= int(p) <= len(seq) and seq[int(p) - 1] == r
+                    for p, r in zip(m["pos"], m["ref"])], index=m.index, dtype=bool)
+    agreement = ok.groupby(m["pos"]).all()
+    return (float(agreement.mean()) if len(agreement) else 0.0), len(agreement)
 
 
 # ------------------------------------------------------------------------------------------------- the estimate
@@ -290,7 +300,7 @@ SMALL = re.compile(r"(?<![<=0-9,.])\b(?:[0-9]|1[0-9]|20) (?:people|persons|parti
 PRIVATE = re.compile(r"person_id|research_id|/home/|gs://|Traceback|\bError:|[\w.+-]+@[\w-]+\.\w+", re.I)
 
 
-def release_problems(text, tables, ledger, people, plotted, sentence, before, now):
+def release_problems(text, tables, ledger, people, plotted, sentence, before, now, expected=None):
     """Review everything that would leave, together. Returns plain categories, never a value; empty means it may go.
 
     text: the rendered file. tables: tid -> the frame as rendered. people: tid -> its count columns. plotted: what the
@@ -304,6 +314,12 @@ def release_problems(text, tables, ledger, people, plotted, sentence, before, no
         bad.append("a small count is written out in words")
     allowed = set(now.values())
     for tid, cols in people.items():
+        # Bind counts to the exact reviewed cell, not merely to some allowed
+        # count elsewhere in the ledger. The render must not transpose values.
+        if expected is not None:
+            for c in cols:
+                if tables[tid][c].astype(str).tolist() != expected[tid][c].astype(str).tolist():
+                    bad.append("a rendered count differs from its reviewed cell")
         for v in (str(v) for c in cols for v in tables[tid][c]):
             if not SAFE_TEXT.fullmatch(v) and not ((_number(v) or 0) > 20 and v in allowed):
                 bad.append("a count of people was not cleared by the ledger")
@@ -325,7 +341,7 @@ def release_problems(text, tables, ledger, people, plotted, sentence, before, no
     if ledger is not None and recoverable(ledger):
         bad.append("printed counts can be combined into a small one")
     for old in before:
-        if any(now.get(k) != v for k, v in old.items()):
+        if now and any(now.get(k) != v for k, v in old.items()):
             bad.append("an earlier release printed different counts, and the two could be subtracted")
     return sorted(set(bad))
 
