@@ -63,7 +63,7 @@ import topicmap as TM  # noqa: E402
 
 # One cell per surviving topic, read from topicmap.py so the runner, P00C and P00G cannot disagree about which
 # cell a topic is. Each reads P01's saved state, prints its own feasibility gate first, and fits nothing unless
-# that gate passes. The go-or-no-go counting cells are V15, V17, V23 and V34.
+# that gate passes. The go-or-no-go counting cells are V17, V23 and V34.
 TOPIC_CELLS = TM.TOPIC_CELLS
 if STAGE == "topic":
     _cell = TOPIC_CELLS.get(TOPIC, TOPIC)

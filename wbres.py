@@ -39,6 +39,16 @@ DEEPER_RX += r"mitochondria|pca|pgx|phasing|relatedness|vat)$"
 # The bulk callsets - vds, acaf_threshold, exome, vcf, plink, hail.mt, cram, idat - are NOT followed. Their names in
 # a listing already say the callset is there, and opening one costs thousands of entries for nothing.
 #
+# Not following them is not the same as not being able to read them, and three verdict files confused the two:
+# "the variant data needs Hail on Dataproc" is true of the VDS and false of one locus. A variant common enough to
+# sit in acaf_threshold can be read from that callset's per-chromosome VCF through its tabix index
+# (bcftools view -r <chrom>:<pos>-<pos>), or from the PLINK triplets with --from-bp/--to-bp, and that returns the
+# GENOTYPE - which separates heterozygotes from homozygotes, where cb_variant_to_person gives only carrier status.
+# On an ordinary app, no cluster. Pass --billing-project: these buckets are requester-pays (commit c99b701).
+# Whoever does it checks REF and ALT against the data and the allele frequency against the expected one: a gene on
+# the minus strand reports its transcript change flipped, and nothing downstream would show it. Unverified in a
+# workspace - it is one listing and one command away.
+#
 # Nine levels, because a release nests its own version inside the asset folder, and the deepest path this bucket
 # is known to use counts every rung of it:
 #   /  v9  wgs  short_read  snpindel  aux  local_ancestry_inference  v9  <the files>
