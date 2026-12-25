@@ -13,7 +13,7 @@ This is a code-and-literature-only work tracker. No Workbench results are stored
 | 34 | Biospecimen equity and prediagnostic availability | Incomplete, separate code session | Exact inventory source/availability schema, unique-person prediagnostic window, cascade and equivalence analysis. |
 | 03 | Functional neurological disorder diagnostic odyssey | Incomplete, separate code session | Build time-aligned pre-code utilization compared with symptom controls; no legacy counts-only substitute. |
 | 10 | Zoster antiviral timing and PHN | Incomplete, separate code session | Episode-linked treatment timing rather than first-ever antiviral; observation and descriptive PHN checks. |
-| 25 | IBD recorded diagnostic pathway | Incomplete, separate code session | Fixed symptom-to-code window, pre-index observation and utilization, no data-driven cut-point substitution; conditional novelty. |
+| 25 | IBD recorded diagnostic pathway | **Closed 2026-12-25**, guard in its own PR | None. The interval is not comparable between access groups and too few cases can be new; see its VERDICT.md. Do not run. |
 
 Each topic has `literature/EXPECTED_RESULTS.md`. These are contextual expectations, not targets or observed results.
 

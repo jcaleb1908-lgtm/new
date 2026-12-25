@@ -153,4 +153,4 @@ wrong: published in *Hypertension* in 2024 (PMC10962384), on All of Us v7, with 
 
 Proteomics and RNA-seq topics died on the data: the CDR holds no such tables.
 
-Read each `topics/<n>/VERDICT.md` before running anything. Topics 21, 25 and 26 have had no novelty search at all.
+Read each `topics/<n>/VERDICT.md` before running anything. Topics 21 and 26 have had no novelty search at all.

@@ -228,7 +228,7 @@ also need `genocore.py` and `wbres.py`.
 | 05 multiple sclerosis | `V05_ms_cardiometabolic.py` | `topics/05-ms-cardiometabolic/` | `topic05/`, `topic05_r2/` |
 | 09 FIB-4 care gap | `V09_fib4_gap.py` | `topics/09-fib4-fibrosis/` (+ `VERDICT-models.md`) | `topic09/`, `topic09_r2/` |
 | 10 zoster and PHN | `V10_zoster_phn.py` | `topics/10-zoster-phn/` (+ `VERDICT-models.md`) | `topic10/`, `topic10_r2/` |
-| 25 IBD diagnostic delay | `V25_ibd_delay.py` | `topics/25-ibd-diagnostic-delay/` | `topic25/`, `topic25_r2/` |
+| 25 IBD diagnostic delay (**dropped 2026-12-25**) | `V25_ibd_delay.py` | `topics/25-ibd-diagnostic-delay/` | `topic25/`, `topic25_r2/` |
 | 17 prodromal wearables | `V17_prodromal_counts.py` | `topics/17-prodromal-digital/` | `topic17/`, `topic17_r2/` |
 | 02 post-operative opioids | `V02_postop_opioid_counts.py` | `topics/02-persistent-postop-opioid/` | `topic02/`, `topic02_r2/` |
 
@@ -336,7 +336,7 @@ Topics 36 and 37, the other two go-or-no-go cells, answered for RUTI only: no lo
 | 11 | `V11_derm_neuropathy.py` | New-user active comparator | Biologic against non-biologic systemic therapy for incident neuropathy |
 | 09 | `V09_fib4_gap.py` | Care-gap audit | Who carries a high FIB-4 with no liver diagnosis, at three thresholds |
 | 10 | `V10_zoster_phn.py` | Care-gap audit | Who is treated within 72 hours, and postherpetic neuralgia afterwards |
-| 25 | `V25_ibd_delay.py` | Diagnostic delay | Days from first symptom code to IBD diagnosis, and who waits longer |
+| 25 | `V25_ibd_delay.py` | Diagnostic delay | **Dropped 2026-12-25; the runner refuses it.** The recorded interval cannot be compared fairly between access groups. See its VERDICT.md |
 | 27 | `V27_discrimination.py` | Survey-labelled | Measured blood pressure and HbA1c control where discrimination was reported |
 | 29 | `V29_central_obesity.py` | Landmark cohort | Diabetes and cardiovascular disease after normal-weight central obesity |
 | 01 | `V01_cholecystectomy.py` | Cohort | Time to cholecystectomy, and biliary complications before it |
@@ -352,7 +352,7 @@ Topics 36 and 37, the other two go-or-no-go cells, answered for RUTI only: no lo
 | 23 | `V23_penetrance_counts.py` | Carriers of pathogenic TTR, LDLR and APOB variants, and their diagnoses if the CDR links variants to people |
 
 Each folder under `topics/` has a VERDICT.md. Read it before running anything: several topics survive only in a
-reshaped form, and topics 21, 25 and 26 have had no novelty search at all.
+reshaped form, and topics 21 and 26 have had no novelty search at all.
 
 ### Still with no cell
 
