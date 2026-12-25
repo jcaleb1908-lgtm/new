@@ -1,0 +1,206 @@
+"""Reading the All of Us v9 mitochondrial release without a cluster.
+
+The release keeps mitochondrial calls in <bucket>/v9/wgs/short_read/snpindel/aux/mitochondria/ (the folder was seen on
+2026-12-24, its contents were not). What is inside is NOT documented anywhere this repo could read, so nothing here
+assumes a file name or a column: it lists the folder, reads the release's own readme, and recognises a per-person table
+by its header. A Hail MatrixTable is reported and left alone, because reading one is a cluster job.
+
+Sample IDs are participant-level. They stay in memory; only counts leave the cell, through aou_core's masking.
+"""
+import gzip
+import os
+import re
+import shutil
+from collections import deque
+from pathlib import Path
+
+import pandas as pd
+
+import aou_core as C
+import localanc as LA
+import wbres as W
+
+WANT = {"mito": r"^(mitochondria|mitochondrial|mito|mtdna)$", "ancestry": r"^(ancestry|ancestries)$",
+        "relatedness": r"^relatedness$"}
+HAIL_RX = r"\.(mt|ht|vds)$"
+TABLE_RX = r"\.(tsv|csv|txt)(\.(gz|bgz))?$"
+VCF_RX = r"\.vcf\.(gz|bgz)$"
+ID_RX = r"^(research_id|person_id|participant_id|sample_id|sample|s|entity:.*id)$"
+HAP_RX = r"haplo_?(group|type)|^hap$|^hg$"
+CN_RX = r"(copy_?number|mt_?dna_?cn|^mt_?cn$|^cn$)"
+CONTAM_RX = r"contam"
+MASK_RX = r"(?<![\d,.])\d{7,}(?![\d,])"     # a bare number as long as a research ID
+
+
+def find_dirs(mount_root=None):
+    """{'mito': Path, 'ancestry': Path, 'relatedness': Path} on the mounted buckets. Breadth first, and it only enters
+    folders wbres.DEEPER_RX names: ~/workspace mounts millions of files, so an ungated walk can take hours."""
+    root = Path(os.path.expanduser(str(mount_root or C.CFG.get("mount_root") or LA.MOUNT_ROOT)))
+    out = {}
+    if not root.is_dir():
+        return out
+    todo = deque((p, 1) for p in sorted(root.iterdir()) if p.is_dir())
+    while todo and len(out) < len(WANT):
+        d, level = todo.popleft()
+        try:
+            subs = sorted(e.name for e in os.scandir(d) if e.is_dir())
+        except OSError:
+            continue
+        for n in subs:
+            hit = next((k for k, rx in WANT.items() if re.match(rx, n, re.I)), None)
+            if hit:
+                out.setdefault(hit, d / n)
+            elif level < W.DEEP_DEPTH and re.match(W.DEEPER_RX, n, re.I):
+                todo.append((d / n, level + 1))
+    return out
+
+
+def listing(folder, depth=4, cap=2000):
+    """[(relative path, kind, bytes)]. Hail tables are named and not entered: they are thousands of part files."""
+    rows, todo = [], deque([(Path(folder), 1)])
+    while todo and len(rows) < cap:
+        d, level = todo.popleft()
+        for e in sorted(os.scandir(d), key=lambda e: e.name):
+            rel = str(Path(e.path).relative_to(folder))
+            if e.is_dir():
+                hail = bool(re.search(HAIL_RX, e.name, re.I))
+                rows.append((rel, "Hail table (needs a cluster)" if hail else "folder", None))
+                if not hail and level < depth:
+                    todo.append((Path(e.path), level + 1))
+            else:
+                rows.append((rel, "file", e.stat().st_size))
+    return rows
+
+
+def docs(folder, files, max_lines=200):
+    """The release's own readme text, with any bare number long enough to be a research ID masked."""
+    out = []
+    for rel, kind, size in files:
+        if kind == "file" and re.search(r"(readme|\.md$)", rel, re.I) and (size or 0) < 500_000:
+            text = (Path(folder) / rel).read_text(errors="ignore").splitlines()
+            out += [{"file": rel, "text": re.sub(MASK_RX, "#", ln.rstrip())} for ln in text if ln.strip()]
+    return out[:max_lines]
+
+
+def _read(path, **kw):
+    path = str(path)
+    comp = "gzip" if re.search(r"\.(gz|bgz)$", path) else None
+    sep = "," if ".csv" in path else "\t"
+    return pd.read_csv(path, sep=sep, compression=comp, dtype=str, **kw)
+
+
+def headers(folder, files):
+    """[(relative path, [columns])] of every delimited file. Reads one line of each and no data row."""
+    out = []
+    for rel, kind, _ in files:
+        if kind != "file" or not re.search(TABLE_RX, rel, re.I) or re.search(r"readme", rel, re.I):
+            continue
+        p = str(Path(folder) / rel)
+        try:
+            with (gzip.open(p, "rt", errors="ignore") if re.search(r"\.(gz|bgz)$", p) else
+                  open(p, errors="ignore")) as fh:
+                line = fh.readline().rstrip("\n")
+        except OSError as exc:
+            out.append((rel, [f"(not readable: {type(exc).__name__})"]))
+            continue
+        out.append((rel, line.split("," if ".csv" in rel else "\t")))
+    return out
+
+
+def pick(cols, rx):
+    return next((c for c in cols if re.search(rx, str(c).strip().lstrip("#"), re.I)), None)
+
+
+def person_file(heads):
+    """(relative path, id column, haplogroup column) of the per-person haplogroup table, or None."""
+    for rel, cols in heads:
+        i, h = pick(cols, ID_RX), pick(cols, HAP_RX)
+        if i and h:
+            return rel, i, h
+    return None
+
+
+def read_people(folder, rel, id_col, columns):
+    """One row per numeric sample ID. `columns` is {new name: column in the file}; absent ones are skipped."""
+    use = {v: k for k, v in columns.items() if v}
+    d = _read(Path(folder) / rel, usecols=[id_col] + list(use)).rename(columns=use)
+    n_rows = len(d)
+    d["person_id"] = pd.to_numeric(d.pop(id_col), errors="coerce")
+    d = d.dropna(subset=["person_id"]).astype({"person_id": "int64"}).drop_duplicates("person_id")
+    return d.reset_index(drop=True), n_rows
+
+
+def small_table(folder, value_rx, name):
+    """person_id and one value column out of the first table in `folder` that has both (ancestry, relatedness)."""
+    if folder is None:
+        return None
+    for rel, cols in headers(folder, listing(folder, depth=2)):
+        i, v = pick(cols, ID_RX), (pick(cols, value_rx) if value_rx else None)
+        if i and (v or not value_rx):
+            return read_people(folder, rel, i, {name: v} if v else {})[0]
+    return None
+
+
+def major(h):
+    """Macro-haplogroup of a PhyloTree label: L0-L6 keep their digit, HV is not H, everything else is its letter."""
+    h = re.sub(r"[^A-Za-z0-9]", "", str(h or "")) if pd.notna(h) else ""
+    if re.match(r"^HV", h):
+        return "HV"
+    if re.match(r"^L[0-6]", h):
+        return h[:2]
+    return h[0] if re.match(r"^[A-Z]([0-9]|$)", h) else "unassigned"
+
+
+# ------------------------------------------------------------------------------------------- one variant, by index
+def indexed_vcf(folder, files):
+    """The first bgzipped VCF that has an index beside it."""
+    names = {rel for rel, kind, _ in files if kind == "file"}
+    for rel in sorted(names):
+        if re.search(VCF_RX, rel, re.I) and (rel + ".tbi" in names or rel + ".csi" in names):
+            return Path(folder) / rel
+    return None
+
+
+def _tabix(vcf, pos):
+    """(sample IDs, records at one mitochondrial position), with tabix, or pysam where tabix is not installed."""
+    rx = r"^(chr)?(m|mt)$"
+    if shutil.which("tabix"):
+        contig = next((c for c in LA.contigs(vcf) if re.match(rx, c, re.I)), None)
+        head = LA._run(["tabix", "-H", str(vcf)]).splitlines()
+        recs = LA._run(["tabix", str(vcf), f"{contig}:{pos}-{pos}"]).splitlines() if contig else []
+    else:
+        import pysam
+        with pysam.TabixFile(str(vcf)) as t:
+            contig = next((c for c in t.contigs if re.match(rx, c, re.I)), None)
+            head = list(t.header)
+            recs = list(t.fetch(contig, pos - 1, pos)) if contig else []
+    cols = next((ln for ln in reversed(head) if ln.startswith("#CHROM")), "").split("\t")
+    return cols[9:], recs
+
+
+def carriers(vcf, pos, alt):
+    """(person_id, level) for everyone with a non-zero level of one allele. Level is the heteroplasmy fraction the
+    record carries; a record with none raises, because a genotype alone cannot say how much of the mtDNA is mutant."""
+    samples, recs = _tabix(vcf, pos)
+    rows = []
+    for ln in recs:
+        f = ln.rstrip("\n").split("\t")
+        alts = f[4].split(",")
+        if int(f[1]) != pos or alt not in alts:
+            continue
+        keys = f[8].split(":")
+        k = next((x for x in ("HL", "VAF", "AF") if x in keys), None)
+        if k is None:
+            raise ValueError(f"FORMAT {f[8]} carries no heteroplasmy fraction (HL, VAF or AF)")
+        if len(f) - 9 != len(samples):
+            raise ValueError(f"{len(f) - 9} sample columns against {len(samples)} names in the header")
+        i, a = keys.index(k), alts.index(alt)
+        for s, cell in zip(samples, f[9:]):
+            v = cell.split(":")
+            x = v[i].split(",") if len(v) > i else []
+            x = pd.to_numeric(x[a] if len(x) == len(alts) else (x[0] if x else None), errors="coerce")
+            if pd.notna(x) and x > 0:
+                rows.append((s, float(x)))
+    d = pd.DataFrame(rows, columns=["person_id", "level"])
+    d["person_id"] = pd.to_numeric(d["person_id"], errors="coerce")
+    return d.dropna().astype({"person_id": "int64"})
