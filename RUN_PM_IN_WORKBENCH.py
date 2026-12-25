@@ -76,6 +76,9 @@ import topicmap as TM  # noqa: E402
 # cell a topic is. Each reads P01's saved state, prints its own feasibility gate first, and fits nothing unless
 # that gate passes. The go-or-no-go counting cells are V17, V23 and V34.
 TOPIC_CELLS = TM.TOPIC_CELLS
+_held = TOPIC_CELLS.get(TOPIC, TOPIC)
+if STAGE in ("topic", "parked") and _held in TM.ON_HOLD:
+    raise SystemExit(f"STOPPED, nothing was run: {TM.ON_HOLD[_held]}. See the topic's VERDICT.md.")
 if STAGE == "topic":
     _cell = TOPIC_CELLS.get(TOPIC, TOPIC)
     if not _cell:
