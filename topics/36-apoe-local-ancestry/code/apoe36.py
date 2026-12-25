@@ -243,7 +243,7 @@ Z_SUM = 1.959963984540054 + 0.8416212335729143      # two-sided alpha 0.05, powe
 
 
 # ------------------------------------------------------------------------------------------- covariates
-def principal_components(read_preds, k=N_PCS):
+def principal_components(read_preds, k=N_PCS, drop_missing=True):
     """person_id and pc1..pck from the release's own ancestry predictions. File read, no query, no cost.
 
     The column holding the components differs between releases - a list in one column in some, pc1..pcN in others -
@@ -271,12 +271,14 @@ def principal_components(read_preds, k=N_PCS):
         mat = vals.str.split(r"[,\s]+", expand=True).iloc[:, :k]
         out = pd.concat([t[[idc]].rename(columns={idc: "person_id"}), mat], axis=1)
         out.columns = ["person_id"] + [f"pc{i + 1}" for i in range(mat.shape[1])]
+    if len(out.columns) != k + 1:
+        raise GateStop("covariate_qc_failed")
     out["person_id"] = out["person_id"].astype(str).str.strip()
     for c in out.columns[1:]:
         out[c] = pd.to_numeric(out[c], errors="coerce").replace([np.inf,-np.inf],np.nan)
     if out["person_id"].duplicated().any():
         raise GateStop("covariate_qc_failed")
-    return out.dropna()
+    return out.dropna() if drop_missing else out
 
 
 # Education is resolved by name at run time, never by a hard-coded concept id. The regex matches the question, and
@@ -525,6 +527,64 @@ def fit(d, y, pcs=N_PCS, contrasts=None):
             adj[i] = min(1.0, run)
         t.loc[sec, "p_holm"] = [float(f"{v:.3g}") for v in adj]
     return t, primary_se
+
+
+# ------------------------------------------------------------------ prespecified primary sensitivities
+def sensitivity_results(primary, all_complete, pcs20_available):
+    """Five prespecified sensitivity contrasts; each independently clears the same gate.
+    Report only the primary contrast. A subset differing by 1..20 people is not
+    released even if otherwise estimable. No participant counts leave these tables.
+    """
+    rows = []
+    pids = set(primary.person_id)
+    tests = [
+        ("relatedness flags retained", all_complete, N_PCS, False),
+        ("epsilon2 carriers excluded", primary.loc[primary.e2.eq(0)], N_PCS, False),
+        ("age 60 or over", primary.loc[primary.age.ge(60)], N_PCS, False),
+        ("no education adjustment", primary.drop(columns=["education"]), N_PCS, True),
+        ("twenty genome-wide PCs", primary, 20, False),
+    ]
+    for name, d, k, no_edu in tests:
+        row = {"sensitivity": name, "decision": "HOLD"}
+        try:
+            if k == 20 and not pcs20_available:
+                row["decision"] = "HOLD: additional PCs unavailable"
+                rows.append(row)
+                continue
+            req = [f"pc{j+1}" for j in range(k)]
+            if not no_edu:
+                req.append("education")
+            if not set(req) <= set(d.columns):
+                raise GateStop("covariate_qc_failed")
+            if any(float(d[c].notna().mean()) < MIN_COVARIATE_COVERAGE for c in req):
+                raise GateStop("covariate_qc_failed")
+            d = d.dropna(subset=req)
+            # Suppress small set changes in either direction (not merely net n).
+            ids = set(d.person_id)
+            if any(0 < len(x) < MIN_CARRIERS for x in (pids-ids, ids-pids)):
+                row["decision"] = "HOLD: disclosure"
+                rows.append(row)
+                continue
+            if not endpoint_qc(d.score)[0]:
+                raise GateStop("endpoint_qc_failed")
+            if not all(d[f"pc{j+1}"].nunique() > 1 for j in range(k)):
+                raise GateStop("covariate_qc_failed")
+            ok, tab, _ = design_gate(d, pcs=k)
+            if not ok:
+                raise GateStop(design_failure_category(tab))
+            fitted, _ = fit(d, d.score.to_numpy(float), pcs=k,
+                            contrasts=[(PRIMARY[0],PRIMARY[1],"primary")])
+            r = fitted.iloc[0]
+            if pd.isna(r["estimate_sd"]):
+                raise GateStop("design_not_estimable")
+            row.update(decision="FITTED sensitivity",
+                       **{col:r[col] for col in ("estimate_sd","se","ci95_low","ci95_high","p")})
+        except GateStop as exc:
+            row["decision"] = "HOLD: " + exc.category
+        except Exception:
+            row["decision"] = "INCONCLUSIVE: sensitivity execution"
+        rows.append(row)
+    return pd.DataFrame(rows)
 
 
 # ---------------------------------------------------------------------------------------- reading the APOE locus
