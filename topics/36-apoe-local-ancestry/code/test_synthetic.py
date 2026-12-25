@@ -479,6 +479,17 @@ class ManifestParsingTests(unittest.TestCase):
 
 
 class AuditRegressionTests(unittest.TestCase):
+    def test_all_five_prespecified_sensitivities_can_fit(self):
+        d = frame(n=100000)
+        rng = np.random.default_rng(2026)
+        for i in range(11,21): d[f"pc{i}"] = rng.normal(size=len(d))
+        primary = d.iloc[100:].copy()
+        result = A.sensitivity_results(primary,d,True)
+        self.assertEqual(len(result),5)
+        self.assertTrue(result.decision.eq("FITTED sensitivity").all(), result.decision.tolist())
+        self.assertTrue(result.estimate_sd.notna().all())
+        self.assertNotIn("person_id",result.columns)
+
     def test_invalid_nonbinary_allele_never_becomes_ref(self):
         r = _rec(A.APOE_SNPS[0][1], "T", "C", ["0|2:3:3","0/1:3:3","0|1:3:3"])
         g1,g2,_,_ = A.strict_calls(r, 3, True)
