@@ -60,7 +60,10 @@ if not (REPO / "pmcore.py").exists():
 sys.path = [p for p in sys.path if not p.endswith("/new")]
 sys.path.insert(0, str(REPO))
 # Every module of this repo, not two of them: a `git pull` in a running kernel otherwise keeps the old extract.py.
-for _m in [f.stem for f in REPO.glob("*.py")]:
+# The topics' own code counts: a cell imports it by name after putting its folder on sys.path, so a stale copy
+# survives a pull exactly as a top-level module would. Workspace 37, 2026-12-25: V37 asked a flare37 left over from
+# the previous run for an attribute the pulled one had, and the part failed with AttributeError.
+for _m in {f.stem for f in REPO.glob("*.py")} | {f.stem for f in REPO.glob("topics/*/code/*.py")}:
     sys.modules.pop(_m, None)
 import aou_core as C  # noqa: E402
 import pmcore as P  # noqa: E402
