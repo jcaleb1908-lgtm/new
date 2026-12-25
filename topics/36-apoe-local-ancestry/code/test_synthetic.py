@@ -478,5 +478,24 @@ class ManifestParsingTests(unittest.TestCase):
             A.apply_relatedness("resolved", {"OTHER_SPACE"}, np.array(["0"]), np.ones(1, dtype=bool))
 
 
+class AuditRegressionTests(unittest.TestCase):
+    def test_invalid_nonbinary_allele_never_becomes_ref(self):
+        r = _rec(A.APOE_SNPS[0][1], "T", "C", ["0|2:3:3","0/1:3:3","0|1:3:3"])
+        g1,g2,_,_ = A.strict_calls(r, 3, True)
+        self.assertEqual(g1.tolist(), [-1,-1,0])
+        self.assertEqual(g2.tolist(), [-1,-1,1])
+
+    def test_pc_gap_cannot_be_renumbered(self):
+        d = pd.DataFrame({"research_id":["1"],"pc1":["1"],"pc3":["2"]})
+        with self.assertRaises(A.GateStop):
+            A.principal_components(lambda:d,k=2)
+
+    def test_marker_allele_metadata_tracks_the_exact_site(self):
+        p = A.APOE_SNPS[0][1]-300
+        keys = {}
+        A.window_markers(_Reader([_rec(p,"A","G",["0|1:3:3"])],1),
+                         "fake",1,True,allele_keys=keys)
+        self.assertEqual(keys[p],("A","G"))
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
