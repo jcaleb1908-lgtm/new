@@ -238,7 +238,7 @@ also need `genocore.py` and `wbres.py`.
 | --- | --- | --- | --- |
 | 36 APOE ε4 × local ancestry | `V36_apoe_counts.py` | `topics/36-apoe-local-ancestry/` | The local-ancestry call per haplotype, phased with rs429358 and rs7412 |
 | 37 SLC16A11 \| PNPLA3 | `V37_slc16a11_counts.py` | `topics/37-slc16a11-pnpla3/` | The v9 local-ancestry release attached to the workspace. Phase is solved: `code/flare37.py` reads the FLARE VCFs, which carry phased GT and per-haplotype ancestry in the same record |
-| 19 CPIC mismatch audit | none yet | `topics/19-cpic-local-ancestry/` | **Nothing: both assets confirmed loaded 2026-12-25.** Star alleles ship already called, one flat TSV per gene under `snpindel/aux/pgx/{high,low}_concordance/`; local ancestry is `local/chrN.anc.vcf.gz` with tabix indexes. No Hail. What is left is scientific and is in its VERDICT.md |
+| 19 CPIC mismatch audit | `V19_cpic_counts.py` | `topics/19-cpic-local-ancestry/` | **Nothing: both assets confirmed loaded 2026-12-25.** Star alleles ship already called, one flat TSV per gene under `snpindel/aux/pgx/{high,low}_concordance/`; local ancestry is `local/chrN.anc.vcf.gz` with tabix indexes. No Hail. What is left is scientific and is in its VERDICT.md |
 | 20 mtDNA and microvascular disease | `V20_mtdna_counts.py` | `topics/20-mtdna-microvascular/` | **DROPPED on novelty 2026-12-25; do not rerun or model.** The data is there, but the Million Veteran Program already published the answer (null). A copy-number replacement is drafted (`V20B_mtcn_counts.py`), **not approved**, and the runner refuses both cells |
 | 24 NOTCH3 (CADASIL) | `V24_notch3_counts.py` | `topics/24-notch3-cadasil/` | Nothing new to load: the same two tables topic 23 reads |
 
