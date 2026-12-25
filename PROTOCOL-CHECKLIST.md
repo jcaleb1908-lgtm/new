@@ -9,10 +9,12 @@ them. This file adds the portfolio-level gates; the kit holds the analysis rules
 
 ---
 
-## Part 1 — The four gates, in order
+## Part 1 — Four analysis gates and one release gate, in order
 
-A topic passes all four, in this order, before anything is run. The order matters: the cheapest and most often
-fatal gate is first, and feasibility is deliberately last.
+A topic passes Gates 1–3 before a bounded feasibility query; Gate 4 uses that query to decide whether the
+prespecified analysis may proceed. No model is fitted unless all four analysis gates pass. Gate 5 is a
+separate mandatory release gate after the internal analysis and before any result leaves the authorized
+Workbench. It does not change the analysis plan or the internal calculations.
 
 ### Gate 1 — Novelty, against a primary record
 
@@ -43,7 +45,9 @@ fatal gate is first, and feasibility is deliberately last.
       quietly counts unmeasured people as unaffected.
 - [ ] Follow-up ends at last activity, death or the CDR cutoff; decedents are kept; non-response is a level.
 - [ ] Calendar time is in the model wherever the arms enter the data at different times.
-- [ ] Rare covariate levels are pooled on the smaller of their two outcome cells, not on level size.
+- [ ] Any grouping of rare covariate levels is clinically and methodologically justified and specified before
+      observing outcome-by-level results. If the planned model is not estimable, report the reason and use only
+      a prespecified alternative; do not choose groups to make a result fit. Disclosure suppression is separate.
 - [ ] A failed fit prints a table saying why it failed. It never vanishes.
 
 ### Gate 3 — Measurement and design limits
@@ -60,20 +64,27 @@ fatal gate is first, and feasibility is deliberately last.
 
 ### Gate 4 — Feasibility, last
 
-- [ ] Population, exposed and events counted **before** a protocol, not after.
-- [ ] The kit's floor: at least 21 in the smaller arm, at least five events per model parameter.
-- [ ] Events among the exposed, not events in the whole population — `events x exposed / population` is the
-      number that matters.
-- [ ] A floor is a floor. Clearing it is permission to consider the topic, never a verdict on it.
+- [ ] Specify the question, cohort, exposure, outcomes, thresholds and model plan before the feasibility
+      query. Count availability and eligible events before fitting; document any justified design amendment
+      before the full analysis, not in response to fitted estimates.
+- [ ] The kit's floor: at least 21 in the smaller arm, at least five events per model parameter. This is an
+      initial feasibility screen, not evidence of sufficient statistical power, precision, or stable estimation.
+- [ ] Count actual events among the exposed and comparator in the eligible analysis population. `events x
+      exposed / population` is a planning approximation, not an observed exposed-event count or a substitute.
+- [ ] Assess precision and power for the prespecified estimand and relevant strata; the model must also pass
+      its own stability and design checks. Clearing a floor alone is never a verdict on a topic.
 
 ### Gate 5 — Disclosure, before anything leaves
 
-- [ ] No count of 1–20, direct or derivable by subtraction from a row or column total.
-- [ ] Complementary cells suppressed, and derived estimates blanked whenever a source count is suppressed —
-      an interval discloses its numerator.
-- [ ] A row counting something other than people (records, positions, ancestry backgrounds) keeps its value
-      and is marked as not a count of people. Masking those misreads the output.
-- [ ] Notebook outputs cleared before any commit; run folders and `*_INTERNAL*` stay in the Workbench.
+- [ ] Complete the analysis using full numerical values inside the authorized Workbench. Review all proposed
+      release tables, figures, captions, and text together, including overlapping strata and prior releases.
+- [ ] No participant count of 1–20, direct or derivable by subtraction from a row or column total or across
+      outputs. Suppress complementary cells and dependent estimates where necessary to prevent inference.
+- [ ] Non-person quantities (records, positions, haplotypes or ancestry patterns) are explicitly labelled by
+      unit, but may still disclose or narrow participant counts, rare genomic patterns, or identities. Release
+      them only after a policy-compliant review; withhold or aggregate them when the risk cannot be resolved.
+- [ ] Notebook outputs cleared before any commit; raw data, unsuppressed summaries, run folders, logs and
+      `*_INTERNAL*` stay in the authorized Workbench. Export only the separately reviewed release artifact.
 - [ ] Programme notification before publication or presentation.
 
 ---
@@ -87,16 +98,19 @@ second run is a defect, not a step.
 not. Every workspace starts with the free probe, and nothing is declared absent on a listing that stopped
 above where the data lives.
 
-**One extraction, many topics.** The paid step runs once. Each cell declares what it needs and reuses saved
-state where it covers the request, querying only the gap, and prints what was reused, what was fetched and
-which tables that fetch scanned.
+**One extraction, many topics within the same authorized Workbench scope.** Each cell declares what it needs
+and reuses saved state only where the same workspace's authorization, approved research purpose, access tier,
+release and variable definitions cover the request, querying only the gap. Record what was reused, fetched
+and scanned without exposing identifiers or counts in external logs. Never transfer or reuse protected caches
+across workspaces or shared external storage contrary to program policy.
 
 **One guarded entrypoint.** The notebook cell sets the settings and the runner reads them; the file is never
 edited in the workspace. One topic per cell, one named output folder per notebook, so parallel topics cannot
 overwrite each other's state.
 
 **Every cell standalone.** With no prior state a cell fetches what its own topic needs and nothing else. The
-same cell screens in a shared workspace and runs in a dedicated one.
+same code can run in each properly authorized workspace, but each workspace acquires and retains its own
+protected state.
 
 **The gate is inside the cell.** A cell prints its feasibility gate first and fits nothing unless the gate
 passes. A printed STOP is the cell working.
