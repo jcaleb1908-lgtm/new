@@ -148,7 +148,7 @@ CELLS = ("P02_counts",
          "P00R_resources", "P00C_capability", "V17_prodromal_counts", "V21_glp1_vs_sglt2",
          "V23_penetrance_counts", "V24_notch3_counts", "V25_ibd_delay",
          "V26_sglt2_vs_dpp4", "V27_discrimination", "V29_central_obesity",
-         "V34_biospecimen", "V36_apoe_counts", "V37_slc16a11_counts")
+         "V34_biospecimen", "V36_apoe_counts", "V37_slc16a11_counts", "V19_cpic_counts")
 for cell in CELLS:
     path = os.path.join(ROOT, f"{cell}.py")
     if not os.path.exists(path):
