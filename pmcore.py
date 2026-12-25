@@ -50,6 +50,11 @@ DX = {
     "ckd":        r"^(N18|585)",
     "cvd":        r"^(I2[0-5]|I6[0-4]|I50|41[0-4]|43[0-4]|428)",
     "esrd":       r"^(N18\.6|585\.6)",
+    # 20: the diabetes-specific complication codes. Retinopathy leaves out E1x.36 (cataract) and E1x.39 (other), and in
+    # ICD-9 uses 362.0x, because 250.5 is any eye complication.
+    "dm_renal":   r"^(250\.4|E(08|09|10|11|13)\.2)",
+    "dm_neuro":   r"^(250\.6|357\.2|E(08|09|10|11|13)\.4)",
+    "dm_retina":  r"^(362\.0|E(08|09|10|11|13)\.3[1-57])",
     "pregnancy":  r"^(O0[0-9]|O1[0-9]|O2[0-9]|O3[0-9]|O4[0-9]|O[6-7][0-9]|O8[0-9]|O9[0-9]|63[0-9]|64[0-9]|65[0-9]|66[0-9]|67[0-9]|V22|Z34)",
     "obesity":    r"^(E66|278\.0)",
     # candidate topics (TOPICS.md numbers in the comment)

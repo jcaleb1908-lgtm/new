@@ -212,14 +212,14 @@ def _fake_bq(sql, params, label):
 RUN_CONTROL = {"new_run": False, "pm_src_rx": r"^PPI", "ehr_src_rx": r"^EHR site", "max_gib": 1}
 CELLS = ("V01_cholecystectomy", "V02_postop_opioid_counts", "V03_fnd_counts", "V05_ms_cardiometabolic",
          "V09_fib4_gap", "V10_zoster_phn", "V11_derm_neuropathy", "V15_sickle_trait_counts",
-         "P00C_capability", "V17_prodromal_counts", "V21_glp1_vs_sglt2",
+         "P00C_capability", "V17_prodromal_counts", "V20_mtdna_counts", "V21_glp1_vs_sglt2",
          "V23_penetrance_counts", "V24_notch3_counts", "V25_ibd_delay", "V26_sglt2_vs_dpp4", "V27_discrimination", "V29_central_obesity",
          "V34_biospecimen", "V36_apoe_counts", "V37_slc16a11_counts")
 
 # Cells whose topic needs no laboratory value and no physical measurement must never query `measurement`.
 NO_MEASUREMENT = {"V01_cholecystectomy", "V02_postop_opioid_counts", "V03_fnd_counts", "V05_ms_cardiometabolic",
                   "V10_zoster_phn", "V11_derm_neuropathy", "V15_sickle_trait_counts", "V17_prodromal_counts",
-                  "P00C_capability", "V21_glp1_vs_sglt2", "V25_ibd_delay", "V26_sglt2_vs_dpp4",
+                  "P00C_capability", "V20_mtdna_counts", "V21_glp1_vs_sglt2", "V25_ibd_delay", "V26_sglt2_vs_dpp4",
                   "V34_biospecimen", "V36_apoe_counts", "V37_slc16a11_counts"}
 MEASUREMENT_LABELS = tuple(f"{k} values" for k in P.LABS) + ("enrolment physical measurements",
                                                              "measurement concepts by name")
@@ -261,6 +261,15 @@ with gzip.open(os.path.join(_rel, "global", "chr19.global.anc.gz"), "wt") as fh:
     fh.write("SAMPLE\teas\tamr\teur\tafr\tsas\n")
     for _s in LA_SAMPLES:
         fh.write(f"{_s}\t0.01\t0.40\t0.50\t0.08\t0.01\n")
+# Topic 20's release, beside it: a per-person haplogroup table and the global-ancestry predictions. The topic's own
+# test (topics/20-mtdna-microvascular/code/test_synthetic.py) covers the shapes this one leaves out.
+_aux = os.path.dirname(os.path.dirname(_rel))
+os.makedirs(os.path.join(_aux, "mitochondria"), exist_ok=True)
+os.makedirs(os.path.join(_aux, "ancestry"), exist_ok=True)
+pd.DataFrame({"s": pid, "haplogroup": np.where(pid % 2 == 0, "H1a", "L2a1")}).to_csv(
+    os.path.join(_aux, "mitochondria", "haplogroups.tsv"), sep="\t", index=False)
+pd.DataFrame({"research_id": pid, "ancestry_pred": np.where(pid % 3 == 0, "afr", "eur")}).to_csv(
+    os.path.join(_aux, "ancestry", "ancestry_preds.tsv"), sep="\t", index=False)
 _bin = os.path.join(TMP, "bin")
 os.makedirs(_bin, exist_ok=True)
 with open(os.path.join(_bin, "tabix"), "w") as fh:

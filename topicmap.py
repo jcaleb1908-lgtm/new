@@ -17,7 +17,7 @@ TOPIC_CELLS = {
     "17": "V17_prodromal_counts",       "21": "V21_glp1_vs_sglt2",
     "23": "V23_penetrance_counts",      "25": "V25_ibd_delay",
     "26": "V26_sglt2_vs_dpp4",          "27": "V27_discrimination",
-    "24": "V24_notch3_counts",
+    "20": "V20_mtdna_counts",           "24": "V24_notch3_counts",
     "29": "V29_central_obesity",        "34": "V34_biospecimen",
     "36": "V36_apoe_counts",            "37": "V37_slc16a11_counts",
 }
@@ -44,7 +44,7 @@ NEEDS = {
     "24": (("variant_annotation", "wgs_srwgs"), "NOTCH3 (CADASIL) recognition gap, the same two tables as 23"),
     "15": (("wgs_srwgs", "variant_annotation"), "sickle cell trait (needs zygosity at rs334, not carrier status)"),
     "19": (("wgs_srwgs", "local_ancestry", "star_alleles"), "CPIC mismatch by local ancestry (no cell yet)"),
-    "20": (("wgs_srwgs", "mtdna"), "mitochondrial DNA and microvascular disease (no cell yet)"),
+    "20": (("wgs_srwgs", "mtdna"), "mitochondrial haplogroup and diabetic microvascular disease"),
     "36": (("local_ancestry", "wgs_srwgs", "cognitive"), "APOE e4 effect modification by local ancestry"),
     "37": (("local_ancestry", "wgs_srwgs"), "SLC16A11 and liver disease, conditional on PNPLA3"),
 }
@@ -54,7 +54,8 @@ NEEDS = {
 BEYOND_BIGQUERY = {
     "15": "zygosity per person at rs334: the annotation table counts carriers, it does not say who is homozygous",
     "19": "star alleles, CYP2D6 copy number included: Hail on Dataproc",
-    "20": "heteroplasmy fraction from the sequence data: Hail on Dataproc",
+    "20": "a per-person haplogroup table among the release's files (V20 looks); if there is only a Hail table, a "
+          "cluster",
     "36": "APOE's two SNPs phased with each other and with the ancestry call: the annotation table gives neither",
     "37": "phase across five SNPs, which cb_variant_to_person does not carry",
 }
