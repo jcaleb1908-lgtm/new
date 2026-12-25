@@ -70,6 +70,8 @@ all read it, so they cannot disagree about a topic.
 
 ## Other files
 
+- `CELLS-TO-PASTE.md`: one ready notebook cell per job, with what each setting does, which stage a topic needs, and
+  what to do when a run stops. The answer to "which cell do I run" lives there, not in a chat log.
 - `WORKSPACE-LESSONS.md`: what a night of running these cells in a real workspace taught, in hours and in dollars -
   where a genomics release actually keeps its data, why four probe runs said it was missing, what a CDR v9 workspace
   holds that the topic list did not expect, loaded vs readable, the two error messages and what they mean, and the

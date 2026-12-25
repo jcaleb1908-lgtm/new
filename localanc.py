@@ -27,6 +27,13 @@ import aou_core as C
 # release nests its own version inside the asset folder, so the version directory is found rather than named.
 RELEASE_DIR = "local_ancestry_inference"
 MOUNT_ROOT = "~/workspace"          # where Workbench mounts a bucket resource, one directory per resource id
+# Where a release keeps its auxiliary data, relative to a mounted resource. These are looked up directly, one
+# `exists()` each, and NEVER searched for: a mounted bucket is a gcsfuse filesystem over hundreds of thousands of
+# per-participant files, and a recursive glob over one walks all of them. An earlier version of this module did
+# exactly that and a run stopped dead on 2026-12-25 while it tried. If the release moves, add its path here or
+# pass LA_RELEASE: both are cheap, and neither walks anything.
+AUX_PATHS = ("wgs/short_read/snpindel/aux", "v9/wgs/short_read/snpindel/aux", "v8/wgs/short_read/snpindel/aux",
+             "v7/wgs/short_read/snpindel/aux", "wgs/short_read/aux", "aux", "")
 TABIX_MISSING = ("tabix is not on PATH. It ships with htslib; in a Workbench terminal `pip install pysam` also "
                  "provides `tabix` under the same environment. Without it this cell cannot slice the VCF, and the "
                  "study's exposure cannot be read without copying 121 GiB, which it must not do.")
@@ -60,17 +67,20 @@ def find_release(mount_root=MOUNT_ROOT):
     if not root.is_dir():
         return None
     for resource in sorted(p for p in root.iterdir() if p.is_dir()):
-        # The path is six rungs down and the walk is cheap on a mount, but it is still bounded: only the release
-        # folder's name is searched for, and only under a mounted resource.
-        for hit in sorted(resource.glob(f"**/{RELEASE_DIR}/*")):
-            if hit.is_dir() and (hit / "ancestry_groups.tsv").exists():
-                C.CFG["la_release_source"] = f"found under {resource.name} on the mount"
-                return hit
-        # Some layouts keep the files directly in the asset folder, with no version directory below it.
-        hit = resource / RELEASE_DIR
-        if (hit / "ancestry_groups.tsv").exists():
-            C.CFG["la_release_source"] = f"found under {resource.name} on the mount, with no version directory"
-            return hit
+        for rel in AUX_PATHS:
+            asset = (resource / rel / RELEASE_DIR) if rel else (resource / RELEASE_DIR)
+            # Some layouts keep the files directly in the asset folder, with no version directory below it.
+            if (asset / "ancestry_groups.tsv").exists():
+                C.CFG["la_release_source"] = f"{resource.name}/{rel}, with no version directory" if rel else \
+                    f"{resource.name}, with no version directory"
+                return asset
+            if not asset.is_dir():
+                continue
+            # One level of version directory, listed - not walked. A release nests its own version here.
+            for ver in sorted((p for p in asset.iterdir() if p.is_dir()), reverse=True):
+                if (ver / "ancestry_groups.tsv").exists():
+                    C.CFG["la_release_source"] = f"{resource.name}/{rel}/{RELEASE_DIR}/{ver.name} on the mount"
+                    return ver
     return None
 
 
