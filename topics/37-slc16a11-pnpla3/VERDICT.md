@@ -27,7 +27,10 @@ The ABANDON above was right for RUTI and is **not** a drop. Two things changed:
    `sample_ids.txt` and `ancestry_groups.tsv`. chr17 (SLC16A11) and chr22 (PNPLA3) are both there. It covers 329,756
    putatively admixed samples, not the whole 747,029-person CDR, so the denominator for this topic is that release,
    and the funnel has to show it. Whether *this* workspace has the bucket attached is the one open question, and it
-   is a free check: step 1 of the run.
+   is a free check: step 1 of the run. `reference/AOU_V9_LOCAL_ANCESTRY.md` has the layout, the ancestry codes and
+   the cohort size, read off the release's own `readme.txt`; it also records that the bucket comes as a REFERENCED
+   workspace resource mounted at `~/workspace/vwb-aou-datasets-controlled-v9`. `find_aux` tries the mounts before
+   any `gs://` path, so where that mount exists the cell finds the release itself and makes no requester-pays call.
 2. **Phase is no longer missing.** FLARE's output VCF carries the phased input genotypes *and* the per-haplotype
    ancestry calls (`AN1`/`AN2`) in the same record, so GT and ancestry are on the same chromosome by construction -
    the thing `cb_variant_to_person` cannot give. `code/flare37.py` reads those files directly through their tabix
