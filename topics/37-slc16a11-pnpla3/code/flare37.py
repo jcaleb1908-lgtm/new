@@ -340,24 +340,35 @@ def read_gene(lai, chrom, snps, vcf=None, ancestry=True, per_site=False, max_rec
     codes, agree = ancestry_codes(lai, meta) if ancestry else ({}, None)
     pos = {s[1]: s for s in snps}
     found, g, a, sites = {}, [], [], 0
+    status = {s[0]: "position not in the file" for s in snps}
     windows = [(p, p) for p in sorted(pos)] if per_site else [(min(pos), max(pos))]
     for beg, end in windows:
         for r in fetch(vcf, chrom, beg, end, size, max_records=max_records):
             sites += 1
             s = pos.get(int(r[1]))
-            if s is None or r[3] != s[2] or s[3] not in r[4].split(",") or s[0] in found:
+            if s is None or s[0] in found:
                 continue
+            # A position that is in the file with other alleles is a different answer from a position that is not
+            # in the file at all: the first can be a multi-allelic split or the wrong build, the second cannot.
+            if r[3] != s[2]:
+                status[s[0]] = f"position present, REF is {r[3]} and this study needs {s[2]}"
+                continue
+            if s[3] not in r[4].split(","):
+                status[s[0]] = f"position present, {s[3]} is not among ALT ({r[4]})"
+                continue
+            status[s[0]] = "read"
             g1, g2, a1, a2 = calls(r, s[3], len(samples), ancestry=ancestry)
             found[s[0]] = len(g)
             g.append((g1, g2))
             a.append((a1, a2))
     return {"samples": np.array(samples), "codes": codes, "codes_agree": agree, "sites_in_window": sites,
+            "status": status,
             "snps": [s for s in snps if s[0] in found],
             "g": np.array([g[found[s[0]]] for s in snps if s[0] in found], dtype=np.int8),
             "a": np.array([a[found[s[0]]] for s in snps if s[0] in found], dtype=np.int8)}
 
 
-def classify(gene):
+def classify(gene, want=None):
     """SLC16A11 haplotypes, one row per sample and two columns each: kind and ancestry index.
 
     five_snp   the risk allele at every SNP the file holds, at least one of which must be specific to the haplotype
@@ -365,10 +376,17 @@ def classify(gene):
     reference  no risk allele
     other      any other pattern
     missing    a missing or unphased genotype, or an ancestry that changes inside the gene (1.2 kb)"""
+    # All five, or nothing. `g` holds only the SNPs the file HAS, so `(g == 1).all()` over a subset would label a
+    # three-SNP pattern `five_snp` and no later table would show it was a proxy (workspace 37, 2026-12-25: the FLARE
+    # release holds three of the five, and the count printed as five_snp was V113I plus the two shared SNPs).
+    want = [s[0] for s in (want if want is not None else SLC16A11)]
+    have = [s[0] for s in gene["snps"]]
+    miss = [rs for rs in want if rs not in have]
+    if miss:
+        raise ValueError(f"{len(have)} of the {len(want)} SLC16A11 SNPs are in the file: {', '.join(miss)} absent. "
+                         "The five-SNP risk haplotype cannot be called from a subset, and a partial pattern must "
+                         "not be labelled as it.")
     special = np.array([s[5] for s in gene["snps"]])
-    if not special.any():
-        raise ValueError("none of V113I, G340S or P443T is in the file, so the risk haplotype cannot be told from "
-                         "the African two-SNP haplotype")
     g, a = gene["g"], gene["a"]
     kind = np.full(g.shape[1:], "other", dtype=object)
     kind[(g == 1).all(axis=0)] = "five_snp"
@@ -382,8 +400,53 @@ def classify(gene):
                             "ancestry_switch_inside_gene": int((switch & ~gap).sum())}
 
 
+def genome_ancestry(aux):
+    """A GENOME-WIDE ancestry covariate, one row per sample, with the file it came from.
+
+    Not `global_ancestry` below, which averages per-chromosome FLARE proportions: that mean weights every
+    chromosome alike however long it is, and when the caller passes the study's own chromosomes it puts part of the
+    exposure into the covariate (workspace 37 was adjusting on the mean of chr17 and chr22, and SLC16A11 is chr17).
+
+    Two genome-wide files sit in the same `aux` folder. `ancestry/ancestry_preds.tsv` carries the principal
+    components, which is the standard covariate; `admixture_estimates/aou_admixture_estimates_rye_v9.Q` with its
+    `.fam` carries genome-wide admixture proportions. Columns are read from the file's own header rather than
+    assumed, and the chosen ones are reported, because this cell has never seen either file."""
+    try:
+        raw = read_all(f"{aux}/ancestry/ancestry_preds.tsv")
+    except (OSError, subprocess.SubprocessError) as exc:
+        preds = None
+        why = f"{type(exc).__name__}: {exc}"
+    else:
+        preds, why = pd.read_csv(io.BytesIO(raw), sep="\t", dtype=str), ""
+    if preds is not None and len(preds.columns):
+        ident = next((c for c in preds.columns if c.lower() in
+                      ("research_id", "s", "sample_id", "person_id", "sample")), preds.columns[0])
+        pcs = [c for c in preds.columns if re.fullmatch(r"(pc|pca_?)[_ ]?\d+", c.strip().lower())]
+        if not pcs:                      # the release packs them into one list-valued column in some versions
+            packed = next((c for c in preds.columns if "pca" in c.lower() or "pc_features" in c.lower()), None)
+            if packed is not None:
+                wide = preds[packed].str.strip("[] \t").str.split(r"[,\s]+", expand=True).astype(float)
+                wide.columns = [f"pc{i + 1}" for i in range(wide.shape[1])]
+                out = pd.concat([preds[[ident]], wide], axis=1).set_index(ident)
+                return out, f"ancestry_preds.tsv, {packed} unpacked into {wide.shape[1]} PCs"
+        if pcs:
+            return preds[[ident] + pcs].set_index(ident).astype(float), f"ancestry_preds.tsv, {len(pcs)} PCs"
+        why = f"ancestry_preds.tsv has no principal-component column; it holds {list(preds.columns)[:8]}"
+
+    q = pd.read_csv(io.BytesIO(read_all(f"{aux}/admixture_estimates/aou_admixture_estimates_rye_v9.Q")),
+                    sep=r"\s+", header=None)
+    fam = pd.read_csv(io.BytesIO(read_all(f"{aux}/admixture_estimates/aou_admixture_estimates_rye_v9.fam")),
+                      sep=r"\s+", header=None, dtype=str)
+    q.index = fam[1].values if fam.shape[1] > 1 else fam[0].values
+    q.columns = [f"admix{i + 1}" for i in range(q.shape[1])]
+    return q, f"rye admixture estimates, {q.shape[1]} components ({why})"
+
+
 def global_ancestry(lai, chroms=range(1, 23)):
-    """Mean ancestry proportions over the chromosomes, one row per sample (about 3 MB per chromosome)."""
+    """Mean ancestry proportions over the chromosomes, one row per sample (about 3 MB per chromosome).
+
+    NOT a genome-wide estimate: every chromosome counts alike however long it is. `genome_ancestry` above is the
+    covariate; this stays for describing the release itself, never for adjustment."""
     total, n = None, 0
     for c in chroms:
         t = pd.read_csv(io.BytesIO(read_all(f"{lai}/global/chr{c}.global.anc.gz")), sep="\t", compression="gzip",

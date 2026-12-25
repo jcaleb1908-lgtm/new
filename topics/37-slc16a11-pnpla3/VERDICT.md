@@ -102,3 +102,42 @@ breaches the cap and the five point lookups read five records. It fails against 
 
 **Topic 37 is not decided.** Whether the per-haplotype ancestry adjustment is available in v9 is still unanswered
 — 6b has never had shared sites to measure on.
+
+### 2026-12-25, the Kevin/Codex audit: four changes, and a hold
+
+An independent audit of the 2026-12-25 run reached the same cause recorded above — `p_read` catching
+`OSError`/`ValueError` without reporting it, and a wide `F.fetch` window exceeding its record cap — and named four
+further faults, all of which held. Topic 37 is **on hold** pending a status-only diagnostic of the six exact
+positions; no model is to be fitted before it, and the existing pull request stays open and unmerged.
+
+**1. Absent, mismatched and unread were one answer.** `read_gene` skipped a record when the REF differed or the
+risk allele was not among ALT, exactly as it skipped a position that was not in the file. All three printed `NO`.
+A position present under another REF is a split multi-allelic or a build mismatch and is worth chasing; a position
+that is not there is not. `read_gene` now returns a per-SNP `status`, and table 5 prints it verbatim.
+
+**2. `five_snp` could be called from a subset.** `classify` guarded only that *at least one* haplotype-specific
+SNP was present, then labelled `(g == 1).all()` as `five_snp` — and `g` holds only the SNPs the file has. With
+FLARE's three of five, a three-SNP pattern was printed as the five-SNP risk haplotype with nothing downstream to
+mark it as a proxy. `classify` now requires all five and names the missing ones; the cell reports that as a stop,
+not a count. The suite refuses every one of the five 4-of-5 subsets.
+
+**3. The orientation check was inflated by homozygotes.** Table 6b compared every shared genotype, but a
+homozygote reads the same whichever way round the two haplotypes are written. A file phased independently would
+still have scored well above 0.5 — the synthetic swapped fixture scored **0.673**, of which half was homozygotes
+agreeing with themselves. 6b now compares only markers heterozygous in both files, reports how many there are, and
+refuses when there are none. The same swapped fixture now scores **0.000**, and the test bound is 0.05.
+
+**4. The ancestry covariate was not genome-wide.** `global_ancestry(lai, chroms=(17, 22))` averaged the
+per-chromosome FLARE proportions of **the study's own two chromosomes**, weighting chr22 like chr17 — and SLC16A11
+is on chr17, so part of the exposure was inside the covariate. `genome_ancestry(aux)` replaces it: the principal
+components from `ancestry/ancestry_preds.tsv`, falling back to the rye genome-wide admixture estimates, each
+reporting which file it read. Columns come from the file's own header rather than being assumed. Principal
+components are not compositional, so the reference-dropping that the local counts need is no longer applied to
+them — doing so would have discarded a real covariate.
+
+`global_ancestry` stays for describing the release and is documented as unfit for adjustment.
+
+**Still open, and the reason for the hold:** whether the phased callset carries all five SLC16A11 positions with
+usable alleles. Table 6b has never had a shared informative marker to measure on, so whether a per-haplotype
+ancestry adjustment exists in All of Us v9 is unanswered. Nothing above changes that; it makes the answer legible
+when it arrives.

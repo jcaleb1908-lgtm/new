@@ -117,6 +117,44 @@ def write_global(d, chroms=(17, 22)):
                 fh.write(s + "\t" + "\t".join(f"{x:.4f}" for x in row) + "\n")
 
 
+def write_genome_ancestry(aux, preds=True):
+    """The two genome-wide files that sit beside the release: the PC table and the rye admixture estimates.
+
+    `preds=False` leaves out ancestry_preds.tsv, so the reader has to fall back to the `.Q`/`.fam` pair."""
+    rng = np.random.default_rng(23)
+    os.makedirs(os.path.join(aux, "ancestry"), exist_ok=True)
+    os.makedirs(os.path.join(aux, "admixture_estimates"), exist_ok=True)
+    if preds:
+        with open(os.path.join(aux, "ancestry", "ancestry_preds.tsv"), "w") as fh:
+            fh.write("research_id\tancestry_pred\tpc1\tpc2\tpc3\n")
+            for sm in SAMPLES:
+                fh.write(f"{sm}\tamr\t" + "\t".join(f"{x:.5f}" for x in rng.normal(0, 1, 3)) + "\n")
+    w = rng.dirichlet([0.4, 2.0, 1.2, 1.0, 0.3], len(SAMPLES))
+    with open(os.path.join(aux, "admixture_estimates", "aou_admixture_estimates_rye_v9.Q"), "w") as fh:
+        for row in w:
+            fh.write(" ".join(f"{x:.6f}" for x in row) + "\n")
+    with open(os.path.join(aux, "admixture_estimates", "aou_admixture_estimates_rye_v9.fam"), "w") as fh:
+        for sm in SAMPLES:
+            fh.write(f"0 {sm} 0 0 0 -9\n")
+
+
+def genome_ancestry(aux):
+    """The covariate must be genome-wide, and it must say which file it came from."""
+    write_genome_ancestry(aux)
+    pcs, src = F.genome_ancestry(aux)
+    assert list(pcs.columns) == ["pc1", "pc2", "pc3"], f"the PC table was not read as PCs: {list(pcs.columns)}"
+    assert len(pcs) == len(SAMPLES) and "ancestry_preds" in src, src
+    assert set(pcs.index.astype(str)) == set(SAMPLES), "the PC table is not indexed by sample"
+
+    os.remove(os.path.join(aux, "ancestry", "ancestry_preds.tsv"))
+    q, src = F.genome_ancestry(aux)
+    assert list(q.columns) == [f"admix{i}" for i in range(1, 6)], f"the rye fallback gave {list(q.columns)}"
+    assert "rye" in src and len(q) == len(SAMPLES), src
+    assert abs(float(q.sum(axis=1).mean()) - 1.0) < 1e-6, "admixture proportions do not sum to 1"
+    write_genome_ancestry(aux)                                  # put the preferred file back for the cell runs
+    print(f"  genome-wide ancestry: PCs preferred, rye admixture as the fallback, each naming its file")
+
+
 def write_fixture(d, haps, snps, extra_sites=(7041000, 7042500, 7043500), drop=()):
     """A FLARE-shaped VCF: the five SLC16A11 sites, some neighbours, and a record whose FORMAT is in another order.
 
@@ -166,7 +204,7 @@ def write_fixture(d, haps, snps, extra_sites=(7041000, 7042500, 7043500), drop=(
     return path, [r[0] for r in rows]
 
 
-def write_phased(aux, haps, snps, swap=False, filler=0):
+def write_phased(aux, haps, snps, swap=False, filler=0, drop=(), wrong_ref=()):
     """The v9 phased callset's shape: GT and no ancestry fields, every site, in `aux/phasing/`. The haplotypes are
     written in the SAME order as the FLARE fixture, because that is what the real files should do and what table 6b
     exists to prove; `swap_phase` below writes the other order to show the check can fail."""
@@ -175,6 +213,10 @@ def write_phased(aux, haps, snps, swap=False, filler=0):
     head = "\t".join(["#CHROM", "POS", "ID", "REF", "ALT", "QUAL", "FILTER", "INFO", "FORMAT"] + SAMPLES)
     rows = []
     for i, (rs, pos, ref, alt, _p, _s) in enumerate(snps):
+        if rs in drop:                      # the position is simply not in this file
+            continue
+        if rs in wrong_ref:                 # the position is here, carrying alleles this study cannot use
+            ref = "A" if ref != "A" else "G"
         cells = []
         for j in range(len(SAMPLES)):
             (k1, g1, _a1), (k2, g2, _a2) = haps[2 * j], haps[2 * j + 1]
@@ -232,6 +274,27 @@ def discovery(release):
     assert F.find_aux(mount_root=os.path.join(empty, "nope"), uris=())["lai"] is None
 
 
+def status(release, haps):
+    """Absent, present-with-other-alleles and read-failed are three different answers, and the cell reports which.
+
+    The real run could not tell them apart: every SNP printed NO, whether the file lacked the position, held it
+    with other alleles, or had not been read at all. A position present under a different REF is a split
+    multi-allelic or the wrong build and is worth chasing; a position that is not there is not."""
+    aux = os.path.dirname(os.path.dirname(release))
+    write_phased(aux, haps, F.SLC16A11, drop=("rs75493593",), wrong_ref=("rs75418188",))
+    vcf = os.path.join(aux, "phasing", f"{CHROM}.aou.v9.phased.filtered.vcf.bgz")
+    st = F.read_gene(release, CHROM, F.SLC16A11, vcf=vcf, ancestry=False, per_site=True)["status"]
+
+    assert st["rs75493593"] == "position not in the file", st["rs75493593"]
+    assert st["rs75418188"].startswith("position present, REF is"), st["rs75418188"]
+    assert "REF is A" in st["rs75418188"] and "needs C" in st["rs75418188"], \
+        f"the mismatch does not name both the file's REF and the one this study needs: {st['rs75418188']}"
+    for rs in ("rs13342232", "rs13342692", "rs117767867"):
+        assert st[rs] == "read", f"{rs}: {st[rs]}"
+    print("  per-SNP status: absent, present-with-other-alleles and read are reported apart")
+    write_phased(aux, haps, F.SLC16A11)
+
+
 def dense(release, haps):
     """A full-density phased callset, which is the shape of the real one and the shape that broke the run.
 
@@ -280,6 +343,7 @@ def cell(release, haps, swap=False):
     write_phased(aux, haps, F.SLC16A11, swap=swap)
     write_phased(aux, haps, F.PNPLA3)
     write_global(release)
+    write_genome_ancestry(aux)
 
     n = len(SAMPLES)
     pid = np.array([int(s) for s in SAMPLES])
@@ -319,8 +383,15 @@ def cell(release, haps, swap=False):
         # The gate must stop the cell: table 6b written and saying no, and nothing that depends on ancestry after it.
         six = pd.read_csv(os.path.join(tables, "V37_6b.csv"))
         assert six.iloc[0]["ancestry_can_be_carried_onto_the_phased_haplotype"] == "NO", six.to_dict("records")
-        assert float(six.iloc[0]["haplotypes_agree_as_they_stand"]) < 0.99, six.to_dict("records")
-        for t in ("V37_7.csv", "V37_9.csv", "V37_10.csv"):
+        # On informative heterozygous markers a swapped file scores ~0, not ~0.5: every such marker disagrees both
+        # ways round. Pooling homozygotes used to put this at 0.673, which is a long way from a clear refusal, so
+        # the bound is tight on purpose - a regression towards 0.5 would mean homozygotes are being counted again.
+        assert float(six.iloc[0]["haplotypes_agree_as_they_stand"]) < 0.05, six.to_dict("records")
+        assert float(six.iloc[0]["haplotypes_agree_if_1_and_2_are_swapped"]) > 0.95, \
+            f"the swapped fixture should agree almost perfectly the other way round: {six.to_dict('records')}"
+        assert int(six.iloc[0]["informative_heterozygous_haplotype_pairs"]) > 0, \
+            "no informative marker was found, so the agreement figure means nothing"
+        for t in ("V37_9.csv", "V37_10.csv"):
             assert t not in got, f"{t} was written although the haplotypes do not line up: {got}"
         print(f"topic 37 gate: swapped phase caught, agreement "
               f"{float(six.iloc[0]['haplotypes_agree_as_they_stand']):.3f}, {len(got)} tables and then it stopped")
@@ -406,7 +477,21 @@ def main():
         F.classify(thin)
         raise AssertionError("classify() called haplotypes with only the two shared SNPs in the file")
     except ValueError as exc:
-        assert "African" in str(exc), exc
+        assert "rs117767867" in str(exc) and "cannot be called from a subset" in str(exc), exc
+
+    # Four of the five is still not the five-SNP haplotype. This is the case the real run produced and the one a
+    # permissive classify would mislabel: every SNP it CAN see carries the risk allele, so `(g == 1).all()` is true
+    # over the subset and the count comes out as `five_snp` with nothing to show it was a proxy.
+    for drop_one in range(len(gene["snps"])):
+        keep = [i for i in range(len(gene["snps"])) if i != drop_one]
+        part = dict(gene, snps=[gene["snps"][i] for i in keep],
+                    g=gene["g"][keep], a=gene["a"][keep])
+        try:
+            F.classify(part)
+            raise AssertionError(f"classify() called the haplotype with {gene['snps'][drop_one][0]} missing")
+        except ValueError as exc:
+            assert gene["snps"][drop_one][0] in str(exc), exc
+    print(f"  classify: refuses every 4-of-5 subset, naming the missing SNP")
 
     # A FORMAT without AN1/AN2 is not FLARE output, and saying so beats reading some other field as ancestry.
     try:
@@ -416,6 +501,8 @@ def main():
         assert "AN1" in str(exc), exc
 
     discovery(d)
+    genome_ancestry(os.path.dirname(os.path.dirname(d)))
+    status(d, haps)
     dense(d, haps)
     cell(d, haps)
     # The same study, with the phased callset's haplotypes the other way round: the gate has to catch it.

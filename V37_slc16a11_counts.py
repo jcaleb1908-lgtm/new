@@ -13,6 +13,7 @@
 #
 # It still fits nothing unless the counts clear the gate, and what it then fits is labelled exploratory, because
 # topic 37 has no signed protocol (STUDY-LIFECYCLE stage 4).
+import subprocess
 import sys
 from pathlib import Path
 
@@ -131,14 +132,14 @@ def p_read():
     rows = []
     for gene, chrom, snps in (("SLC16A11", "chr17", F.SLC16A11), ("PNPLA3", "chr22", F.PNPLA3)):
         gp, gf = phased.get(gene) or {}, flare.get(gene) or {}
-        in_p = {x[0] for x in gp.get("snps", ())}
-        in_f = {x[0] for x in gf.get("snps", ())}
         for rs, pos, ref, alt, prot, special in snps:
             rows.append({"gene": gene, "chromosome": chrom, "rs_number": rs, "position_GRCh38": pos,
                          "reference_and_risk_allele": f"{ref}>{alt}", "protein_change": prot,
                          "tells_the_risk_haplotype_apart": "yes" if special else "no (shared with the African one)",
-                         "in_the_phased_callset": "yes" if rs in in_p else "NO",
-                         "in_the_FLARE_release": "yes" if rs in in_f else ("NO" if gf else "not read for this gene")})
+                         "in_the_phased_callset": gp.get("status", {}).get(
+                             rs, f"not read: {gp['error']}" if gp.get("error") else "not read"),
+                         "in_the_FLARE_release": gf.get("status", {}).get(
+                             rs, "not read for this gene" if not gf else "not read")})
     C.show("5", "Each variant, in each file, as their own records confirm it or do not", pd.DataFrame(rows),
            counts=[],
            note="Read back from each VCF's records, not taken from the coordinates written in this repo: a position "
@@ -183,7 +184,7 @@ def p_read():
     # wrong chromosome - silently, because both files are internally consistent. So it is proved here, at the sites
     # the two files share, before any ancestry is carried across, and the study stops if it fails.
     gp = phased.get("SLC16A11") or {}
-    al = {"share_as_is": float("nan"), "share_if_swapped": float("nan"), "sites": 0, "people": 0}
+    al = {"share_as_is": float("nan"), "share_if_swapped": float("nan"), "sites": 0, "people": 0, "informative": 0}
     if gp.get("snps") and a.get("snps"):
         both = [x[0] for x in a["snps"] if x[0] in {y[0] for y in gp["snps"]}]
         who, i_f, i_p = np.intersect1d(a["samples"], gp["samples"], return_indices=True)
@@ -191,26 +192,38 @@ def p_read():
             fi = [i for i, x in enumerate(a["snps"]) if x[0] in both]
             pi = [i for i, x in enumerate(gp["snps"]) if x[0] in both]
             gf_, gp_ = a["g"][np.ix_(fi)][:, :, i_f], gp["g"][np.ix_(pi)][:, :, i_p]
+            # Only a HETEROZYGOUS site says anything about orientation. A homozygote reads the same whichever way
+            # round the two haplotypes are written, so pooling them inflates agreement towards 1 and a file that was
+            # phased independently would still score well above 0.5 (the synthetic swapped case scored 0.673 on
+            # pooled genotypes, and 0.5 of that was homozygotes agreeing with themselves).
             seen = (gf_ >= 0) & (gp_ >= 0)
-            al = {"sites": len(both), "people": int(len(who)),
-                  "share_as_is": float((gf_[seen] == gp_[seen]).mean()) if seen.any() else float("nan"),
-                  "share_if_swapped": float((gf_[seen] == gp_[:, ::-1][seen]).mean()) if seen.any() else float("nan")}
+            het = (gf_[:, 0, :] != gf_[:, 1, :])[:, None, :] & (gp_[:, 0, :] != gp_[:, 1, :])[:, None, :]
+            inf = seen & het
+            al = {"sites": len(both), "people": int(len(who)), "informative": int(inf.sum() // 2),
+                  "share_as_is": float((gf_[inf] == gp_[inf]).mean()) if inf.any() else float("nan"),
+                  "share_if_swapped": float((gf_[inf] == gp_[:, ::-1][inf]).mean()) if inf.any() else float("nan")}
     OUT["align"] = al
-    ok = al["share_as_is"] >= 0.99
+    ok = al["informative"] > 0 and al["share_as_is"] >= 0.99
     C.show("6b", "Are the two files' haplotypes the same chromosome? Checked where they overlap", pd.DataFrame([{
         "sites_in_both_files": al["sites"], "people_in_both_files": al["people"],
+        "informative_heterozygous_haplotype_pairs": al["informative"],
         "haplotypes_agree_as_they_stand": "" if al["sites"] == 0 else f"{al['share_as_is']:.4f}",
         "haplotypes_agree_if_1_and_2_are_swapped": "" if al["sites"] == 0 else f"{al['share_if_swapped']:.4f}",
         "ancestry_can_be_carried_onto_the_phased_haplotype": "yes" if ok else "NO"}]), counts=[],
         note="FLARE needs phased input and this callset is the obvious candidate for it, but 'obvious' is not "
              "evidence: the genotypes at the shared sites are compared haplotype by haplotype, on the people both "
-             "files hold. Near 1 means the same chromosome is haplotype 1 in both and the ancestry call belongs to "
+             "files hold, and ONLY where both files call that person heterozygous - a homozygote reads the same "
+             "whichever way round the haplotypes are written, so counting it would inflate the agreement. Near 1 "
+             "means the same chromosome is haplotype 1 in both and the ancestry call belongs to "
              "the haplotype this cell builds. Near 0.5 would mean the two files phased independently, in which case "
              "a per-haplotype ancestry adjustment is not available at all and this study stops here - it would not "
              "be wrong by a little, it would be attaching ancestry at random. No table below is written unless this "
              "says yes.")
     if not ok:
-        print("TOPIC 37 STOPS: " + ("the two files share no site here, so there was nothing to align: table 6a says "
+        print("TOPIC 37 STOPS: " + ("no shared site is heterozygous in both files, so nothing in them carries "
+                                    "phase information and the orientation cannot be checked at all. "
+                                    if al["sites"] and not al["informative"] else "")
+              + ("the two files share no site here, so there was nothing to align: table 6a says "
                                     "what each file returned, and whether a read failed. This is not a finding about "
                                     "phasing." if al["sites"] == 0 else
                                     "the phased callset's haplotypes do not line up with FLARE's (table 6b), so the "
@@ -263,7 +276,19 @@ def p_frame():
     if not genes:
         return
     a, p = genes["SLC16A11"], genes["PNPLA3"]
-    kind, anc, diag = F.classify(a)
+    # classify refuses a partial haplotype rather than labelling one, so this is a stop, not a crash: a count
+    # printed as `five_snp` off three of the five SNPs is worse than no count at all, because nothing downstream
+    # would carry the asterisk.
+    try:
+        kind, anc, diag = F.classify(a)
+    except ValueError as exc:
+        C.show("7", "The five-SNP risk haplotype cannot be called", pd.DataFrame([{
+            "status": "STOPPED", "because": str(exc)}]), counts=[],
+            note="Table 5 says, SNP by SNP, which positions the phased callset holds and with which alleles. Topic "
+                 "37 rests on the five-SNP haplotype; a subset of it is a different variant with a different "
+                 "frequency in every ancestry, and calling one by the other's name is the mistake this refuses.")
+        print(f"TOPIC 37 STOPS: {exc}")
+        return
     OUT["diag"] = diag
     codes = a["codes"]
     k = pd.DataFrame(kind, columns=["hap1", "hap2"])
@@ -347,16 +372,20 @@ def p_frame():
     d["ehr"] = d["n_visits"] >= 1
     for name, idx in (("liver", OUT["liver"]), ("cirrhosis", OUT["cirr"]), ("diabetes", OUT["dm"])):
         d[name] = d["person_id"].isin(idx).astype(int)
-    # Global ancestry proportions, as covariates: 3 MB per chromosome, and only the two chromosomes this study
-    # reads. They are NOT a substitute for the local call - they go in the model beside it.
+    # A GENOME-WIDE ancestry covariate, beside the local call and never instead of it. Not the mean of this
+    # study's own two chromosomes, which is what this cell used to adjust on: that weights chr22 like chr17 and
+    # puts part of the exposure into the covariate, since SLC16A11 is on chr17.
     try:
-        gl = F.global_ancestry(OUT["rel"]["lai"], chroms=(17, 22))
+        gl, gl_src = F.genome_ancestry(OUT["rel"]["aux"])
         gl.index = gl.index.astype(str)
         for col in gl.columns:
-            d[f"global_{col}"] = pd.to_numeric(pd.Series(gl[col].reindex(ids[joined].values).values),
+            d[f"genome_{col}"] = pd.to_numeric(pd.Series(gl[col].reindex(ids[joined].values).values),
                                                errors="coerce").values
-    except (OSError, ValueError, KeyError) as exc:
-        print(f"NOTE: the global-ancestry files were not read ({type(exc).__name__}: {str(exc)[:120]}), so the "
+        OUT["genome_ancestry_source"] = gl_src
+        print(f"genome-wide ancestry covariate: {gl_src}")
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
+        OUT["genome_ancestry_source"] = f"not read ({type(exc).__name__}: {str(exc)[:120]})"
+        print(f"NOTE: the genome-wide ancestry files were not read ({type(exc).__name__}: {str(exc)[:120]}), so the "
               "models below adjust for the local call only.")
     C.save_state(d, "v37_frame")
     OUT["d"] = d
@@ -426,14 +455,14 @@ def p_fit():
     if a is None or a.empty:
         return
     covs = ["sex"]
-    # The five ancestry proportions sum to 1, and the five local counts to 2, so putting all of them in a model
-    # that has a constant makes it singular: every term comes back diverged and M12 then condemns the whole fit.
-    # One ancestry is the reference in each set - European, or the commonest when the release names no eur - and
-    # the rest are read against it. (Found by running this cell on synthetic data, 2026-12-25.)
-    ref = "eur" if any(c == "global_eur" or c == "local_eur" for c in a.columns) else \
-        (a.filter(like="global_").mean().idxmax().split("_", 1)[1] if len(a.filter(like="global_").columns) else "")
-    anc = [c for c in a.columns if (c.startswith("local_") or c.startswith("global_"))
-           and not c.endswith(f"_{ref}")]
+    # Compositional covariates need a reference dropped: the local counts sum to 2 and admixture proportions to 1,
+    # so with a constant in the model every term diverges and M12 condemns the whole fit. PRINCIPAL COMPONENTS are
+    # not compositional - they sum to nothing - so dropping one of those would throw away a real covariate, and the
+    # genome-wide columns are only treated as a set when they are admixture proportions.
+    comp = [c for c in a.columns if c.startswith("local_") or c.startswith("genome_admix")]
+    ref = "eur" if any(c in ("genome_admixeur", "local_eur") for c in a.columns) else \
+        (a[comp].mean().idxmax().split("_", 1)[1] if comp else "")
+    anc = [c for c in comp if not c.endswith(f"_{ref}")] + [c for c in a.columns if c.startswith("genome_pc")]
     numeric = [c for c in ["age", "pnpla3"] + anc if c in a.columns and a[c].notna().any() and a[c].nunique() > 1]
     OUT["ancestry_reference"] = ref
     gate = P.feasibility_gate(a, "liver", "five_snp", n_params=len(numeric) + 3)
