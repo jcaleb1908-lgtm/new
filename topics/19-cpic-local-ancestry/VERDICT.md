@@ -142,3 +142,92 @@ to come from the release's own annotation and be checked by reading the locus ba
 the gene, what is left is the Science Translational Medicine audit over again.
 
 CODE: `V19_cpic_counts.py`, and `code/pgx19.py` beside this file.
+
+---
+
+## Independent audit, 2026-12-25. Two of this repo's claims are withdrawn
+
+A separate Kevin/Codex audit reviewed `V19_cpic_counts.py` and delivered a code-only branch,
+`codex/parked-feasibility-gates`, carrying `V19_cyp2d6_gate.py`, `tests/test_v19_cyp2d6_gate.py` (six tests, all
+passing here on 2026-12-25) and `PARKED-GATE-RUN.md`. Against the current `main` that branch is purely additive -
+five new files, nothing else touched - and it builds on `pgx19.py` and `flare37.py` rather than reimplementing
+them, so there is nothing to reconcile at the interface. `flare37` is byte-identical on both branches.
+
+**The audit is right on all three substantive points, and two of them are defects in what this repo merged.**
+
+### 1. The concordance split is gene-level QC. The "better question" does not stand
+
+The section above proposed that whether low-concordance calls are enriched in participants with African local
+ancestry was "a different and better paper". It is not a question this data can be asked. Per the release
+documentation the high/low split is **gene-level QC** - a verdict on the calling pipeline for a gene - and carries
+no per-participant, ancestry-specific accuracy information. The inference the repo built on it is **withdrawn**.
+`pgx19.concordance_shape()` is kept, because confirming the release's own shape is still worth doing, but its
+output may not be read as evidence about accuracy by ancestry.
+
+### 2. A star diplotype has no phase, so a star allele cannot be given an ancestry
+
+`V19_cpic_counts.py` part 6 said FLARE gives "the ancestry of the chromosome carrying a star allele". That was
+wrong and is **withdrawn**. `*1/*2` does not say which chromosome carries `*2`, and CYP2D6 star alleles include
+structural and copy-number events that are not phased SNPs at all, so FLARE's `AN1`/`AN2` cannot be aligned to
+them. Local ancestry enters only as a **locus-level dosage** - how many of a person's two chromosomes carry a given
+ancestry at the gene - which is what the gate does.
+
+### 3. A non-normal phenotype plus any drug in the family is not a CPIC mismatch
+
+CPIC recommendations attach to a phenotype **and** a drug. `ACTIONABLE_RX` lumps poor, intermediate, rapid and
+ultrarapid, and `pmcore.RX["cpic_cyp2d6"]` holds 21 ingredients of very different actionability - codeine and
+ondansetron are not the same case. Tables 8 and 9 therefore **overcount**, and are relabelled a co-occurrence
+screen. They remain useful as a crude feasibility denominator and as nothing else. `MIN_MISMATCH` is a threshold on
+that screen, not on a mismatch rate.
+
+## What the gate does better, concretely
+
+- **Strict phenotype normalisation**: exact match after normalising case, separators and a `CYP2D6 ` prefix;
+  anything unrecognised is **ineligible**, not neutral. This repo's substring matching cannot do that.
+- **Phenotype/activity-score coherence**: the called phenotype must agree with the CPIC activity-score bands
+  (`0` PM, `<1.25` IM, `<=2.25` NM, above that UM), so a call that disagrees with itself is dropped.
+- **`cyrius_filter` = PASS required**, and `copy_number` must be a finite non-negative integer. This repo read the
+  CYP2D6 columns and then ignored them.
+- **Drugs through RxNorm `concept_ancestor`**, both ingredients resolved explicitly in the live CDR and the
+  descendant products included - so combination products an ingredient-name list misses are picked up.
+- **Ancestry homogeneity across the locus**: identical sorted ancestry pairs at every marker in the gene body and
+  at the nearest bracketing marker on each side, within 10 kb; anyone whose ancestry call changes across the gene
+  is dropped. Sorting the pair is correct precisely because the estimand is a dose and not an attribution.
+- **Disclosure by construction**: the only output is one string from a fixed set. No counts, no frequencies, no
+  estimates. Exceptions are swallowed into `INCONCLUSIVE_<STAGE>`, so no traceback, identifier or row can escape,
+  and stdout/stderr are redirected during the data work so helper-query logs cannot leak either.
+- **Release assertions**: the CDR must end in `.C2025Q4R6`, and the release root must verify as v9.
+
+## Review findings on the gate itself
+
+Nothing blocking. Four notes, in descending order of how much they matter:
+
+1. **The CYP2D6 gene bounds are not verifiable from this session.** The gate uses `chr22:42,126,499-42,130,810`
+   against NCBI Gene 1565 / `NC_000022.11`. UniProt `P10635` confirms chromosome 22 and gives no base coordinates,
+   and NCBI and Ensembl are both outside this session's network allowlist, so **the end coordinate is unverified
+   here**. The impact is small: local ancestry is near-constant over tens of kilobases, the gate requires a marker
+   inside a 4.3 kb body plus bracketing flanks, and a boundary off by tens of base pairs would at most reclassify
+   one marker from body to flank. It should still be checked once, inside the Workbench, against All of Us's own
+   annotation (`variant_annotation_table_CDRv9`) rather than an outside source - free, and the authority that
+   actually governs this data.
+2. **The ancestry homogeneity filter preferentially drops recently admixed participants.** It is the right call for
+   validity, but the people most likely to show an ancestry switch inside a gene are exactly the admixed
+   participants the dosage contrast is about, so it can shrink the informative sample and shift what a dose of 1
+   means. Worth stating in any protocol; not a reason to change the gate.
+3. **`max_records=200`** on the 24 kb window raises rather than truncating - so it fails safe, loudly, as
+   `INCONCLUSIVE_LOCAL_ANCESTRY`. If that is the decision returned, the first thing to check is marker density
+   against that cap, not the data. This is the named-stage debugging the handoff anticipates.
+4. **Mixed `str`/`bytes` in the record** (`record[3]` compared as text, `record[9]` split as bytes) is correct
+   against `flare37.fetch`, which decodes fields 0-8 and leaves the sample block as bytes. Noted only so a future
+   reader does not "fix" it.
+
+## Standing position
+
+Topic 19's data is not blocked and needs no Hail or new dataset. The original broad mismatch audit is **held**: its
+published form adds nothing, and the ancestry-accuracy framing that was meant to make it novel is withdrawn. What
+remains is the narrow CYP2D6 PM/UM - codeine/tramadol recorded prescribing-opportunity question, and its
+feasibility is decided by `V19G.1` and by nothing in this file. If too few eligible opportunities exist, the
+original topic is dropped rather than widened. No protocol, and no model, before that decision.
+
+CODE: `V19_cpic_counts.py` (co-occurrence screen only), `code/pgx19.py`, and `V19_cyp2d6_gate.py` on
+`codex/parked-feasibility-gates` (the live instrument, not merged here).
