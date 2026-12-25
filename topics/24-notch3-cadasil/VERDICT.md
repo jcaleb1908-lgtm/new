@@ -1,5 +1,37 @@
 # Verdict: topic 24 - genotype-first NOTCH3 (CADASIL) penetrance, stroke and migraine
 
+## Current verdict, 2026-12-25: narrowed, built, ready for one run
+
+**The penetrance study is dropped on novelty.** Carrier frequency and stroke risk are published in UK Biobank, Geisinger
+and multi-ancestry cohorts (`literature/NOVELTY-2026-12-25.md`).
+
+**What is left is one question about recognition:** of carriers who already have a stroke, vascular dementia or
+white-matter record, and a year of observation after I67.850 came into use, how many have CADASIL recorded? No published
+answer was found. The closest study, Hack 2020, was read in full and does not report it.
+
+**The main weakness is one founder variant.** p.Arg1231Cys was 84 of 131 carriers in that study, so the pooled result is
+always shown with and without it. And codes cannot say whose stroke was *caused* by the variant, so the result is "recorded",
+never "missed" (protocol section 9).
+
+| File | What it is |
+| --- | --- |
+| `PROTOCOL-NOTCH3-2026-12-25.md` | The whole design, fixed before any count |
+| `RUN-GUIDE.md` | The one cell, and what offline testing cannot show |
+| `code/RUN24.py` | The only file to run. Four gates, the analysis on complete numbers, then one release review |
+| `code/test_synthetic.py` | Offline tests |
+
+**`V24_notch3_counts.py` is withdrawn; do not run it, and do not use numbers from it.** It joins the protein changes of all
+transcripts into one string and searches inside it. A frameshift such as p.Arg182CysfsTer5 is then read as the missense
+Arg182Cys, and a residue number can come from another transcript. The file is now only a refusal, and the shared runner
+refuses it too.
+
+**Decision rule.** A failure at gate 1, 2 or 3 is recorded here and the topic stays closed in this workspace. Fewer than 56
+people at gate 4 drops it for good. Neither gets a rescue analysis.
+
+---
+
+*Everything below is history, kept as written on 2026-12-24 and superseded by the above.*
+
 **Verdict: PARKED, and the cheapest of the four to revive.** Written 2026-12-24, after the UTI run. Source: the topic
 file (`G9C + A10`, split from topic 23 by organ system). No count has been run for it, and no cell is written.
 

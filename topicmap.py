@@ -74,6 +74,8 @@ PARKED = ("19", "20", "24", "36", "37")
 ON_HOLD = {
     "V20_mtdna_counts": "topic 20's haplogroup study is DROPPED on novelty (Zhou 2026) and is not to be rerun or "
                         "modelled",
+    "V24_notch3_counts": "this cell read frameshifts as missense and is withdrawn. Topic 24 runs from "
+                         "topics/24-notch3-cadasil/code/RUN24.py; its RUN-GUIDE.md has the one cell",
     "V20B_mtcn_counts": "the copy-number replacement for topic 20 is NOT APPROVED and waits for Jonathan's separate "
                         "approval",
 }
