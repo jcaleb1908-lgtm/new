@@ -215,6 +215,10 @@ def q(sql, prms=(), label="query", max_gib=None):
               bigquery.ScalarQueryParameter(p.name, p.typ, p.value) for p in prms]
         dry = cl.query(sql, job_config=bigquery.QueryJobConfig(query_parameters=bp, dry_run=True, use_query_cache=False))
         gib = int(dry.total_bytes_processed or 0) / 1024 ** 3
+        # Recorded as well as printed, so a cell can report what it spent in a table instead of leaving the
+        # figure in a log line that a notebook restart throws away. A scan size is a bill, not participant data.
+        CFG["scan_gib"] = round(float(CFG.get("scan_gib", 0.0)) + gib, 4)
+        CFG["scan_queries"] = int(CFG.get("scan_queries", 0)) + 1
         print(f"{label}: scans {gib:.1f} GiB ...", flush=True)
         if max_gib is not None and gib > max_gib:
             raise RuntimeError(f"{label} would scan {gib:.1f} GiB > max_gib {max_gib}")
