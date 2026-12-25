@@ -6,9 +6,9 @@ This is a code-and-literature-only work tracker. No Workbench results are stored
 
 | Topic | Idea | GitHub PR/status | Next code work |
 |---|---|---|---|
-| 19 | CYP2D6 prescribing opportunity × local ancestry | [#31](https://github.com/jcaleb1908-lgtm/new/pull/31) open | Confirm distinct estimand from 2026 AoU pharmacogenomics paper; complete prespecified sensitivities, avoid redundant extraction, investigator sign-off. |
+| 19 | CYP2D6 prescribing opportunity × local ancestry | [#31](https://github.com/jcaleb1908-lgtm/new/pull/31) open | Codex fixed all six prespecified sensitivities and reused gate inputs; joint release review added. 34 synthetic unit tests plus reader suite passed (commit `0b5a7682`). Confirm distinct estimand from 2026 pharmacogenomics paper and sign protocol before run. |
 | 36 | APOE ε4 × local ancestry, continuous cognition | [#29](https://github.com/jcaleb1908-lgtm/new/pull/29) preliminary, superseded by full association work | Recover interrupted protocol and tests into fresh clean checkout; complete end-to-end conditional association. |
-| 37 | SLC16A11 × PNPLA3, liver disease proxy | [#28](https://github.com/jcaleb1908-lgtm/new/pull/28) open | Move feasibility/ancestry/relatedness checks before fit; correct global ADMIX composition reference and test both pass and fail paths. |
+| 37 | SLC16A11 × PNPLA3, liver disease proxy | [#28](https://github.com/jcaleb1908-lgtm/new/pull/28) open | Codex moved case and QC gates before fitting, fixed local dosage alignment and independent global ADMIX reference, and tested adequately powered GO and undersized STOP paths. Four offline suites passed (commit `a2e82a6`); investigator sign-off before run. |
 | 24 | NOTCH3/CADASIL recorded recognition | Incomplete, separate code session | Final novelty check; canonical variant/domain definition, observation and code-validity gate, one-run analysis or close. |
 | 34 | Biospecimen equity and prediagnostic availability | Incomplete, separate code session | Exact inventory source/availability schema, unique-person prediagnostic window, cascade and equivalence analysis. |
 | 03 | Functional neurological disorder diagnostic odyssey | Incomplete, separate code session | Build time-aligned pre-code utilization compared with symptom controls; no legacy counts-only substitute. |
