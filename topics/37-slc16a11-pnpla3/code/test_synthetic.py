@@ -21,6 +21,7 @@ Usage: python topics/37-slc16a11-pnpla3/code/test_synthetic.py
 import io
 import os
 import struct
+import shutil
 import sys
 import tempfile
 import zlib
@@ -161,6 +162,35 @@ def write_fixture(d, haps, snps, extra_sites=(7041000, 7042500, 7043500)):
 
 
 # ------------------------------------------------------------------------------------------------- the checks
+def discovery(release):
+    """find_aux against the two layouts a workspace actually ships, with the release's files already written at
+    `release`. Nothing here reaches the network: both bases are directories on this disk."""
+    for shape, tail in (("a resource pointing AT the release version folder", ""),
+                        # Workspace 37, 2026-12-25: `vwb-aou-datasets-controlled-v9` is a GCS_BUCKET resource, so
+                        # the mount is the bucket root and every rung below sits one deeper.
+                        ("a GCS_BUCKET resource, so the mount is the bucket root", "v9")):
+        mount_root = tempfile.mkdtemp(prefix=f"wsp_{len(tail)}_")
+        with open(os.path.join(mount_root, "README.md"), "w") as fh:
+            fh.write("the workspace's own readme, a FILE beside the mounts\n")
+        deep = os.path.join(mount_root, "vwb-aou-datasets-controlled-v9", tail,
+                            "wgs", "short_read", "snpindel", "aux", "local_ancestry_inference", "v9")
+        os.makedirs(os.path.dirname(deep), exist_ok=True)
+        shutil.copytree(release, deep)
+        got = F.find_aux(mount_root=mount_root, uris=())
+        assert got["lai"] and os.path.isdir(got["lai"]), f"{shape}: the release was not found ({got['how']})"
+        assert os.path.samefile(got["lai"], deep), f"{shape}: found {got['lai']}, not {deep}"
+        assert got["how"] == "mounted folder", f"{shape}: read through {got['how']}"
+        assert got["aux"].endswith("snpindel/aux"), f"{shape}: aux is {got['aux']}"
+
+    # A workspace with mounts but no release is "not found", never a wrong hit, and never an exception.
+    empty = tempfile.mkdtemp(prefix="wsp_bare_")
+    os.makedirs(os.path.join(empty, "some-other-bucket", "cram"), exist_ok=True)
+    miss = F.find_aux(mount_root=empty, uris=())
+    assert miss["lai"] is None and "not found under" in miss["how"], miss
+    # And a mount_root that does not exist at all is the same answer, not a crash.
+    assert F.find_aux(mount_root=os.path.join(empty, "nope"), uris=())["lai"] is None
+
+
 def cell(release, haps):
     """The V37 cell itself, against that release and a synthetic CDR. BigQuery is mocked; nothing here is real."""
     root = os.path.dirname(os.path.dirname(os.path.dirname(HERE)))     # the repo
@@ -296,6 +326,7 @@ def main():
     except ValueError as exc:
         assert "AN1" in str(exc), exc
 
+    discovery(d)
     cell(d, haps)
     print(f"topic 37 reader: {len(scan)} records, {len(SAMPLES)} samples, "
           f"{int((k == 'five_snp').sum())} risk haplotypes, {int((k == 'two_snp').sum())} African two-SNP, "
