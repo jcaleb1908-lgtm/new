@@ -14,7 +14,7 @@
 A separate clone, so no other notebook changes under you:
 
 ```bash
-git clone --single-branch --branch claude/upbeat-brown-tpyzld https://github.com/jcaleb1908-lgtm/new.git ~/repos/new24-clean
+git clone --single-branch --branch main https://github.com/jcaleb1908-lgtm/new.git ~/repos/new24-clean
 ```
 
 Use this new clean-history checkout, not an old clone. If it already exists, verify that it is clean and only

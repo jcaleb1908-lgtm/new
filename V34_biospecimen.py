@@ -17,6 +17,11 @@ import extract as X
 import pmcore as P
 import wbres as W
 
+# Superseded 2026-12-25 by topics/34-biospecimen-equity/code/run34.py. This feasibility cell searches for a table by name,
+# can fall back to the CDR's specimen table and, in one layout, counts a row as an available specimen. The offline suites still
+# exercise it; in a workspace it refuses, also because a second set of near-identical counts could be subtracted.
+if not C.CFG.get("q_override"):
+    raise SystemExit("STOPPED, nothing was run: V34 is superseded. Use topics/34-biospecimen-equity/RUN-34.md.")
 C.begin("V34", "biospecimen representation cascade")
 # What this topic needs from the CDR, and nothing more. ensure() reuses whatever a previous run in
 # this workspace already saved and queries only the gap, so the same cell works after P01 in the

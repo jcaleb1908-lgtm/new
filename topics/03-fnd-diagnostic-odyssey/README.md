@@ -8,7 +8,7 @@ Read `PROTOCOL-fnd-2026-12-25.md` first, then `literature/LITERATURE.md`.
 1. The PI signs section 13 of the protocol.
 2. In a Workbench **terminal**, make a fresh clone. Do not reuse an older folder: the repo history was rewritten.
 ```bash
-git clone --single-branch --branch claude/busy-fermat-rackcr https://github.com/jcaleb1908-lgtm/new.git ~/repos/new-topic03
+git clone --single-branch --branch main https://github.com/jcaleb1908-lgtm/new.git ~/repos/new-topic03
 ```
 3. In one **notebook cell**:
 ```python
