@@ -43,3 +43,18 @@ assumption warnings and shifts of half a point and one point: detectable, not su
 What is left to report is the cascade (table 7) and the pre-diagnostic specimens (table 10): 133 people for
 multiple sclerosis, 370 for Parkinson's, 254 for lupus, 344 for Alzheimer's and 158 for pancreatic cancer, in the
 one-to-five-year window before the first coded diagnosis.
+
+## 2026-12-25: replaced by a protocol and one runner
+
+V34 has done its job as a feasibility read and is not to be run again; it now stops itself in the Workbench. Its public numbers above
+stay as they were. What they cannot support, and what `PROTOCOL-34-2026-12-25.md` does instead:
+
+| In V34 | Problem | Now |
+|---|---|---|
+| Prediagnostic counts over the whole disease cohort | Someone diagnosed before enrolling could never have a prediagnostic specimen | The denominator is the people for whom one was possible |
+| Table found by name, with the OMOP `specimen` table as a fallback | Could read the wrong table without saying so | The exact v9 release and table, or the run stops |
+| In one table layout, a row counted as an available specimen | A row is not a status | An explicit positive status is required |
+| First matching date column used | A date could belong to another specimen type | One date column per type, or the run stops |
+| Chi-square tests; a person could be in several cohorts | "Not significant" is not "the same"; people counted twice | Equivalence limits with CIs; each person once |
+
+Run it with `RUN-34.md`. Not yet run on All of Us data.
