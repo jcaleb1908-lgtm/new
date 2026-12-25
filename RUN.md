@@ -123,7 +123,8 @@ floor, so nothing was abandoned for want of people. What the run settled, and wh
   is the cell doing its job for RUTI and says nothing about a workspace where that data is loaded. Their cells and
   folders are in the repo and they belong with the other parked topics below.
 - **17** Parkinson's is thin (between 50 and 99 usable wearable records before the first code); dementia with
-  Alzheimer's included clears the floor and is worth a protocol. Fitbit carries it, HealthKit alone does not.
+  Alzheimer's included cleared the counting floor. **Dropped 2026-12-25 on power**: see its VERDICT.md. The runner
+  refuses the cell.
 - **34** a null result: roughly four in five of each disease cohort have a documented plasma or serum specimen, and
   the people who do look like the cohort they came from (largest shift about one percentage point). What is left to
   report is the cascade (table 7) and the pre-diagnostic specimens (table 10), which are real and sizeable.
@@ -348,7 +349,7 @@ Topics 36 and 37, the other two go-or-no-go cells, answered for RUTI only: no lo
 | --- | --- | --- |
 | 02 | `V02_postop_opioid_counts.py` | Persistence needs per-fill dates; the extraction holds a first and a last date. Names the one small query that would fix it |
 | 03 | `V03_fnd_counts.py` | The pre-diagnostic window needs visits dated against each person's own diagnosis, not a fixed reference year |
-| 17 | `V17_prodromal_counts.py` | Days of Fitbit and HealthKit data in the years before a first Parkinson's or dementia code |
+| 17 | `V17_prodromal_counts.py` | **Dropped 2026-12-25 on power; the runner refuses it.** Days of Fitbit and HealthKit data in the years before a first Parkinson's or dementia code |
 | 23 | `V23_penetrance_counts.py` | Carriers of pathogenic TTR, LDLR and APOB variants, and their diagnoses if the CDR links variants to people |
 
 Each folder under `topics/` has a VERDICT.md. Read it before running anything: several topics survive only in a

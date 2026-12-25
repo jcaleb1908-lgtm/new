@@ -72,6 +72,8 @@ READS_FILES = {"37": ("local_ancestry",), "19": ("local_ancestry", "star_alleles
 PARKED = ("19", "20", "24", "36", "37")
 # Cells the runner refuses to start, and why. The code stays; only Jonathan's decision takes a line out.
 ON_HOLD = {
+    "V17_prodromal_counts": "topic 17 is DROPPED on power: too few people wore a device long enough before a first "
+                            "dementia code, and its count has already been read",
     "V20_mtdna_counts": "topic 20's haplogroup study is DROPPED on novelty (Zhou 2026) and is not to be rerun or "
                         "modelled",
     "V20B_mtcn_counts": "the copy-number replacement for topic 20 is NOT APPROVED and waits for Jonathan's separate "
