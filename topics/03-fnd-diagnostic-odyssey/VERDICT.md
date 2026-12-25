@@ -16,3 +16,14 @@ count is high enough that the utilisation question is real. Depression, anxiety 
 code are each in the four figures. The abandon condition (fewer than 300) is not met. **Still a counting cell**: the
 pre-diagnostic window needs visits dated against each person's own first FND code, which is the small query named in
 table 2.
+
+## Study package, 2026-12-25
+
+**Verdict: go to a signed protocol, with a narrower claim.** Large EHR studies of FND already exist (TriNetX). What was not found is dated care
+in the 365 and 730 days before a repeated strict FND code, against matched people without FND. Two papers must still be read in full
+(`literature/LITERATURE.md`).
+
+- `V03_fnd_counts.py` stays the feasibility count. The study is `code/RUN_FND.py`; see `README.md`.
+- **The counts above are too broad.** They come from `pmcore.DX["fnd"]`, whose pattern `300\.1[13]` also takes ICD-9 300.13, dissociative fugue,
+  which is not FND. They also include people coded only once. The number with a repeated F44.4-F44.7 code is not known yet; under 300, the run stops.
+- `pmcore.py` is shared by other topics, so it was left alone here. This study uses its own lists.
