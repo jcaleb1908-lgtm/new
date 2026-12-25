@@ -117,8 +117,11 @@ def write_global(d, chroms=(17, 22)):
                 fh.write(s + "\t" + "\t".join(f"{x:.4f}" for x in row) + "\n")
 
 
-def write_fixture(d, haps, snps, extra_sites=(7041000, 7042500, 7043500)):
-    """A FLARE-shaped VCF: the five SLC16A11 sites, some neighbours, and a record whose FORMAT is in another order."""
+def write_fixture(d, haps, snps, extra_sites=(7041000, 7042500, 7043500), drop=()):
+    """A FLARE-shaped VCF: the five SLC16A11 sites, some neighbours, and a record whose FORMAT is in another order.
+
+    `drop` leaves those rs numbers out, which is how the real release behaves: FLARE writes only the markers it
+    modelled, so in v9 P443T, G340S and rs738409 are simply not in the file."""
     meta = ["##fileformat=VCFv4.2", '##ANCESTRY=<eas=0,amr=1,eur=2,afr=3,sas=4>',
             '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">',
             '##FORMAT=<ID=AN1,Number=1,Type=Integer,Description="ancestry of haplotype 1">',
@@ -126,6 +129,8 @@ def write_fixture(d, haps, snps, extra_sites=(7041000, 7042500, 7043500)):
     head = "\t".join(["#CHROM", "POS", "ID", "REF", "ALT", "QUAL", "FILTER", "INFO", "FORMAT"] + SAMPLES)
     rows = []
     for i, (rs, pos, ref, alt, _p, _s) in enumerate(snps):
+        if rs in drop:
+            continue
         cells = []
         for j in range(len(SAMPLES)):
             (k1, g1, a1), (k2, g2, a2) = haps[2 * j], haps[2 * j + 1]
@@ -161,6 +166,35 @@ def write_fixture(d, haps, snps, extra_sites=(7041000, 7042500, 7043500)):
     return path, [r[0] for r in rows]
 
 
+def write_phased(aux, haps, snps, swap=False):
+    """The v9 phased callset's shape: GT and no ancestry fields, every site, in `aux/phasing/`. The haplotypes are
+    written in the SAME order as the FLARE fixture, because that is what the real files should do and what table 6b
+    exists to prove; `swap_phase` below writes the other order to show the check can fail."""
+    chrom = CHROM if snps is F.SLC16A11 else "chr22"
+    meta = ["##fileformat=VCFv4.2", '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">']
+    head = "\t".join(["#CHROM", "POS", "ID", "REF", "ALT", "QUAL", "FILTER", "INFO", "FORMAT"] + SAMPLES)
+    rows = []
+    for i, (rs, pos, ref, alt, _p, _s) in enumerate(snps):
+        cells = []
+        for j in range(len(SAMPLES)):
+            (k1, g1, _a1), (k2, g2, _a2) = haps[2 * j], haps[2 * j + 1]
+            g1, g2 = (g2[i], g1[i]) if swap else (g1[i], g2[i])
+            cells.append(".|." if "missing_gt" in (k1, k2) else
+                         f"{g1}/{g2}" if "unphased" in (k1, k2) else f"{g1}|{g2}")
+        rows.append((pos, "\t".join([chrom, str(pos), rs, ref, alt, ".", "PASS", ".", "GT"] + cells)))
+    rows.sort()
+    blocks = [("\n".join(meta + [head]) + "\n").encode()] + [(r[1] + "\n").encode() for r in rows]
+    data, offs = bgzf(blocks)
+    path = os.path.join(aux, "phasing", f"{chrom}.aou.v9.phased.filtered.vcf.bgz")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "wb") as fh:
+        fh.write(data)
+    _magic, idx = tbi(chrom, [(r[0], o) for r, o in zip(rows, offs[1:])])
+    with open(path + ".tbi", "wb") as fh:
+        fh.write(idx)
+    return path
+
+
 # ------------------------------------------------------------------------------------------------- the checks
 def discovery(release):
     """find_aux against the two layouts a workspace actually ships, with the release's files already written at
@@ -191,8 +225,12 @@ def discovery(release):
     assert F.find_aux(mount_root=os.path.join(empty, "nope"), uris=())["lai"] is None
 
 
-def cell(release, haps):
-    """The V37 cell itself, against that release and a synthetic CDR. BigQuery is mocked; nothing here is real."""
+def cell(release, haps, swap=False):
+    """The V37 cell itself, against that release and a synthetic CDR. BigQuery is mocked; nothing here is real.
+
+    `swap` writes the phased callset with each person's two haplotypes the other way round, which is the failure
+    the ancestry transfer has to catch: both files stay internally consistent, so nothing but table 6b's comparison
+    would notice that every ancestry had been attached to the wrong chromosome."""
     root = os.path.dirname(os.path.dirname(os.path.dirname(HERE)))     # the repo
     sys.path[:0] = [root, os.path.join(root, "tests")]
     import aou_core as C
@@ -200,8 +238,13 @@ def cell(release, haps):
     import fake_wb
     import pandas as pd
 
-    # PNPLA3 on chr22, and the global-ancestry files, so every part of the cell has something to read.
-    write_fixture(release, haps, F.PNPLA3, extra_sites=())
+    # PNPLA3 on chr22, and the global-ancestry files, so every part of the cell has something to read. The FLARE
+    # fixture is thinned exactly as the real release is - P443T, G340S and rs738409 absent - and the phased callset
+    # beside it carries every site, which is the arrangement the cell is now built for.
+    aux = os.path.dirname(os.path.dirname(release))
+    write_fixture(release, haps, F.PNPLA3, extra_sites=(), drop=("rs738409",))
+    write_phased(aux, haps, F.SLC16A11, swap=swap)
+    write_phased(aux, haps, F.PNPLA3)
     write_global(release)
 
     n = len(SAMPLES)
@@ -238,8 +281,18 @@ def cell(release, haps):
     assert not C.STATE["failed"], f"the cell failed a part: {C.STATE['failed']}"
     tables = os.path.join(run, "tables")
     got = sorted(f for f in os.listdir(tables) if f.startswith("V37_"))
-    for t in ("V37_5.csv", "V37_6.csv", "V37_7.csv", "V37_8.csv", "V37_9.csv", "V37_10.csv", "V37_11.csv",
-              "V37_13.csv", "V37_14.csv"):
+    if swap:
+        # The gate must stop the cell: table 6b written and saying no, and nothing that depends on ancestry after it.
+        six = pd.read_csv(os.path.join(tables, "V37_6b.csv"))
+        assert six.iloc[0]["ancestry_can_be_carried_onto_the_phased_haplotype"] == "NO", six.to_dict("records")
+        assert float(six.iloc[0]["haplotypes_agree_as_they_stand"]) < 0.99, six.to_dict("records")
+        for t in ("V37_7.csv", "V37_9.csv", "V37_10.csv"):
+            assert t not in got, f"{t} was written although the haplotypes do not line up: {got}"
+        print(f"topic 37 gate: swapped phase caught, agreement "
+              f"{float(six.iloc[0]['haplotypes_agree_as_they_stand']):.3f}, {len(got)} tables and then it stopped")
+        return
+    for t in ("V37_5.csv", "V37_6.csv", "V37_6b.csv", "V37_7.csv", "V37_8.csv", "V37_9.csv", "V37_10.csv",
+              "V37_11.csv", "V37_13.csv", "V37_14.csv"):
         assert t in got, f"{t} was not written: the cell stopped before it ({got})"
     # The join, the conditional table and the fit all have to have run on numbers, not on an empty frame.
     nine = pd.read_csv(os.path.join(tables, "V37_9.csv"))
@@ -258,7 +311,9 @@ def cell(release, haps):
 
 
 def main():
-    d = tempfile.mkdtemp(prefix="flare37_")
+    # Nested as the real release is, so that the folder two rungs up is the `aux` that holds `phasing/` beside it.
+    d = os.path.join(tempfile.mkdtemp(prefix="flare37_"), "local_ancestry_inference", "v9")
+    os.makedirs(d)
     haps = panel()
     vcf, positions = write_fixture(d, haps, F.SLC16A11)
     size = F.object_size(vcf)
@@ -328,6 +383,11 @@ def main():
 
     discovery(d)
     cell(d, haps)
+    # The same study, with the phased callset's haplotypes the other way round: the gate has to catch it.
+    swapped = os.path.join(tempfile.mkdtemp(prefix="flare37_swap_"), "local_ancestry_inference", "v9")
+    os.makedirs(swapped)
+    write_fixture(swapped, haps, F.SLC16A11)
+    cell(swapped, haps, swap=True)
     print(f"topic 37 reader: {len(scan)} records, {len(SAMPLES)} samples, "
           f"{int((k == 'five_snp').sum())} risk haplotypes, {int((k == 'two_snp').sum())} African two-SNP, "
           f"{diag['missing_or_unphased']} missing or unphased, "
