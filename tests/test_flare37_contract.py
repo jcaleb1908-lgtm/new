@@ -240,5 +240,65 @@ class ExactPhaseContractTests(unittest.TestCase):
                          "a record at the right position with the wrong alleles is a different variant")
 
 
+class RelatedSamplesDelimiterTests(unittest.TestCase):
+    """flare37.related_samples against a real manifest on disk, in every layout a release might ship.
+
+    V36_apoe_final_gate calls this and raises "relatedness manifest does not link" when the returned set does not
+    intersect the cohort, so a mangled parse is a run-blocker, not a latent fault: the gate stops on a manifest
+    that was perfectly good. The delimiter is taken from the file's own first line and never sniffed.
+    """
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="flare37-rel-"))
+        self.aux = self.tmp / "aux"
+        (self.aux / "relatedness").mkdir(parents=True)
+        self.manifest = self.aux / "relatedness" / "flagged_samples.tsv"
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_every_delimiter_yields_the_same_sample_ids(self):
+        for name, text in (("tab with a second column", "sample_id\tkinship\n1001\t0.21\n1002\t0.19\n"),
+                           ("comma", "sample_id,kinship\n1001,0.21\n1002,0.19\n"),
+                           ("whitespace", "sample_id kinship\n1001 0.21\n1002  0.19\n"),
+                           ("one column with a header", "sample_id\n1001\n1002\n"),
+                           ("research_id header", "research_id\n1001\n1002\n")):
+            with self.subTest(layout=name):
+                self.manifest.write_text(text)
+                self.assertEqual(F.related_samples(str(self.aux)), {"1001", "1002"},
+                                 f"{name}: the IDs must come back, not a column name")
+
+    def test_a_headerless_list_keeps_its_first_line(self):
+        self.manifest.write_text("1001\n1002\n")
+        self.assertEqual(F.related_samples(str(self.aux)), {"1001", "1002"})
+
+    def test_the_one_column_list_that_the_sniffer_used_to_mangle(self):
+        # The exact input that broke: sep=None picks the "s" of sample_id and returns ["Unnamed: 0", "ample_id"].
+        self.manifest.write_text("sample_id\n0\n")
+        got = F.related_samples(str(self.aux))
+        self.assertEqual(got, {"0"})
+        self.assertNotIn("ample_id", got)
+        self.assertNotIn("Unnamed: 0", got)
+
+    def test_a_present_and_empty_manifest_is_an_empty_set_not_a_missing_one(self):
+        for text in ("", "sample_id\n", "\n\n"):
+            with self.subTest(text=text):
+                self.manifest.write_text(text)
+                self.assertEqual(F.related_samples(str(self.aux)), set(),
+                                 "empty is an answer; None would read as 'no manifest' to the caller")
+
+    def test_bytes_that_are_not_a_text_table_fail_closed(self):
+        for name, data in (("NUL bytes", b"sample_id\n\x00\x01\n"), ("not utf-8", b"\xff\xfe\x00s"),
+                           ("a PNG", b"\x89PNG\r\n\x1a\n"), ("ragged rows", b"a b c\n1 2\n3 4 5 6\n")):
+            with self.subTest(layout=name):
+                self.manifest.write_bytes(data)
+                self.assertIsNone(F.related_samples(str(self.aux)),
+                                  f"{name}: unreadable must be None, which the gate treats as missing and stops")
+
+    def test_no_manifest_at_all_is_none(self):
+        # setUp creates the folder but no file, so this is the untouched state.
+        self.assertIsNone(F.related_samples(str(self.aux)))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
