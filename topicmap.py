@@ -56,8 +56,13 @@ BEYOND_BIGQUERY = {
     "19": "star alleles, CYP2D6 copy number included: Hail on Dataproc",
     "20": "heteroplasmy fraction from the sequence data: Hail on Dataproc",
     "36": "APOE's two SNPs phased with each other and with the ancestry call: the annotation table gives neither",
-    "37": "phase across five SNPs, which cb_variant_to_person does not carry",
 }
+
+# Topics whose cell reads the asset as FILES and does not need it in BigQuery. For every other topic a files-only
+# asset is INDEX, because a counting cell that queries BigQuery would print an empty denominator, which reads as
+# "nobody" instead of "not readable from here". Topic 37 reads the local-ancestry VCFs itself, through their tabix
+# index (topics/37-slc16a11-pnpla3/code/flare37.py), so for 37 files-only is the normal case and not a blocker.
+READS_FILES = {"37": ("local_ancestry",)}
 
 # The topics waiting on a workspace other than RUTI, and the folder each one's record lives in.
 PARKED = ("15", "19", "20", "24", "36", "37")
