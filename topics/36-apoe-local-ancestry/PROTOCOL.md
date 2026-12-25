@@ -23,7 +23,7 @@ This is one question with one primary contrast. It is not a scan.
 Cross-sectional. One observation per person: their first valid Flanker sitting at age 50 or over.
 
 **Population.** Participants in the v9 FLARE local-ancestry release (the putatively admixed subset, autosomes only,
-329,756 samples) who have a Flanker score, are aged 50+ at that sitting, are not flagged as related, and have
+samples with available FLARE calls) who have a Flanker score, are aged 50+ at that sitting, are not flagged as related, and have
 education and principal components recorded. The release is a ceiling on the study, not a sample of it: the
 non-admixed are absent by design, and the cognitive battery covers the release at a lower rate than it covers the
 sequenced cohort as a whole. Both are limitations to state, not to correct.
@@ -33,7 +33,7 @@ ancestry of each haplotype at that locus. Positions, alleles and haplotype defin
 `apoe36.PROVENANCE` with their sources and verified against the release's own records at run time; a file that
 names a different variant at those coordinates stops the run.
 
-**Outcome.** The Flanker score, standardised inside the analytic sample, so every estimate is in SD units and is
+**Outcome.** Age and score come from the same first finite Flanker sitting at age 50 or over; a score from one sitting is never paired with age from another. The Flanker score, standardised inside the analytic sample, so every estimate is in SD units and is
 directly comparable to the published effect and to the gate's detectable difference.
 
 ## 3. The primary contrast
@@ -92,11 +92,7 @@ The published ancestry-specific difference is 0.05 to 0.10 SD, so 0.075 is its m
 designs this adjusted model needs **roughly 31,000 analytic rows to reach 0.10 SD and roughly 55,000 to be powered
 at 0.075 SD**.
 
-The 2026-12-25 feasibility run put **27,707** people in the intersection of the release and the battery at age 50+,
-before any attrition for education, components or relatedness. **This study is therefore expected to HOLD at gate 6,
-and probably at the 0.10 SD ceiling as well.** That is written here, in advance, so that a HOLD is the predicted
-outcome rather than a disappointment, and so that nobody is tempted to move the threshold afterwards. The run is
-still worth making: it replaces an estimate of the shortfall with a measurement of it, at a cost of a few dollars.
+The preliminary feasibility run suggests limited cognitive coverage. The gate is expected to be challenging, and it must not be relaxed after observing results. The run replaces an estimate of feasibility with an auditable design check.
 
 If gate 6 fails, the options are HOLD (await a CDR with more cognitive coverage) or DROP (the prior test of this
 interaction in another cohort was already null, and a wide null here adds nothing). Pooling the four cognitive
@@ -105,7 +101,7 @@ its own protocol written before its own data is seen.
 
 ## 6. Prespecified sensitivity analyses
 
-Reported if and only if the primary model is fitted. None can change the primary result; each is a check on its
+These checks are planned but not implemented in the present V36A entrypoint; a fitted primary result is not a final manuscript-ready analysis until they are implemented and audited. They are to be reported if and only if the primary model is fitted. None can change the primary result; each is a check on its
 robustness, and a disagreement is reported as such rather than resolved in favour of the more attractive number.
 
 1. Related samples retained rather than excluded.
@@ -120,7 +116,7 @@ robustness, and a disagreement is reported as such rather than resolved in favou
 - A null primary result is reported as a null, with its confidence interval, and the interval is interpreted
   against the published range rather than against zero alone.
 - An estimate is never reported without the gate table that licensed it.
-- Counts of 20 or fewer are never shown, here or anywhere, and complementary cells are suppressed with them.
+- No participant counts or coverages leave V36A gate tables; only categorical gate verdicts and coarse non-count design quantities. Each reported contrast independently clears the carrier floor and estimability check, including the secondary contrasts.
 - Estimates, standard errors and p-values are not counts, but they are only reported once the carrier floors have
   been cleared, so no cell behind them is small.
 - Scan size and its list-price cost are printed in the run's own table. The bill belongs in the output, not in a
