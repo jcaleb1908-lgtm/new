@@ -147,7 +147,7 @@ def resolve_codes():
     stop_if(lost, "FND codes missing from the vocabulary or named as something else: " + ", ".join(lost))
     empty = [k for k in [*F.DX, *F.PX_REQUIRED] if not n.get(k, 0)]
     stop_if(empty, "code families that resolved to nothing: " + ", ".join(empty))
-    std = run_q(Q.MAPS_TO, [C.A("ids", "INT64", f["concept_id"].tolist())], "standard concepts of the FND codes")
+    std = run_q(Q.MAPS_TO, [C.A("ids", "INT64", ex["concept_id"].tolist())], "standard concepts of dissociative and conversion codes")
     ok = std["concept_name"].astype(str).str.contains(F.EXCLUDE_NAME_RX + "|non-?epileptic|functional", case=False)
     std = std.loc[ok]
     vc = run_q(Q.VISIT_CLASSES, [C.A("names", "STRING", sorted(F.VISIT_ROOTS))], "visit classes")
@@ -157,7 +157,7 @@ def resolve_codes():
     ing = run_q(Q.INGREDIENTS, [C.A("names", "STRING", list(F.ASM))], "antiseizure ingredients")
     stop_if(not len(ing), "no antiseizure ingredient resolved")
     show("1d", "Antiseizure ingredients found", pd.DataFrame({"ingredients": ["; ".join(sorted(ing["ingredient"]))]}), counts=[])
-    return {"codes": codes, "std": sorted(set(std["standard_id"].astype(int))), "visit": vc,
+    return {"codes": codes, "exclude_ids": sorted(set(ex["concept_id"].astype(int))), "std": sorted(set(std["standard_id"].astype(int))), "visit": vc,
             "ing": sorted(set(ing["concept_id"].astype(int)))}
 
 
@@ -175,9 +175,8 @@ def cohort_prm(d):
 def fnd_people(codes, refresh):
     """One row per person ever given a strict or ICD-9 conversion code: the first date, what was coded that day, and
     whether it was coded again in the repeat interval (by a strict code; by either kind for the broad phenotype)."""
-    src = codes["codes"].loc[codes["codes"]["set_key"].eq("exclude")]
     rows = cached("fnd_rows", "", lambda: run_q(Q.FND_ROWS, [
-        C.A("src", "INT64", src["concept_id"].unique().tolist()), C.A("std", "INT64", codes["std"] or [-1])],
+        C.A("src", "INT64", codes["exclude_ids"]), C.A("std", "INT64", codes["std"] or [-1])],
         "dissociative and conversion records"), refresh)
     rows["d"] = C.to_date(rows["d"])
     rows = rows.loc[rows["d"].ge("1990-01-01") & rows["d"].lt(F.CDR_CUTOFF)]
@@ -229,7 +228,7 @@ def describe(cand, person):
 def people(codes, ctx, refresh):
     step("3. cases: first recorded FND code")
     fnd, never = fnd_people(codes, refresh)
-    fnd = fnd.loc[fnd["index_date"].le(F.LAST_INDEX)].reset_index(drop=True)
+    fnd = fnd.loc[fnd["index_date"].le(F.LAST_INDEX) & (~fnd["strict"] | fnd["index_date"].ge(F.ICD10_START))].reset_index(drop=True)
     main_ids = set(fnd.loc[fnd["strict"] & fnd["again_strict"], "person_id"])
     stop_if(len(main_ids) < F.GATE_MIN_CASES, f"fewer than {F.GATE_MIN_CASES} people with a repeated F44.4-F44.7 code")
 
@@ -338,8 +337,11 @@ def table_one(A):
         SHOWN[a] = {f"{r.variable}={r.level}": g[r.variable].astype(str).eq(r.level).to_numpy()
                     for r in t.itertuples() if r.variable != "all" and str(getattr(r, c)) not in ("<=20", "0")}
     s = d.loc[d["arm"].eq(1), "site"].value_counts(normalize=True)
+    ncase = int(d["arm"].sum())
+    largest = int(round(s.iloc[0] * ncase))
+    share = "hidden" if K.small(largest) or K.small(ncase - largest) else f"{round(s.iloc[0] * 20) * 5}% (nearest 5%)"
     show("5b", "Recording sites", pd.DataFrame([{"site_count_10_or_more": "yes" if len(s) >= 10 else "no",
-        "largest_site_share_of_cases": f"{round(s.iloc[0] * 20) * 5}% (nearest 5%)"}]), counts=[])
+        "largest_site_share_of_cases": share}]), counts=[])
 
 
 # ------------------------------------------------------------------------------------------------ 4. outcomes
@@ -422,7 +424,7 @@ def gate_capture(A, known):
     w0 = A.loc[A["arm"].eq(0), "w"]
     m = K.mde(cv, A["arm"].sum(), w0.sum() ** 2 / (w0 ** 2).sum(), 0)
     show("6", "Recording and precision, both arms pooled (blind to the comparison)", pd.DataFrame([
-        {"measure": "share with any encounter in the 730 days", "value": f"{any730:.0%}"},
+        {"measure": "share with any encounter in the 730 days", "value": "hidden" if K.small(int(A["visits_730"].gt(0).sum())) or K.small(int(A["visits_730"].eq(0).sum())) else f"{any730:.0%}"},
         {"measure": "share of encounter rows with a known class", "value": f"{known:.0%}"},
         {"measure": "coefficient of variation of the primary outcome", "value": f"{cv:.2f}"},
         {"measure": "smallest ratio detectable, 80% power", "value": f"{m:.2f}"}]), counts=[])
@@ -465,7 +467,7 @@ def analyse(cs, use_site, class_ok, E, person_enrol):
     show("7", "Table 2. Recorded care before the index date, FND against matched symptom comparators", t, counts=[],
          note="Primary: one test, no adjustment. Secondary: Holm over the five. The 730-day window is a sensitivity analysis. Negative controls should sit near 1; a "
               "ratio above 1 there is residual difference in recording, and the primary ratio is read against it.")
-    ex = K.excess(A, "visits_365", covs)
+    ex = K.excess(A, "visits_365", covs) if pr["status"] == "estimated" else (np.nan, np.nan, np.nan, pr["status"])
     ev = (C.evalue_rr(pr["ratio"]), C.evalue_ci(pr["ratio"], pr["lo"], pr["hi"])) if pr["status"] == "estimated" else (np.nan,) * 2
     show("8", "Primary outcome on the absolute scale, and how strong an unmeasured confounder would have to be", pd.DataFrame([{
         "excess_encounter_days_per_person": ex[0], "lo": ex[1], "hi": ex[2], "status": ex[3],
@@ -480,7 +482,8 @@ def analyse(cs, use_site, class_ok, E, person_enrol):
     m = long.assign(wy=long["y"] * long["w"], wd=long["days"] * long["w"]).groupby(["period", "arm"])[["wy", "wd"]].sum()
     rate = (m["wy"] / m["wd"] * 91.25).unstack()
     tr = pd.DataFrame({"period": tr["period"], "days_before": [f"{a}-{b}" for a, b in F.BINS],
-                       "rate_FND": rate[1].to_numpy(), "rate_comparator": rate[0].to_numpy(),
+                       "rate_FND": np.nan if isinstance(test, str) else rate[1].to_numpy(),
+                       "rate_comparator": np.nan if isinstance(test, str) else rate[0].to_numpy(),
                        "ratio": tr["ratio"], "lo": tr["lo"], "hi": tr["hi"]}).round(3)
     show("9", "Figure 2 data. Encounter-days per 91 days by period before the index", tr, counts=[],
          note=f"Joint test that the ratio is constant over the eight periods: {said}. "
@@ -500,7 +503,10 @@ def analyse(cs, use_site, class_ok, E, person_enrol):
         out.append(s)
         tests.append({"subgroup": by, "test": "not testable" if w is None else f"chi-square {w[0]:.1f}, {w[1]} df",
                       "p_interaction": np.nan if w is None else w[2]})
-    show("11", "Primary ratio by subgroup, all planned subgroups", pd.concat(out).round(3), counts=[])
+    st = pd.concat(out, ignore_index=True).round(3)
+    raw = st.copy()
+    raw["cases"] = [int((G["arm"].eq(1) & G[r.subgroup].astype(str).eq(r.level)).sum()) for r in raw.itertuples()]
+    show("11", "Primary ratio by subgroup, all planned subgroups", st, counts=[], raw=raw)
     tt = pd.DataFrame(tests)
     tt["p_holm"] = P.adjust_p(tt["p_interaction"].tolist(), "holm")
     for c in ("p_interaction", "p_holm"):
@@ -514,7 +520,7 @@ def analyse(cs, use_site, class_ok, E, person_enrol):
 
 def pathways(A, E):
     """What was recorded, how early, and in what order. Shares only, and only where nobody can be singled out."""
-    steps = {"neurologic symptom code": "any_symptom", "emergency encounter": "ed", "inpatient admission": "inpatient",
+    steps = {"neurologic symptom code": "any_symptom", "emergency encounter": "ed", "inpatient encounter-day": "inpatient",
              "brain MRI": "mri_brain", "head CT": "ct_head", "spine MRI": "mri_spine", "EEG": "eeg",
              "EMG or nerve conduction": "emg_ncs", "lumbar puncture": "lumbar_puncture",
              "antiseizure prescription": "asm", "another neurologic diagnosis (epilepsy, MS, movement)": "any_neuro_dx",
@@ -595,13 +601,15 @@ def sensitivity(cs, covs, enrol, primary):
         ("S15", "Largest recording site left out", R_(A["set_id"].map(case["site"]).ne(big) & A["site"].ne(big)), y, full, "set_id"),
         ("S16", "Variance clustered on recording site", A, y, full, "site"),
         ("S17", "Crude: matched, no covariates", A, y, ([], []), "set_id")]
-    rows = [{"id": "main", "analysis": "Primary analysis", "cases": K.r50(A["arm"].sum()), **fmt(primary)}]
+    rows = [{"id": "main", "analysis": "Primary analysis", "cases": "not released", **fmt(primary)}]
     for i, label, d, out, (cv, num), cl in plan:
         r = K.fit_ratio(d, out, cv, num, cluster=cl)
-        rows.append({"id": i, "analysis": label, "cases": K.r50(d["arm"].sum()), **fmt(r)})
+        rows.append({"id": i, "analysis": label, "cases": "not released", **fmt(r)})
     out = pd.DataFrame(rows)
     out["p"] = out["p"].map(ptxt)
-    show("12", "Table 4. Sensitivity analyses of the primary ratio", out, counts=[],
+    raw = out.copy()
+    raw["cases"] = [int(A["arm"].sum())] + [int(d["arm"].sum()) for _, _, d, _, _, _ in plan]
+    show("12", "Table 4. Sensitivity analyses of the primary ratio", out, counts=[], raw=raw,
          note="All seventeen are printed whatever they show, failures included. S2 asks whether the run-up is particular to FND or "
               "comes before any new neurologic diagnosis; it is matched without site, so site is in its model.")
 

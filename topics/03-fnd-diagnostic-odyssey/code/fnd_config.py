@@ -2,7 +2,7 @@
 test_synthetic.py checks that CODELISTS.md still says the same thing. Change a definition here, bump VERSION, and file
 the change in AMENDMENTS (PROTOCOL section 14)."""
 
-VERSION = "FND03-2026.12.25-v1.0"
+VERSION = "FND03-2026.12.25-v1.1"
 CDR_DATASET = "C2025Q4R6"                # v9 Controlled Tier; another release is refused, not silently used
 CDR_CUTOFF = "2025-01-01"
 SEED = 20261225
@@ -116,7 +116,7 @@ OUTCOMES = {
     "visits_365": ("count", "clinical", WINDOW_1, "primary", "Encounter-days, 365 d"),
     "visits_730": ("count", "clinical", WINDOW_2, "sensitivity", "Encounter-days, 730 d"),
     "ed_365": ("count", "ed", WINDOW_1, "secondary", "Emergency encounter-days, 365 d"),
-    "inpatient_365": ("count", "inpatient", WINDOW_1, "secondary", "Inpatient admissions, 365 d"),
+    "inpatient_365": ("count", "inpatient", WINDOW_1, "secondary", "Inpatient encounter-days, 365 d"),
     "imaging_365": ("any", "imaging", WINDOW_1, "secondary", "Any brain or spine imaging, 365 d"),
     "eeg_365": ("any", "eeg", WINDOW_1, "secondary", "Any EEG, 365 d"),
     "asm_365": ("any", "asm", WINDOW_1, "secondary", "Any antiseizure prescription, 365 d"),

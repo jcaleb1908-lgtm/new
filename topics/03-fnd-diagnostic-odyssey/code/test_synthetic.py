@@ -420,6 +420,13 @@ def t_models():
     assert .915 <= hit / 300 <= .98, hit / 300
     d["y"] = np.where(d["arm"].eq(1), 0, d["y"])
     assert K.fit_ratio(d, "y", [], ["age"])["status"].startswith("not_feasible")
+    d["y"] = 1
+    assert "without the outcome" in K.fit_ratio(d, "y", [], ["age"], kind="any")["status"]
+    assert not K.unsafe_pairs({})
+    d["period"] = 1; d["days"] = 91
+    d2 = d.assign(period=2, y=np.where(d["arm"].eq(1), 0, 1))
+    _, st = K.trajectory(pd.concat([d, d2], ignore_index=True), [], ["age"])
+    assert isinstance(st, str) and st.startswith("not_feasible")
 
 
 def t_disclosure():

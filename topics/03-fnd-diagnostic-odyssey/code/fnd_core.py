@@ -32,6 +32,8 @@ def unsafe_pairs(flags, known=None):
     M = {**{("known", k): np.asarray(v, bool) for k, v in (known or {}).items()},
          **{k: np.asarray(v, bool) for k, v in flags.items()}}
     names = list(M)
+    if not names:
+        return []
     I = np.column_stack([M[k] for k in names]).astype(float)
     both = (I.T @ I).round().astype(int)                       # people in both groups; the diagonal is each group's size
     n = np.diag(both)
@@ -222,12 +224,14 @@ def build_x(d, covs, numeric, extra=None, outcome=None):
     return X.astype(float)
 
 
-def gate_outcome(d, y, k):
+def gate_outcome(d, y, k, kind="count"):
     """M13, per arm and on both sides of a yes/no outcome. Returns 'ok' or the reason nothing is fitted."""
     pos, a = d[y].gt(0), d["arm"].eq(1)
     n1, n0 = int((pos & a).sum()), int((pos & ~a).sum())
     if min(n1, n0) < F.MIN_ARM:
         return f"not_feasible: fewer than {F.MIN_ARM} people with the outcome in an arm"
+    if kind == "any" and min(int((~pos & a).sum()), int((~pos & ~a).sum())) < F.MIN_ARM:
+        return f"not_feasible: fewer than {F.MIN_ARM} people without the outcome in an arm"
     if n1 + n0 < F.MIN_EPP * k:
         return f"not_feasible: fewer than {F.MIN_EPP} people with the outcome per parameter"
     return "ok"
@@ -242,11 +246,13 @@ def fit_ratio(d, y, covs=F.COVS_PRIMARY, numeric=F.NUMERIC, kind="count", cluste
     yv = d[y].to_numpy(float) if kind == "count" else d[y].gt(0).to_numpy(float)
     X = build_x(d, covs, numeric, pd.DataFrame({"arm": d["arm"].astype(float)}),
                 outcome=pd.Series(yv, index=d.index) if kind == "any" else None)
-    st = gate_outcome(d, y, X.shape[1])
+    st = gate_outcome(d, y, X.shape[1], kind)
     if st != "ok":
         return {**out, "status": st}
     if np.linalg.matrix_rank(X.to_numpy()) < X.shape[1]:
         return {**out, "status": "not_estimable: covariates are collinear"}
+    if d[cluster].nunique() < 2:
+        return {**out, "status": "not_estimable: fewer than two variance clusters"}
     A, w = X.to_numpy(), d["w"].to_numpy(float)
     try:
         b, mu, ok = irls(A, yv, w)
@@ -256,6 +262,8 @@ def fit_ratio(d, y, covs=F.COVS_PRIMARY, numeric=F.NUMERIC, kind="count", cluste
     se = np.sqrt(np.diag(V))
     if not ok or not np.isfinite(se).all() or np.abs(b).max() > C.DIVERGENT_LOG:
         return {**out, "status": "not_estimable: divergent or non-converged coefficient"}
+    if se[1] <= 0:
+        return {**out, "status": "not_estimable: nonpositive exposure standard error"}
     z = b[1] / se[1]
     phi = float(np.sum(w * (yv - mu) ** 2 / mu) / (w.sum() - A.shape[1]))
     a = d["arm"].to_numpy()
@@ -309,13 +317,22 @@ def trajectory(long, covs=F.COVS_PRIMARY, numeric=F.NUMERIC):
     X = build_x(long, covs, numeric, pd.DataFrame(E))
     A, y, w = X.to_numpy(), long["y"].to_numpy(float), long["w"].to_numpy(float)
     none = pd.DataFrame({"period": per, "ratio": np.nan, "lo": np.nan, "hi": np.nan})
+    for p in per:
+        st = gate_outcome(long.loc[long["period"].eq(p)], "y", 1)
+        if st != "ok":
+            return none, st
+    if (y > 0).sum() < F.MIN_EPP * A.shape[1]:
+        return none, "not_feasible: insufficient outcome observations per parameter"
     if np.linalg.matrix_rank(A) < A.shape[1]:
         return none, "not_estimable: covariates are collinear"
-    b, mu, ok = irls(A, y, w, np.log(long["days"].to_numpy(float)))
-    V = sandwich(A, y, w, mu, long["set_id"])
+    try:
+        b, mu, ok = irls(A, y, w, np.log(long["days"].to_numpy(float)))
+        V = sandwich(A, y, w, mu, long["set_id"])
+    except np.linalg.LinAlgError:
+        return none, "not_estimable: singular information matrix"
     cols = list(X.columns)
     ix = [cols.index(f"arm_p{p}") for p in per]
-    if not ok or np.abs(b[ix]).max() > C.DIVERGENT_LOG:
+    if not ok or not np.isfinite(V).all() or (np.diag(V) <= 0).any() or np.abs(b).max() > C.DIVERGENT_LOG:
         return none, "not_estimable: divergent or non-converged coefficient"
     rows = [{"period": p, "ratio": float(np.exp(b[i])), "lo": float(np.exp(b[i] - 1.96 * V[i, i] ** .5)),
              "hi": float(np.exp(b[i] + 1.96 * V[i, i] ** .5))} for p, i in zip(per, ix)]
@@ -323,7 +340,10 @@ def trajectory(long, covs=F.COVS_PRIMARY, numeric=F.NUMERIC):
     for r in range(len(ix) - 1):
         L[r, ix[r]], L[r, ix[-1]] = 1, -1
     d = L @ b
-    q = float(d @ np.linalg.solve(L @ V @ L.T, d))
+    try:
+        q = float(d @ np.linalg.solve(L @ V @ L.T, d))
+    except np.linalg.LinAlgError:
+        return none, "not_estimable: singular trajectory contrast"
     return pd.DataFrame(rows), (q, len(d), float(stats.chi2.sf(q, len(d))))
 
 
@@ -336,10 +356,11 @@ def subgroup(d, y, by, covs=F.COVS_PRIMARY, numeric=F.NUMERIC):
         s = d.loc[lv.eq(v)]
         ok = s["arm"].nunique() == 2 and min(s.loc[s["arm"].eq(k), y].gt(0).sum() for k in (0, 1)) >= 50
         keep += [v] if ok else []
-        rows.append({"subgroup": by, "level": v, "cases": r50(s["arm"].sum()), "ratio": np.nan, "lo": np.nan,
+        rows.append({"subgroup": by, "level": v, "cases": "not released", "ratio": np.nan, "lo": np.nan,
                      "hi": np.nan, "status": "estimated" if ok else "not_feasible: under 50 people with the outcome in an arm"})
     t = pd.DataFrame(rows)
     if len(keep) < 2:
+        t["status"] = "not_feasible: fewer than two estimable levels"
         return t, None
     e = d.loc[lv.isin(keep)]
     l2 = lv.loc[e.index]
@@ -351,9 +372,16 @@ def subgroup(d, y, by, covs=F.COVS_PRIMARY, numeric=F.NUMERIC):
     if np.linalg.matrix_rank(A) < A.shape[1]:
         t["status"] = "not_estimable: covariates are collinear"
         return t, None
-    b, mu, ok = irls(A, yv, w)
-    V = sandwich(A, yv, w, mu, e["set_id"])
-    if not ok or np.abs(b).max() > C.DIVERGENT_LOG:
+    if (yv > 0).sum() < F.MIN_EPP * A.shape[1]:
+        t["status"] = "not_feasible: insufficient outcomes per parameter"
+        return t, None
+    try:
+        b, mu, ok = irls(A, yv, w)
+        V = sandwich(A, yv, w, mu, e["set_id"])
+    except np.linalg.LinAlgError:
+        t["status"] = "not_estimable: singular information matrix"
+        return t, None
+    if not ok or not np.isfinite(V).all() or (np.diag(V) <= 0).any() or np.abs(b).max() > C.DIVERGENT_LOG:
         t["status"] = "not_estimable: divergent or non-converged coefficient"
         return t, None
     ix = [cols.index(f"arm_{v}") for v in keep]
@@ -363,7 +391,12 @@ def subgroup(d, y, by, covs=F.COVS_PRIMARY, numeric=F.NUMERIC):
     for r in range(len(ix) - 1):
         L[r, ix[r]], L[r, ix[-1]] = 1, -1
     dd = L @ b
-    q = float(dd @ np.linalg.solve(L @ V @ L.T, dd))
+    try:
+        q = float(dd @ np.linalg.solve(L @ V @ L.T, dd))
+    except np.linalg.LinAlgError:
+        t[["ratio", "lo", "hi"]] = np.nan
+        t["status"] = "not_estimable: singular interaction contrast"
+        return t, None
     return t, (q, len(dd), float(stats.chi2.sf(q, len(dd))))
 
 

@@ -4,7 +4,7 @@ Written before any outcome was queried. The signing commit is the prespecificati
 No counts and no participant data are in this file. `code/fnd_config.py` holds every definition; if the two disagree, that is a bug.
 
 ## 1. Header
-- Repo: `jcaleb1908-lgtm/new`, topic 03. Version: `FND03-2026.12.25-v1.0`
+- Repo: `jcaleb1908-lgtm/new`, topic 03. Version: `FND03-2026.12.25-v1.1`
 - Tier: Controlled. CDR: v9 `C2025Q4R6` (any other release is refused). Records before 2025-01-01.
 - Code lists: `CODELISTS.md`. Literature: `literature/LITERATURE.md`. Analyses: `ANALYSIS-MAP.csv`. Table and figure shells: `outputs/SHELLS.md`
 - `literature/EXPECTED_RESULTS.md` is an interpretation brief. Nothing here was chosen to match it, and a null or reversed result is reported the same way.
@@ -75,7 +75,7 @@ First conversion code F44.4–F44.7 by 2024-01-01 → recorded again in 30–365
 **Primary (one test, two-sided 5%).** Weighted log-link Poisson for the ratio of means; comparator weight 1/m; variance clustered on
 the matched set, so overdispersion does not invalidate it. Also reported: excess encounter-days per person, with a matched-set bootstrap interval.
 
-**Secondary (Holm over five), days 1–365.** Emergency encounter-days; inpatient admissions; any brain or spine imaging; any EEG; any
+**Secondary (Holm over five), days 1–365.** Emergency encounter-days; inpatient encounter-days; any brain or spine imaging; any EEG; any
 antiseizure prescription. Yes/no outcomes give a ratio of proportions.
 
 **Trajectory.** Encounter-days in eight periods over 730 days, with **one** joint test that the ratio is constant. Period intervals are descriptive.
@@ -119,7 +119,7 @@ antiseizure prescription. Yes/no outcomes give a ratio of proportions.
 | Matching | At least 80% of cases matched, after the one fallback |
 | Balance | No standardized difference above 0.25; above 0.10 is flagged |
 | Recording | At least 80% of matched people have an encounter in the 730 days, arms pooled |
-| Each outcome | At least 21 people with the outcome per arm, and 10 per model parameter; otherwise "not feasible" |
+| Each outcome | At least 21 people with the outcome per arm (and without it for binary outcomes), and 10 per model parameter; otherwise "not feasible" |
 | Cost | At most 200 GiB per query and 600 GiB per run |
 
 No outcome is queried until the vocabulary, case, matching and balance gates pass. The recording gate is checked next, with arms pooled, before any comparison.
@@ -132,7 +132,7 @@ documented error. A failed gate ends this version; the thresholds are not lowere
 Complete tables are calculated and kept in `<run>/INTERNAL` in the Workbench. After analysis, the internal tables are frozen (hashed), and one
 joint gate checks every masked table, title, caption, summary sentence and figure together: direct counts of 1–20, remainders, differences
 between nested groups across tables, combinations of groups, dates, identifiers, paths. If anything fails, **nothing** is written.
-Exact counts appear in Table 1 only; other cohort sizes are rounded to 50. Figures are drawn from masked tables.
+Exact counts appear in Table 1 only; other cohort sizes are rounded to 50, except subgroup and sensitivity counts are withheld from the release. Rounding alone is not a mathematical guarantee against cross-table or past-release differencing: the PI must check those relationships before handoff. Figures are drawn from masked tables.
 Passing the gate is not approval: the PI reads `release/ALL_TABLES.txt` and authorizes any export.
 - OPEN (PI): confirm the 1–20 threshold against the current Data and Statistics Dissemination Policy, and record the date.
 
@@ -156,4 +156,4 @@ PI: ____________ · Signed: ____________ · Commit SHA: ____________
 **Not signed. Do not run `MODE = "full"` before signing.**
 
 ## 14. Amendments
-None.
+v1.1 (before CDR outcome run): enforce ICD-10 start for strict index, match outcome labels to distinct visit days, gate binary complements and trajectory/subgroup fit, skip absolute estimate if primary fails, withhold subgroup/sensitivity sizes and small pooled/site shares from release.
