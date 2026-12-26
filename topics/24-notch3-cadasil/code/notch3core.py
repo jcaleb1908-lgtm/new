@@ -12,8 +12,10 @@ from scipy.stats import beta
 
 REF = Path(__file__).resolve().parent / "ref"
 GENE = "NOTCH3"
-# MANE Select. UniProt Q9UM47 cross-references all of these to one another (entry version 238).
-MANE_TX = {"ENST00000263388": "ENST00000263388.7", "NM_000435": "NM_000435.3"}
+# MANE Select is .7 (UniProt Q9UM47, entry version 238). Version .6 of the same transcript is in GENCODE 27: its 33
+# coding segments have the same GRCh38 coordinates and it has the same protein accession, ENSP00000263388.1, so every
+# amino acid has the same number. Accepted by the amendment of 2026-12-26, protocol section 14. No other version is.
+ACCEPTED_TX = {"ENST00000263388": {"ENST00000263388.7", "ENST00000263388.6"}, "NM_000435": {"NM_000435.3"}}
 MANE_PROTEINS = {"ENSP00000263388": "ENSP00000263388.1", "NP_000426": "NP_000426.2"}
 PROTEIN_LENGTH = 2321
 PROTEIN_SHA256 = "de1abe5d688aabf4a87f460e9042587a2b972609f005b01d860b95e1ad1b70a1"
@@ -57,13 +59,37 @@ def load_reference():
     return seq, dom
 
 
+# ------------------------------------------------------------------------------ participants to leave out of everything
+LISTED_FAULTY = 7       # CDR v9 Known Issue 8: All of Us asks that this many participants be removed from any analysis
+ID_COLUMN = r"^(research_id|person_id|participant_id|sample_id|sample|s)$"
+
+
+def parse_ids(text):
+    """The ID column of a small CSV, TSV or one-column file, as text. Empty when it is unclear which column that is."""
+    rows = [[c.strip().strip('"\'') for c in re.split(r"[,\t]", x)] for x in str(text).lstrip("\ufeff").splitlines()
+            if x.strip()]
+    if not rows:
+        return []
+    named = [i for i, c in enumerate(rows[0]) if re.match(ID_COLUMN, c, re.I)]
+    if len(named) == 1:
+        return [r[named[0]] if len(r) > named[0] else "" for r in rows[1:]]
+    return [r[0] for r in rows] if not named and all(len(r) == 1 for r in rows) else []
+
+
+def faulty_ids(values):
+    """The listed IDs as integers, or None unless they are exactly the number of people All of Us describes."""
+    s = {re.sub(r"\.0$", "", str(v).strip()) for v in values}
+    good = len(s) == LISTED_FAULTY and all(re.fullmatch(r"[1-9][0-9]{0,17}", x) for x in s)
+    return sorted(int(x) for x in s) if good else None
+
+
 # ---------------------------------------------------------------------------------------------- transcript, protein
 def transcript_status(tx):
-    """'exact', 'unversioned', 'other version' or 'other transcript' for one annotation-table transcript ID."""
+    """'accepted', 'unversioned', 'other version' or 'other transcript' for one annotation-table transcript ID."""
     base, _, ver = str(tx or "").strip().partition(".")
-    if base not in MANE_TX:
+    if base not in ACCEPTED_TX:
         return "other transcript"
-    return "unversioned" if not ver else "exact" if f"{base}.{ver}" == MANE_TX[base] else "other version"
+    return "unversioned" if not ver else "accepted" if f"{base}.{ver}" in ACCEPTED_TX[base] else "other version"
 
 
 def parse_protein(text):

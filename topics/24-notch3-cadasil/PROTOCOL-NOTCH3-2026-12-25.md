@@ -1,13 +1,13 @@
 # PROTOCOL — recorded CADASIL in carriers of NOTCH3 variants who already have the disease's features
 
-Prospective: written 2026-12-25, before any carrier count, denominator or outcome was seen for this topic. It stands
-alone. `code/RUN24.py` carries out exactly this and nothing else. Counts of people never appear in this file.
+Prospective: written 2026-12-25 and amended 2026-12-26 (section 14), before any carrier count, denominator or outcome was
+seen for this topic. It stands alone. `code/RUN24.py` carries out exactly this and nothing else. Counts of people never appear in this file.
 
 ## 1. Header
 
 | | |
 | --- | --- |
-| Definitions version | `NOTCH3-RECOGNITION-2026.12.25` (printed under every table with a hash of the code) |
+| Definitions version | `NOTCH3-RECOGNITION-2026.12.26` (printed under every table with a hash of the code) |
 | Data | All of Us Controlled Tier, CDR v9 `C2025Q4R6`, data to 2025-01-01 |
 | Design | Cross-sectional measure of recorded diagnosis at the data cutoff, in a cohort defined by genotype |
 | Literature | `literature/NOVELTY-2026-12-25.md`; expected findings, not targets: `literature/EXPECTED_RESULTS.md` |
@@ -43,6 +43,7 @@ absent diagnosis could matter is the group with the features.
 | Estimand | The proportion with the outcome among carriers meeting all the above, with an exact (Clopper-Pearson) 95% interval |
 | Comparator | None for the primary. Two reference groups are descriptive (Q2, Q3 below) |
 | Founder variants | Kept, and shown apart: section 4a |
+| Left out | The participants All of Us asks researchers to remove for faulty genome data (CDR v9 Known Issue 8). They are in no numerator, denominator or comparison group |
 | Relatedness | Relatives are kept: the estimand counts people. Intervals treat people as independent, so they are slightly too narrow. Section 10 |
 
 Planned cohort flow, in order: carriers of the exposure; with an EHR visit since October 2018; with a year of observation
@@ -53,14 +54,14 @@ of observation after the index date, which is the primary denominator.
 
 | Item | Fixed value |
 | --- | --- |
-| Transcript | MANE Select **ENST00000263388.7 = NM_000435.3**, exact version. Unversioned IDs or another transcript version cannot establish the exact MANE identity |
+| Transcript | MANE Select **ENST00000263388.7 = NM_000435.3**, or **ENST00000263388.6**, an earlier version with the same coding sequence (section 14). An ID without a version, or any other version, is refused |
 | Protein | UniProtKB Q9UM47-1 = ENSP00000263388.1 = NP_000426.2, 2,321 residues |
 | Checksum | SHA-256 `de1abe5d688aabf4a87f460e9042587a2b972609f005b01d860b95e1ad1b70a1`; CRC64 `3E70EC12A59CD638`. A changed file stops the run |
 | Repeats | `code/ref/egfr_domains.tsv`, UniProtKB entry version 238. All 34 contain exactly six cysteines; the linkers contain none |
 | Named exception | p.Arg544Cys sits in the linker between repeats 13 and 14 and is an established pathogenic variant, so it is included by name. No other linker change is |
 
 One row per variant and transcript is read; transcripts are never joined into one string. Identical parsed changes
-on the two exact MANE aliases are reconciled by variant ID, without discarding variants found only on either alias.
+on the accepted transcript IDs are reconciled by variant ID, without discarding variants found only on one of them.
 Contradictory annotations are refused. The protein change must match a
 whole missense expression, so frameshift, stop, extension, synonymous, in-frame, multiple or foreign-protein annotations
 cannot pass. If a protein accession includes a version, it must equal the exact canonical cross-reference in the
@@ -108,12 +109,17 @@ depression, seizures and unspecified dementia. None is specific enough to say "c
 
 ## 6. Gates
 
-The run stops at the first failure, prints the reason, and estimates nothing. There is no rescue and no second threshold.
+**Setup comes first and is not a gate.** Before the paid scan the run finds the annotation table and the variant-to-person
+table, and reads and checks the list of participants to leave out. If a table is not linked, if two match and none was named,
+or if the list is missing or is not the one Known Issue 8 describes, the cell stops and says what to fix. That is not a
+result: fix it and start again.
+
+After that, the run stops at the first failure, prints the reason, and estimates nothing. There is no rescue and no second threshold.
 
 | Gate | Must be true | If not |
 | --- | --- | --- |
-| 1 Transcript | Annotation table present; exact MANE transcript; chromosome 19 variant IDs; at least 99% of distinct missense reference-residue positions match the canonical protein over at least 100 positions; p.Arg1231Cys, the commonest published variant, is found | STOP |
-| 2 Linkage | Variant-to-person table present; at least 95% of listed exposure variants linked; linked exposure carriers 90-110% of the annotation table's own participant counts; linker-only sensitivity is assessed independently and cannot rescue failed exposure linkage | STOP |
+| 1 Transcript | An accepted version of the MANE transcript; chromosome 19 variant IDs; at least 99% of distinct missense reference-residue positions match the canonical protein over at least 100 positions; p.Arg1231Cys, the commonest published variant, is found | STOP |
+| 2 Linkage | At least 95% of listed exposure variants linked; linked exposure carriers 90-110% of the annotation table's own participant counts; linker-only sensitivity is assessed independently and cannot rescue failed exposure linkage | STOP |
 | 3 Diagnosis | I67.850 exists under its name; more than 20 people in the whole release have CADASIL recorded | STOP |
 | 4 Denominator | EHR visits readable; **at least 56** people in the primary denominator | STOP and drop the topic |
 
@@ -269,6 +275,35 @@ a year of observation, [x] ([%]; 95% CI) or [20 or fewer] (upper limit at most [
 After the first run, no definition, threshold or analysis here changes. An error that makes the code depart from this text
 is fixed in the code, recorded in `VERDICT.md` with date and reason, and the whole run repeated. Any other change is a new
 dated protocol, and its results are labelled post hoc.
+
+## 14. Amendments made before any run
+
+All dated 2026-12-26. No Workbench query had been made, so none of them can have been chosen for its result. The question,
+the claim, the primary population's definition, every threshold and the release review are unchanged.
+
+| Change | Before | Now | Why |
+| --- | --- | --- | --- |
+| Transcript version | Only ENST00000263388.7 | .7 or .6 | All of Us's documentation of the annotation table shows example transcripts in the versions of GENCODE 27, which lists this one as .6. The first gate would then have failed for a reason that has nothing to do with the data |
+| Faulty samples | Not addressed | Left out everywhere | All of Us asks for it: CDR v9 Known Issue 8, seven participants |
+| Two matching tables | Gate failure | A setup stop; the investigator names the table | v9's annotation table was reissued on 2026-08-14, so two can be linked. Only its MANE name columns changed, and they are not used here |
+| Missing table | Gate failure, recorded as "cannot answer" | A setup stop | A table that is not linked says nothing about the question |
+
+**Why .6 is safe.** Compared on GRCh38 from the public GENCODE files:
+
+| GENCODE | Transcript | Protein | Coding segments | Coding bases |
+| --- | --- | --- | --- | --- |
+| 27 | ENST00000263388.6 | ENSP00000263388.1 | 33 | 6,963 |
+| 34 and 43 | ENST00000263388.7 | ENSP00000263388.1 | 33, at identical coordinates and phase | 6,963 |
+
+6,963 bases are the 2,321 residues of Q9UM47-1. The versions differ only outside the coding sequence, so every amino acid
+has the same number. The gate that compares each reference residue with the canonical protein still has to pass.
+
+**What is not known.** Which version v9 really carries: the documentation page may describe an earlier release. The run prints
+it. All of Us's pages (Variant Annotation Table; v9 Known Issues 7 and 8) were read through search excerpts, not in full. The name of the faulty-sample list was not found in public pages, so the investigator gives it from the v9 Data Dictionary.
+
+**How the listed participants are handled.** The list has to hold exactly seven different participant IDs, all present in this
+release. The two genomic tables are compared as released (gate 2), and then the seven are dropped from every table of people.
+Neither the IDs, nor whether any of them was a carrier, is printed or saved.
 
 ## Sign-off
 

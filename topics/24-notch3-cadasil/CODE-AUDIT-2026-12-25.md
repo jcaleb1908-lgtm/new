@@ -1,5 +1,8 @@
 # Code-only audit — 2026-12-25
 
+*Superseded in two points by protocol section 14 (2026-12-26): transcript version .6 is also accepted, and missing or
+ambiguous tables stop the setup instead of failing a gate.*
+
 No Workbench query or real-result review was performed. This is a pre-execution implementation audit against the
 existing protocol, not a new estimand, changed claim/floor, or analysis result.
 
