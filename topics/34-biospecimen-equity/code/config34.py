@@ -1,7 +1,7 @@
 """config34.py - every number and definition of PROTOCOL-34-2026-12-25.md, once. The section is in the comment.
 Change nothing here after the protocol is signed without an entry in AMENDMENTS-34."""
 
-VERSION = "T34-PROTOCOL-1.0-2026.12.25"
+VERSION = "T34-PROTOCOL-1.1-2026.12.26"
 CDR_EXPECTED = "C2025Q4R6"
 RELEASE = "C_V9_R3_aou_biospecimen"                # G1: this resource, exactly. Another release needs an amendment
 TABLE_NAME = "aou_sample_biospecimen"              # G1: this table, exactly
@@ -93,6 +93,9 @@ MIN_EPP, MAX_ABS_COEF, MAX_EMPTY_STRATA = 10, 10.0, 0.05
 # Section 14
 SMALL, ROUND, ROUND_REFERENCE = 20, 5, 100
 # No participant-derived prior counts belong in Git. Reviewer-supplied ledger stays in the Workbench.
-PRIOR_WINDOW = {}
-PRIOR_BEFORE = ()
-PRIOR_LISTED = None
+# One number per disease for each part, named after the columns of the feasibility cell's tables 7 and 10.
+PRIOR_PARTS = {"cohort": "table 7, cohort", "documented_available": "table 7, documented_available",
+               "no_inventory_record": "table 7, no_inventory_record", "before": "table 10, people_with_specimen_before_diagnosis",
+               "window": "table 10, people_in_the_1_to_5_year_window"}
+PRIOR = {}                                         # {part: {disease: count, or None where the earlier table hid it}}
+PRIOR_LISTED = None                                # everyone in the inventory

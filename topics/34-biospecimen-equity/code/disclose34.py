@@ -39,6 +39,41 @@ def near_prior(public, new, base=None):
     return public is not None and abs(int(public) - int(new)) <= K.SMALL + (base or K.ROUND)
 
 
+def read_ledger(ledger, diseases, parts):
+    """The reviewer's record of the earlier release, checked for completeness. Returns ({part: {disease: count or None}},
+    everyone listed, problems). A problem names the place, never a number. None: the earlier table did not show it."""
+    if not isinstance(ledger, dict):
+        return {}, None, ["no ledger supplied"]
+    bad = [] if ledger.get("reviewed") is True else ["reviewed is not True"]
+    bad += [f"unknown entry {str(k)[:40]}" for k in ledger if k not in {*parts, "reviewed", "listed"}]
+    def number(x, where):
+        if x == "not shown":
+            return None
+        if isinstance(x, bool) or not isinstance(x, (int, np.integer)) or x < 0:
+            bad.append(f"{where} is not filled in")
+        elif small(x):
+            bad.append(f"{where} is a count that must not be shown; enter 'not shown'")
+        return x if isinstance(x, (int, np.integer)) and not isinstance(x, bool) else None
+    out = {}
+    for p in parts:
+        d = ledger.get(p)
+        if not isinstance(d, dict) or set(d) != set(diseases):
+            bad.append(f"{p} needs exactly one entry per disease")
+            continue
+        out[p] = {k: number(d[k], f"{p}/{k}") for k in diseases}
+    listed = number(ledger.get("listed"), "listed")
+    if not bad:                                    # a swapped or mistyped entry breaks the order the counts must have
+        for k in diseases:
+            chain = [out[p][k] for p in ("cohort", "documented_available", "before", "window")]
+            chain = [x for x in chain if x is not None]
+            if chain != sorted(chain, reverse=True):
+                bad.append(f"{k}: the counts do not get smaller from cohort to window")
+            a, c, z = (out[p][k] for p in ("cohort", "documented_available", "no_inventory_record"))
+            if None not in (a, c, z) and z > a - c:
+                bad.append(f"{k}: cohort, available and no_inventory_record do not fit together")
+    return out, listed, bad
+
+
 def pct(k, n, digits=0):
     """A percentage, or a statement that it cannot be shown, when k or n-k is small."""
     k, n = int(k), int(n)

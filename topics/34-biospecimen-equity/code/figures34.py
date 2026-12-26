@@ -38,9 +38,11 @@ def _axes(ax):
 
 def cascade(folder):
     d = pd.read_csv(Path(folder) / "table_3.csv", dtype=str, keep_default_na=False)
-    cohorts = list(dict.fromkeys(d["cohort"]))
+    # A cohort whose size is withheld has no percentages to draw; its rows stay in the table.
+    cohorts = [c for c in dict.fromkeys(d["cohort"]) if pd.to_numeric(d.loc[d["cohort"].eq(c), "pct_of_cohort"], errors="coerce").notna().any()]
+    across = min(len(cohorts), 2)
     rows = -(-len(cohorts) // 2)
-    fig, axs = plt.subplots(rows, 2, figsize=(9, 2.5 * rows + 0.8), sharex=True, sharey=True, squeeze=False, facecolor=SURFACE)
+    fig, axs = plt.subplots(rows, across, figsize=(9 if across == 2 else 6.5, 2.5 * rows + 0.8), sharex=True, sharey=True, squeeze=False, facecolor=SURFACE)
     for ax, co in zip(axs.ravel(), cohorts):
         g = d[d["cohort"].eq(co)].reset_index(drop=True)
         v = pd.to_numeric(g["pct_of_cohort"], errors="coerce")
@@ -89,7 +91,7 @@ def representation(folder, verdict):
         labels.append("\n".join(textwrap.wrap(r.level, 48)))
         ci, rc = _ci(r.ci90), _ci(r.ratio_ci90)
         if ci is None:
-            a.text(0, p, f"estimate not shown: {r.verdict}", va="center", ha="center", fontsize=7.5, color=MUTED,
+            a.text(0, p, "estimate and verdict not shown", va="center", ha="center", fontsize=7.5, color=MUTED,
                    bbox={"fc": BAND, "ec": "none", "pad": 1.5}); continue
         # Hollow = a level the protocol does not judge.
         face = SURFACE if r.verdict == "not judged" else BLUE
