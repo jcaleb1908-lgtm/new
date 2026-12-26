@@ -2,7 +2,11 @@
 import numpy as np
 import pandas as pd
 
-DRAFT_VERSION = "V37-DRAFT-2026.12.25-v1.1"
+# The one definition of the version the investigator attests to. RUN_PM_IN_WORKBENCH.py cannot import this module
+# at the point where it refuses an unreviewed run - sys.path is not set up that early - so it repeats the string
+# literally, and tests/test_portfolio_runner_guard.py asserts the two still agree. Change this and the runner's
+# literal together, or the runner accepts a version the cell then rejects.
+DRAFT_VERSION = "V37-DRAFT-2026.12.26-v1.2"
 
 def reviewer_approved(control):
     """Explicit investigator attestation for guarded exploratory fit, not final release approval."""

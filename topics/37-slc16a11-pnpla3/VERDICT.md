@@ -48,11 +48,37 @@ textbook VIF to 4 decimal places; a rank-deficient design reports nothing; impos
 a new end-to-end scenario whose FLARE release makes local ancestry *identical* to the exposure — the design loses
 rank, both figures blank, the gate stops and nothing is fitted. All 16 suites pass.
 
-**`PROTOCOL.md` was deliberately not edited, and this is a decision for Jonathan.** Changing the draft's text would
-make it no longer `V37-DRAFT-2026.12.25-v1.1`, the exact string the runner requires and the one he would attest to
-having read — so amending it here would quietly break the thing the version string exists to protect. The
-consequence is that §5-6 now *understate* what the code enforces: they call the check outstanding when it is
-implemented, and they describe the planning figure as a ceiling when it is not one. Jonathan decides whether that
-warrants a v1.2 revision (which would also mean updating `RUN-GUIDE.md`, the runner constant and its guard test)
-before he attests. The code is strictly more conservative than the draft describes: the new gates can only stop a
-fit, never permit one.
+**`PROTOCOL.md` was initially left at v1.1 on purpose**, because changing its text makes it no longer the exact
+string the runner requires and the investigator attests to having read. Jonathan asked for the revision, so it is
+drafted below.
+
+## 2026-12-26 — protocol revision v1.2 drafted
+
+`V37-DRAFT-2026.12.26-v1.2` supersedes `V37-DRAFT-2026.12.25-v1.1`, and **it is a draft for Jonathan to read, not an
+approval.** Two changes, both in §5 and §6, both about precision rather than about what is being asked:
+
+1. §5 called the planning MDE a "ceiling/optimistic approximation". That is wrong and is corrected. It ignores the
+   covariates, which flatters it, but it also fixes N at eleven times the case count and exposure at 10%, which
+   understates a cohort whose exposure is commoner — so its error has no known sign. The synthetic fixtures put the
+   adjusted figure *below* it both times (1.232 against 1.304; 1.716 against 1.953). It is retained because it is
+   cheap and sensitive to case count, not because it is conservative.
+2. The adjusted-design precision check moves from outstanding to implemented, with its method, its two inherited
+   bounds and table 12a written into §5, and §6 changed to ask that its real values be verified rather than that the
+   check be built.
+
+The question, estimand, population, genotype rules, outcome and covariate definitions, model family, the six-row
+PLAN, the multiplicity correction, every existing floor and all of §7 are **unaltered**. No threshold was relaxed;
+the only numeric bound added is the 1.35 v1.1 had already adopted, now also applied to the real design. A reader of
+v1.1 need re-read only §5, §6 and the revision note.
+
+**The version string change has a consequence by design:** an attestation prepared against v1.1 is refused until it
+is re-entered as `V37-DRAFT-2026.12.26-v1.2`. That refusal is the mechanism working.
+
+Updated together, because the version is load-bearing in five places: `PROTOCOL.md` (header and revision note),
+`design37.DRAFT_VERSION`, the literal in `RUN_PM_IN_WORKBENCH.py`, `RUN-GUIDE.md` and `RUN-QUEUE-DEC25.md`. Drafting
+this exposed a latent fault worth naming: the runner repeats the version **literally**, because it refuses a run
+before `sys.path` reaches the topic's code and so cannot import `DRAFT_VERSION`. Bumping one and not the other would
+have produced a confusing half-refusal — the runner accepting the string, then `reviewer_approved` rejecting it and
+the fit silently skipped with every data gate passing. `tests/test_portfolio_runner_guard.py` now asserts that the
+runner's literal, `design37.DRAFT_VERSION`, the run guide and the protocol header all name the same version; the
+test was confirmed to fail when they are made to disagree and to pass when they agree. All 16 suites pass.
