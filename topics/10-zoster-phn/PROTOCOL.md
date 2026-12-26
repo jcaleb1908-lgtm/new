@@ -1,14 +1,15 @@
 # Protocol: recorded antiviral treatment near a first zoster code, by race and ethnicity
 
-Version **Z10-2026.12.25-v1.2**. Frozen by `code/PROTOCOL_LOCK.json`: the runner stops if this file or the code differs
+Version **Z10-2026.12.26-v1.3**. Frozen by `code/PROTOCOL_LOCK.json`: the runner stops if this file or the code differs
 from it. Every definition below is written as code in `code/z10_config.py`.
 
-Investigator approval (name, date): ______________________ (unsigned; the run cell also asks for the version string)
+Investigator approval: **not given in this file.** Record the name, date and version in a separate private note; writing here
+breaks the lock and stops the runner. The run cell also asks for the version string.
 
 ## 1. What is already known, and what was already seen
 
-- **This study is not blind.** A first cell ran on 2026-12-24 and its result is in `VERDICT.md`: Black and Hispanic
-  participants had recorded early treatment about 9 percent less often. That cell took each person's first antiviral
+- **This study is not blind.** A first cell ran on 2026-12-24 and its estimates for both co-primary contrasts were seen before
+  this protocol was written. They are not repeated here and must not be cited. That cell took each person's first antiviral
   *ever*, so anyone treated for herpes simplex years earlier counted as untreated. The definitions here were chosen to
   fix that error and from clinical guidance and prior studies, not from the size or direction of that result.
 - Prior studies point in different directions, so all tests are two-sided. See `literature/EXPECTED_RESULTS.md` and
@@ -129,6 +130,7 @@ All are checked before any comparison between groups. One failure stops the run 
 | Cohort kept after the site drug-capture rule | 70% or more |
 | Sites | 10 or more |
 | Antiviral starts per day (distinct person-days) in the window vs days -90 to -31 | 5 times or more |
+| Recorded treatment, whole cohort | 5% to 95% |
 | Cohort; each primary group | 1,000; 200 people with 50 treated and 50 untreated |
 | Smaller outcome group per model parameter | 10 or more |
 | Cost | under the cap in the run cell |
@@ -148,7 +150,8 @@ All are checked before any comparison between groups. One failure stops the run 
    Earlier releases are known; the numeric candidate is refused on missing, malformed or incomplete ledger. There is no
    never-released override. The ledger and its values never leave the Workbench. It masks and checks **all** tables, the text and the figures together, then
    writes `RELEASE_FOR_REVIEW/`. It refuses if a count of 1 to 20 shows, a hidden cell can be recovered, two counts
-   (including the totals already in `VERDICT.md`) subtract to 1 to 20, a sentence has a number no masked table holds, a
+   subtract to 1 to 20 (each new count against every other new count and every count in the ledger; two ledger counts are
+   not compared with each other, because both are already out), a sentence has a number no masked table holds, a
    date, identifier or path appears, or anything changed since the run. Counts are rounded up to the next 20.
 4. Jonathan reads that folder and decides whether anything leaves. Program rules on notice before publication apply.
 
@@ -171,7 +174,7 @@ episode; no chart review.
 |---|---|---|
 | 2026-12-25 | v1.0 written; replaces `V10_zoster_phn.py` | Yes, the 2026-12-24 estimate from the misclassified outcome (section 1). None from this protocol |
 | 2026-12-25 | v1.1 independent offline audit: incidence barrier for earlier unlisted source codes; exclude historical list dates from recent-use eligibility and post-death events; verify systemic form and consistent coverage-gate denominators; fixed groups and inference checks; separate release diagnostics and dependent suppression | No real analysis under v1.0 or v1.1; synthetic tests only |
-
 | 2026-12-25 | v1.2 integration/disclosure-only amendment: remove embedded earlier-release counts from code and fixtures; require a complete personally reviewed private prior-release ledger, retain cross-release comparisons and withholding, and refreeze with the integrated shared core | No real analysis under this version; no numeric release authorized |
+| 2026-12-26 | v1.3 release-gate and wording amendment. (1) Two earlier counts are no longer compared with each other, which had refused every release whose complete ledger held such a pair; new counts are still checked against all new and earlier ones, and withholding is unchanged. (2) A cohort emptied by the site rule now stops at its gate under pandas 3 instead of ending in an error. (3) The 5% to 95% treatment gate, already in the code since v1.0, is added to the table in section 7. (4) Outdated references, the earlier percentage and the approval line corrected. Question, cohort, outcome, models, analyses and thresholds unchanged | No real analysis under any version of this protocol; synthetic tests only |
 
 To amend: edit, add a line here, raise `VERSION`, run `python topics/10-zoster-phn/code/lock.py --write`, run the tests.
