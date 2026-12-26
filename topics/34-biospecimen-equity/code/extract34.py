@@ -291,7 +291,6 @@ def race_ethnicity(p):
 
 # ------------------------------------------------------------------------------------------------ everything, in gate order
 def run(max_gib=120, refresh=False, date_map=None, ehr_rx=r"^EHR site"):
-    GATES.clear()
     ok = C.bq_preflight()
     gate("G0", "BigQuery answers and the CDR is v9", ok and C.CFG["cdr"].split(".")[-1] == K.CDR_EXPECTED,
          f"CDR {C.CFG['cdr'].split('.')[-1] or 'not set'}, expected {K.CDR_EXPECTED}")
@@ -366,18 +365,31 @@ def run(max_gib=120, refresh=False, date_map=None, ehr_rx=r"^EHR site"):
          "unmapped: " + "; ".join(f"{k} {share(v)}" for k, v in unmapped.items()))
 
     # Keep EHR visit dates until the index-specific summaries are made in memory.
-    # Aggregate same-day records only in SQL; never use post-index visits for capture.
+    # Aggregate same-day records only in SQL; never use post-index visits for capture. Visit days are fetched only for people
+    # with a code of one of the five diseases, whatever the phenotype rule: all participants' visit days may not fit in memory.
+    # Everyone else is needed only as "has an EHR visit" (table 3b), one row per person.
     visit_sql = """SELECT v.person_id, v.visit_start_date AS visit_date, COUNT(DISTINCT v.visit_occurrence_id) AS n_visits
 FROM `{CDR}.visit_occurrence` v
 {SRC_JOIN}
 WHERE REGEXP_CONTAINS(COALESCE({SRC_EXPR}, ''), @ehr_rx) AND v.visit_start_date IS NOT NULL
+  AND v.person_id IN (
+    SELECT person_id FROM `{CDR}.condition_occurrence` WHERE condition_source_concept_id IN UNNEST(@ids)
+    UNION DISTINCT SELECT person_id FROM `{CDR}.observation` WHERE observation_source_concept_id IN UNNEST(@ids)
+    UNION DISTINCT SELECT person_id FROM `{CDR}.procedure_occurrence` WHERE procedure_source_concept_id IN UNNEST(@ids))
 GROUP BY 1,2"""
-    key = hashlib.sha256((visit_sql + ehr_rx).encode()).hexdigest()[:12]
-    vis = cached("visit_days_" + key, refresh, lambda: P.qn(P.with_src(visit_sql, "visit_occurrence", "v"),
-                                                 [C.S("ehr_rx", "STRING", ehr_rx)],
-                                                 "t34 EHR visits", max_gib=max_gib))
-    if not len(vis):
+    any_sql = """SELECT DISTINCT v.person_id
+FROM `{CDR}.visit_occurrence` v
+{SRC_JOIN}
+WHERE REGEXP_CONTAINS(COALESCE({SRC_EXPR}, ''), @ehr_rx) AND v.visit_start_date IS NOT NULL"""
+    key = hashlib.sha256((visit_sql + any_sql + ehr_rx).encode()).hexdigest()[:12]
+    everyone = cached("ehr_people_" + key, refresh, lambda: P.qn(P.with_src(any_sql, "visit_occurrence", "v"),
+                                                 [C.S("ehr_rx", "STRING", ehr_rx)], "t34 people with an EHR visit", max_gib=max_gib))
+    if not len(everyone):
         gate("G5", "EHR visits can be told from other sources", False, f"no visit has a src_id matching {ehr_rx}")
+    ids = sorted(int(i) for i in codes.loc[codes["set_key"].isin(list(K.DISEASES)), "concept_id"].unique())
+    vis = cached("visit_days_" + key, refresh, lambda: P.qn(P.with_src(visit_sql, "visit_occurrence", "v"),
+                                                 [C.S("ehr_rx", "STRING", ehr_rx), C.A("ids", "INT64", ids)],
+                                                 "t34 EHR visits", max_gib=max_gib))
     dx = cached("dx", refresh, lambda: diagnoses(codes, max_gib))
 
     per = per.assign(birth=pd.to_datetime(C.to_date(per["birth_datetime"])), race_ethnicity=race.values,
@@ -386,5 +398,5 @@ GROUP BY 1,2"""
     for v in K.QUESTIONS:
         per[v] = per["person_id"].map(ans[v]).fillna(K.NR)
     vis = vis.assign(visit_date=pd.to_datetime(C.to_date(vis["visit_date"])))
-    return {"persons": per, "bio": bio, "dx": dx, "visits": vis, "flags": flags, "flag_status": status, "codes": codes,
+    return {"persons": per, "bio": bio, "dx": dx, "visits": vis, "ehr_people": everyone["person_id"], "flags": flags, "flag_status": status, "codes": codes,
             "layout": cmap, "release": t.label}

@@ -413,6 +413,12 @@ def test_null_world():
     c = pd.read_csv(rev.parent / "INTERNAL_never_copy_out" / "t34_counts_INTERNAL.csv").query("variable == 'total' and cohort != 'All five, each person once'")
     ok("and hold the exact counts", c["P4"].sum() == truth["P4"].sum() and c["S0"].sum() == truth["S0"].sum())
     ok("the review holds no date and no p-value", not re.search(r"\bp[- ]?value|\b20\d\d-\d\d-\d\d\b", "\n".join(text.splitlines()[4:]), re.I))
+    coded = set(db.execute("SELECT person_id FROM condition_occurrence WHERE condition_source_concept_id BETWEEN 101 AND 110 UNION "
+                           "SELECT person_id FROM observation WHERE observation_source_concept_id BETWEEN 101 AND 110").df()["person_id"])
+    ehr = db.execute("SELECT COUNT(DISTINCT person_id) FROM visit_occurrence JOIN visit_occurrence_ext USING (visit_occurrence_id) WHERE src_id LIKE 'EHR site%'").fetchone()[0]
+    held = set(a.X["visits"]["person_id"])
+    ok("visit days are fetched only for people with a disease code, and the reference cascade still counts everyone with EHR",
+       held <= coded and len(held) < 0.8 * ehr and a.reference["S0"] == ehr, f"{len(held)} {len(coded)} {ehr} {a.reference['S0']}")
     # 2. The same data twice gives the same file, from the saved extraction.
     _, text2, _, log2 = launch(T, folder=TMP / "null", db=db)
     ok("a second run reuses the extraction and prints the same review", text2 == text and "reused, same definitions" in log2)
@@ -561,19 +567,110 @@ def test_release_gate():
     blocked(T, db, "a path in the text", "a path, project or address", ("analysis34.py", '"Counts rounded to the nearest 100."', '"Read from /home/jupyter/x."'))
 
 
-def test_earlier_release_and_crash():
-    T = world(n=9_000, seed=11, sick=0.45, mix=(0.4, 0.25, 0.2, 0.14, 0.01))
+def ledger_of(a, **change):
+    """An earlier release with every count well above the new ones, except where `change` says how many people above:
+    {part: {disease: people, or "not shown"}}."""
+    import config34 as K
+    ill = a.c["disease"].to_numpy()
+    led = {"reviewed": True, "listed": 9_999_999, "no_inventory_record": dict.fromkeys(K.DISEASES, 0)}
+    for part, stage, gap in (("cohort", "S0", 240), ("documented_available", "S3", 180), ("before", "P4", 60), ("window", "P4", 60)):
+        up = {k: change.get(part, {}).get(k, gap) for k in K.DISEASES}
+        led[part] = {k: x if isinstance(x, str) else int((a.m[stage] & (ill == k)).sum()) + x for k, x in up.items()}
+    return led
+
+
+def test_ledger():
+    """The earlier release: refused when incomplete, before anything is analysed."""
+    import copy
+    import config34 as K
+    import disclose34 as D
+    full = {"reviewed": True, "listed": 90_000, "cohort": dict.fromkeys(K.DISEASES, 900), "documented_available": dict.fromkeys(K.DISEASES, 700),
+            "no_inventory_record": dict.fromkeys(K.DISEASES, 100), "before": dict.fromkeys(K.DISEASES, 300), "window": dict.fromkeys(K.DISEASES, 100)}
+    read = lambda x: D.read_ledger(x, K.DISEASES, K.PRIOR_PARTS)[2]  # noqa: E731
+    ok("a complete ledger is accepted", read(full) == [])
+    def but(part, disease=None, value=None):
+        x = copy.deepcopy(full)
+        if disease is None:
+            x.pop(part)
+        else:
+            x[part][disease] = value
+        return x
+    ok("every missing part is refused", all(read(but(p)) for p in full), str([read(but(p)) for p in full]))
+    ok("so is one missing, empty, small or text count in any part", all(read(but(p, "ms", v)) for p in K.PRIOR_PARTS for v in (None, 7, "300", True, -1)))
+    ok("a count the earlier table hid is entered as such", read(but("no_inventory_record", "ms", "not shown")) == [])
+    ok("swapped or impossible counts are refused", read(but("window", "sle", 800)) and read(but("no_inventory_record", "sle", 400)))
+    ok("the old three-part ledger is refused", read({"reviewed": True, "window": full["window"], "before": [300], "listed": 1}))
+    ok("no refusal repeats a count", not any(re.search(r"\d", w) for p in K.PRIOR_PARTS for v in (None, 7, 12345) for w in read(but(p, "ms", v))))
+    T = world(n=2_500, seed=21)
     db = database(T)
-    a, _, _, _ = launch(T, db=db)
-    p4 = int(a.m["P4"].sum())
-    third = [p4 // 5] * 4 + [p4 - 4 * (p4 // 5) + 3]
-    ledger = {"reviewed": True, "window": dict(zip(("ms","parkinson","sle","alzheimer","pancreatic_ca"), third)),
-              "before": [9999999], "listed": 9999999}
-    b, text, rev, _ = launch(T, db=db, EARLIER_NEVER_LEFT=False, PRIOR_RELEASE_LEDGER=ledger)
-    ok("earlier numerical release checked against local-only reviewed ledger", b is None and "G10:" in text)
-    b, text, rev, _ = launch(T, db=db, EARLIER_NEVER_LEFT=False)
-    ok("unknown earlier egress blocks numerical release", b is None and "G10p" in text and "Table 3" not in text)
-    folder = TMP / "crash"
+    for name, kw in (("no ledger", {}), ("an unreviewed one", {"PRIOR_RELEASE_LEDGER": {**full, "reviewed": False}}),
+                     ("a partial one", {"PRIOR_RELEASE_LEDGER": but("cohort")})):
+        folder = TMP / f"ledger{len(DONE)}"
+        b, text, _, log = launch(T, folder=folder, db=db, EARLIER_NEVER_LEFT=False, **kw)
+        ok(f"{name} stops before any query", b is None and "STOPPED AT A GATE" in text and "G10p" in text and "G0a" in text and "rows in" not in log
+           and not list((folder / "topic34" / "INTERNAL_never_copy_out").iterdir()), text[:900])
+    b, text, _, _ = launch(T, db=db, EARLIER_NEVER_LEFT=False, GATES_ONLY=True)
+    ok("a gates-only check needs no ledger", "GATES ONLY" in text, text[:600])
+    ok("outside the offline suite nobody can declare that nothing ever left", 'settings.get("_TEST_CFG") and settings.get("EARLIER_NEVER_LEFT") is True'
+       in (CODE / "run34.py").read_text())
+
+
+def earlier():
+    """A world where all five diseases can be shown, its first run, and a way to run it again against an earlier release."""
+    T = world(n=9_000, seed=11, sick=0.45, mix=(0.3, 0.25, 0.2, 0.15, 0.1))
+    db = database(T)
+    a, base, rev, _ = launch(T, db=db)
+    ok("all five diseases can be shown when nothing was released before", len(a.who) == 5 and "S0" in a.shared and "S3" in a.shared, str(a.who))
+    return a, base, rev, lambda led, **kw: launch(T, db=db, EARLIER_NEVER_LEFT=False, PRIOR_RELEASE_LEDGER=led, **kw)
+
+
+def test_earlier_general_counts():
+    import config34 as K
+    a, base, first, go = earlier()
+    b, text, rev, _ = go(ledger_of(a))
+    ok("an earlier release far from the new one changes nothing", b is not None and list(b.who) == list(a.who) and b.shared == a.shared
+       and text.split("Table 2.")[1] == base.split("Table 2.")[1], text[:900])
+    for part, stage, more in (("cohort", "S0", {"documented_available": {"parkinson": "not shown"}}), ("documented_available", "S3", {})):
+        c, text, rev, _ = go(ledger_of(a, **{part: {"parkinson": 7}}, **more))
+        ok(f"an earlier {part} count 7 people away: {stage} is withheld for every disease and no disease is merged", c is not None
+           and stage not in c.shared and stage in c.pooled_stages and list(c.who) == list(a.who), text[:900])
+        t = table(rev, 3)
+        one = t[~t["cohort"].str.startswith("All five")]
+        ok("and the table prints it for the pooled cohort only", one.loc[one["stage"].eq(K.STAGES[stage]), "people"].eq("not shown apart").all()
+           and t.loc[t["cohort"].str.startswith("All five") & t["stage"].eq(K.STAGES[stage]), "people"].str.isdigit().all())
+        ok("no percentage gives the withheld cohort size back", stage != "S0" or one["pct_of_cohort"].eq("").all())
+        ok("the pooled tables are untouched", all(table(rev, k).equals(table(first, k)) for k in ("4", "5a", "5b", "6a", "6b", "12")))
+        x, y = table(first, 7), table(rev, 7)                      # with one stage fewer to protect, a hidden level may now be shown
+        shown = x["pct_of_denominator"].ne("estimate not shown")
+        ok("and every disease-by-disease estimate is still there, unchanged", len(x) == len(y) and x[shown].equals(y[shown]))
+
+
+def test_earlier_other_counts():
+    a, _, _, go = earlier()
+    led = ledger_of(a)                                             # listed in the cohort = cohort - no_inventory_record
+    s2 = int((a.m["S2"] & a.c["disease"].eq("ms").to_numpy()).sum())
+    led["no_inventory_record"]["ms"] = led["cohort"]["ms"] - s2 - 5
+    led["documented_available"]["ms"] = "not shown"
+    c, text, _, _ = go(led)
+    ok("the listed count is compared too", c is not None and "S3" not in c.shared and "S0" in c.shared, text[:900])
+    c, text, _, _ = go(ledger_of(a, window={"pancreatic_ca": 4}))
+    ok("a window count too close merges that disease", c is not None and "Pancreatic cancer" not in c.who and "Smaller cohorts, combined" in c.who, text[:900])
+    led = ledger_of(a)
+    d = {x: 300 * (1 if i % 2 else -1) for i, x in enumerate(list(led["cohort"])[:4])}
+    led["cohort"] = {x: int(a.c["disease"].eq(x).sum()) + d.get(x, 6) for x in led["cohort"]}
+    led["documented_available"] = dict.fromkeys(led["cohort"], "not shown")
+    led["before"] = led["window"] = dict.fromkeys(led["cohort"], "not shown")
+    c, text, rev, _ = go(led)
+    ok("a pooled count too close to the earlier sum stops the release", c is None and "G10:" in text and "too close to a count that is already public" in text
+       and "Table 3" not in text and [x.name for x in rev.iterdir()] == ["ALL_TABLES.txt"], text[:900])
+    c, text, _, _ = go(ledger_of(a, cohort={"parkinson": 7}, documented_available={"parkinson": "not shown"}), REPO=edited(("analysis34.py",
+        "        out = [p for p in parts if D.near_prior(self.prior(p, who, dz), n)]\n", "        out = []\n")))
+    ok("if the plan misses a close count, the final gate still finds it", c is None and "G10:" in text and "already public: Disease cohort, Parkinson" in text, text[:900])
+
+
+def test_crash():
+    T = world(n=9_000, seed=11, sick=0.45, mix=(0.4, 0.25, 0.2, 0.14, 0.01))
+    db, folder = database(T), TMP / "crash"
     try:
         launch(T, folder=folder, db=db, REPO=edited(("analysis34.py", "        enough = self.size_gate()\n", "        raise ValueError('person 5000001 has 3 rows')\n")))
         raised = False
