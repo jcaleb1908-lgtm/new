@@ -5,8 +5,15 @@ ancestry, resolves relatedness, builds the cohort, runs four prespecified gates,
 model ONLY if every gate passes. A failed gate skips the association automatically: there is no path through this
 cell in which a weak design is answered with an estimate.
 
-    REPO = "/home/jupyter/repos/new"; BUCKET = ""; OUT_DIR = "/home/jupyter"; CDR = ""; MAX_GIB = 120
-    STAGE = "topic"; TOPIC = "V36A_apoe_association"; NOTEBOOK = "v36a"; REFRESH = False
+Run it in topic 36's own workspace (aou-36-apoe-local-ancestry), from a fresh clone of reviewed main, with that
+workspace's own bucket or app directory - never another project's checkout, bucket or CDR. The full sequence,
+including what to verify before the cell, is topics/36-apoe-local-ancestry/RUN-GUIDE.md.
+
+    REPO = "/home/jupyter/repos/<fresh clone>"; BUCKET = "<this workspace's bucket>"; OUT_DIR = ""
+    CDR = ""; MAX_GIB = 120
+    STAGE = "topic"; TOPIC = "V36A_apoe_association"; NOTEBOOK = "<fresh name>"; REFRESH = False
+    V36_PROTOCOL_VERSION = ""        # Jonathan sets these two from PROTOCOL.md section 8; the runner stops
+    V36_INVESTIGATOR_REVIEWED = False   # before any query while they are unset.
     exec(open(f"{REPO}/RUN_PM_IN_WORKBENCH.py").read())
 
 Everything the run decides is in topics/36-apoe-local-ancestry/PROTOCOL.md, written before the data was seen. The
@@ -269,12 +276,12 @@ def run_cell(run_control):
                counts=[], note="No association was fitted, by design: a gate failed and this cell has no path "
                                "from a failed gate to an estimate.")
     if sensitivities is not None:
-        C.show("10", "Prespecified primary-contrast sensitivity analyses", sensitivities, counts=[],
+        C.show("9", "Prespecified primary-contrast sensitivity analyses", sensitivities, counts=[],
                note="Each sensitivity independently clears its endpoint, covariate, design and power checks; "
                     "small sample changes suppress the whole sensitivity. Effects are SD units in each analytic "
                     "sample. Relatedness-retained HC3 is descriptive, not kinship-adjusted; none changes primary.")
     gib = float(C.CFG.get("scan_gib", 0.0))
-    C.show("9", "What this run scanned, and what it decided", pd.DataFrame([{
+    C.show("10", "What this run scanned, and what it decided", pd.DataFrame([{
         "queries": int(C.CFG.get("scan_queries", 0)),
         "scanned_gib": round(gib, 2),
         "list_price_usd": round(gib / 1024.0 * TIB_USD, 2),

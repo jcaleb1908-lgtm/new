@@ -1,16 +1,22 @@
 """Synthetic-only main runner preflight. Old stages/IDs must stop before importing any Workbench helpers."""
 from pathlib import Path
+import contextlib
+import io
+import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC = (ROOT / "RUN_PM_IN_WORKBENCH.py").read_text()
+VERSION_36 = "V36-PROTOCOL-2026.12.25-v1.0"
 
 class Guard(unittest.TestCase):
-    def stop(self, **kw):
+    def stop(self, because="STOPPED", **kw):
         kw.setdefault("REPO", str(ROOT))
         with self.assertRaises(SystemExit) as err:
             exec(compile(SRC, "RUN_PM_IN_WORKBENCH.py", "exec"), kw)
         self.assertIn("STOPPED", str(err.exception))
+        self.assertIn(because, str(err.exception))
+        return str(err.exception)
     def test_retired(self):
         for stage, topic in [("probe",""), ("counts",""), ("extract",""), ("parked","01"),
                              ("topic","17"), ("topic","V25_ibd_delay"), ("topic","V23_penetrance_counts"),
@@ -22,6 +28,40 @@ class Guard(unittest.TestCase):
     def test_37_unreviewed(self):
         self.stop(STAGE="topic", TOPIC="V37_slc16a11_counts", NOTEBOOK="synthetic", OUT_DIR="/tmp",
                   V37_PROTOCOL_VERSION="bad", V37_INVESTIGATOR_REVIEWED=True)
+
+    def test_36_unreviewed(self):
+        """No query may be billed against an unsigned or mismatched topic-36 protocol."""
+        base = dict(STAGE="topic", TOPIC="V36A_apoe_association", NOTEBOOK="synthetic", OUT_DIR="/tmp")
+        why = "exact-version protocol attestation"
+        self.stop(why, **base)                                                       # neither value supplied
+        self.stop(why, **base, V36_PROTOCOL_VERSION=VERSION_36, V36_INVESTIGATOR_REVIEWED=False)
+        self.stop(why, **base, V36_INVESTIGATOR_REVIEWED=True)                        # affirmed, version missing
+        self.stop(why, **base, V36_PROTOCOL_VERSION="V36-PROTOCOL-2026.12.25-v0.9",
+                  V36_INVESTIGATOR_REVIEWED=True)                                    # an older version cannot pass
+        # A truthy value is not an affirmation: only the Boolean counts, so a stray string cannot sign the protocol.
+        self.stop(why, **base, V36_PROTOCOL_VERSION=VERSION_36, V36_INVESTIGATOR_REVIEWED="yes")
+
+    def test_36_attested_passes_this_gate(self):
+        """A gate that can never be satisfied is worse than none, so check the correct attestation gets through.
+
+        Outside the Workbench the run then fails for its own reasons - no `wb`, no CDR - which is not this gate.
+        """
+        kw = dict(REPO=str(ROOT), STAGE="topic", TOPIC="V36A_apoe_association", NOTEBOOK="synthetic",
+                  OUT_DIR=tempfile.mkdtemp(), V36_PROTOCOL_VERSION=VERSION_36, V36_INVESTIGATOR_REVIEWED=True)
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            try:
+                exec(compile(SRC, "RUN_PM_IN_WORKBENCH.py", "exec"), kw)
+                why = ""
+            except BaseException as exc:                       # noqa: BLE001 - any later failure is not this gate
+                why = str(exc)
+        self.assertNotIn("attestation", why)
+        self.assertNotIn("V36_PROTOCOL_VERSION", why)
+
+    def test_36_version_matches_the_protocol(self):
+        """The runner and PROTOCOL.md must name the same version, or the attestation gates on nothing."""
+        self.assertIn(VERSION_36, SRC)
+        self.assertIn(f"`{VERSION_36}`", (ROOT / "topics/36-apoe-local-ancestry/PROTOCOL.md").read_text())
+        self.assertIn(VERSION_36, (ROOT / "topics/36-apoe-local-ancestry/PROTOCOL.md").read_text())
 
 if __name__ == "__main__":
     unittest.main()

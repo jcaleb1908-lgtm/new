@@ -67,6 +67,10 @@ if not isinstance(NOTEBOOK, str) or not NOTEBOOK.strip():
     raise SystemExit("STOPPED: provide a fresh named NOTEBOOK for this topic's dedicated Workbench.")
 if not BUCKET and not OUT_DIR:
     raise SystemExit("STOPPED: supply this workspace's own authorized bucket or private app directory.")
+if TOPIC == "V36A_apoe_association" and (globals().get("V36_INVESTIGATOR_REVIEWED") is not True
+                                         or globals().get("V36_PROTOCOL_VERSION") != "V36-PROTOCOL-2026.12.25-v1.0"):
+    raise SystemExit("STOPPED: topic 36 needs Jonathan's exact-version protocol attestation; see "
+                     "topics/36-apoe-local-ancestry/PROTOCOL.md section 8. Nothing was queried.")
 if TOPIC == "V37_slc16a11_counts" and (globals().get("V37_INVESTIGATOR_REVIEWED") is not True
                                       or globals().get("V37_PROTOCOL_VERSION") != "V37-DRAFT-2026.12.25-v1.1"):
     raise SystemExit("STOPPED: topic 37 is an unapproved draft; exact-version personal review is required.")
