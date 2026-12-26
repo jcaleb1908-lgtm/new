@@ -464,7 +464,8 @@ def dense(release, haps):
 
 
 def cell(release, haps, swap=False, overlap=None, sufficient=False, ancestry="pc", related=True,
-         missing_genome=0, malformed_related=False, low_carrier_cases=False, reviewed=True):
+         missing_genome=0, malformed_related=False, low_carrier_cases=False, reviewed=True,
+         collinear_ancestry=False):
     """The V37 cell itself, against that release and a synthetic CDR. BigQuery is mocked; nothing here is real.
 
     `swap` writes the phased callset with each person's two haplotypes the other way round, which is the failure
@@ -554,7 +555,8 @@ def cell(release, haps, swap=False, overlap=None, sufficient=False, ancestry="pc
     ns = {"RUN_CONTROL": control, "CODE_HASH": "test", "__name__": "__main__"}
     with patch.object(P, "fit_poisson_pr", wraps=P.fit_poisson_pr) as fit:
         exec(compile(open(os.path.join(root, "V37_slc16a11_counts.py")).read(), "V37", "exec"), ns)
-        should_fit = reviewed and sufficient and related and not malformed_related and ancestry != "none" and not swap and overlap is None and not low_carrier_cases
+        should_fit = (reviewed and sufficient and related and not malformed_related and ancestry != "none"
+                      and not swap and overlap is None and not low_carrier_cases and not collinear_ancestry)
         assert bool(fit.call_count) == should_fit, "fit called despite a failed prerequisite or never called after GO"
     if not swap and overlap is None and missing_genome:
         d = ns["OUT"]["d"]
@@ -584,7 +586,10 @@ def cell(release, haps, swap=False, overlap=None, sufficient=False, ancestry="pc
         # And nowhere in any table does the exact overlap appear as a number.
         for f in got:
             body = open(os.path.join(tables, f)).read()
-            assert not re.search(rf"(?<![\d.]){len(overlap)}(?![\d.])", body), \
+            # A reference to another table ("table 12a") is a cross-reference, not a count, and the gate labels
+            # carry them. The exclusion is deliberately narrow - only a number directly preceded by "table " is
+            # let through - so a disclosed count in a column or in prose ("12 of 600") still fails here.
+            assert not re.search(rf"(?<!table )(?<![\d.]){len(overlap)}(?![\d.])", body), \
                 f"{f} contains the exact overlap {len(overlap)}"
         fifteen = pd.read_csv(os.path.join(tables, "V37_15.csv"))
         assert fifteen.iloc[-1]["verdict"] == "STOP", "a handful of shared people reached GO"
@@ -626,6 +631,18 @@ def cell(release, haps, swap=False, overlap=None, sufficient=False, ancestry="pc
     for g in integrity:
         assert fifteen.loc[g, "verdict"] == "pass", f"{g}: {fifteen.loc[g].to_dict()}"
     assert fifteen.loc[f"at least {1000:,} cases with an ancestry call", "verdict"] == ("pass" if sufficient else "STOP")
+    if collinear_ancestry:
+        # Either the design loses rank (no precision can be computed at all) or the inflation is reported and
+        # breaches the bound. Both are a STOP; which one happens depends on how exactly the two coincide.
+        twelve_a = pd.read_csv(os.path.join(tables, "V37_12a.csv")).iloc[0]
+        vif = pd.to_numeric(pd.Series([twelve_a["variance_inflation_from_adjustment"]]), errors="coerce").iloc[0]
+        assert str(twelve_a["design_is_full_rank"]) == "NO" or not (vif <= 10), \
+            f"an exposure identical to its ancestry term was reported as separable: {twelve_a.to_dict()}"
+        assert fifteen.loc["exposure separable from the adjustment set, VIF at most 10 (table 12a)",
+                           "verdict"] == "STOP"
+        assert fifteen.iloc[-1]["verdict"] == "STOP"
+        assert ns["OUT"].get("fitted") is None, "a model was fitted on a design whose exposure is its covariate"
+        return
     if low_carrier_cases:
         assert fifteen.loc["at least 50 liver cases with the risk haplotype", "verdict"] == "STOP"
         assert fifteen.iloc[-1]["verdict"] == "STOP"
@@ -793,6 +810,17 @@ def main():
         cell(big, big_haps, sufficient=True, ancestry="none")
         cell(big, big_haps, sufficient=True, related=False)
         cell(big, big_haps, sufficient=True, malformed_related=True)
+        # A release whose local ancestry IS the exposure. Every risk haplotype already sits on amr in this panel,
+        # so taking amr away from every other haplotype makes the local-ancestry count equal the risk dosage. That
+        # is this design's real hazard - a haplotype that arose on one background, adjusted for that background -
+        # and on real data it is a matter of degree rather than an identity. The ancestry has to be written into
+        # the FLARE fixture itself: the phased callset carries genotypes only, so rewriting the panel inside the
+        # cell changed nothing and the gate passed a design whose exposure was its own covariate.
+        coll_haps = [(k, g, (a if k == "five_snp" else (2 if a == 1 else a))) for k, g, a in big_haps]
+        coll = os.path.join(tempfile.mkdtemp(prefix="flare37_coll_"), "local_ancestry_inference", "v9")
+        os.makedirs(coll)
+        write_fixture(coll, coll_haps, F.SLC16A11)
+        cell(coll, coll_haps, sufficient=True, collinear_ancestry=True)
     finally:
         SAMPLES[:] = original
     print(f"topic 37 reader: {len(scan)} records, {len(SAMPLES)} samples, "

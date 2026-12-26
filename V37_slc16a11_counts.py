@@ -46,6 +46,18 @@ MG = globals().get("RUN_CONTROL", {}).get("max_gib", 120)
 MIN_CARRIER_CASES = 50
 MIN_CASES = 1000          # documented liver-disease cases with an ancestry call, below which there is no study
 MIN_EVENTS_PER_PARAM = 5  # M13: events per fitted parameter, below which nothing is fitted
+# The adjusted-design precision check PROTOCOL.md s5 requires before any confirmatory reading of a fit. The bound
+# is the SAME 1.35 the planning gate already uses: the protocol agreed that figure as the smallest effect worth
+# calling detectable, and this applies it to the design that will actually be fitted instead of to a hypothetical
+# one with ten controls per case and 10% exposure. The bound is inherited rather than chosen here, so no threshold
+# was picked with a result in view.
+#
+# Note what the synthetic runs showed about the two numbers (2026-12-26): the adjusted figure came out BELOW the
+# planning one on both fixtures (1.232 against 1.304, and 1.716 against 1.953). The planning formula is not simply
+# optimistic - it answers a question about a different, hypothetical study, so its error has no known sign, and
+# neither gate substitutes for the other. Both are required.
+MAX_DETECTABLE_PR_ADJUSTED = 1.35
+MAX_VARIANCE_INFLATION = 10.0   # conventional severe-collinearity cut; the exposure's VIF against the adjustment set
 FOUND, OUT = {}, {}
 
 # ------------------------------------------------------------------- the prespecified analysis plan
@@ -752,6 +764,44 @@ def p_conditional():
                note="Exploratory, and the reason this topic needed local ancestry rather than global: the ancestry "
                     "here is of the same chromosome as the risk allele, read from the same FLARE record, so it "
                     "cannot be out of phase with it. Carriers of two risk haplotypes are counted under the first.")
+
+    # What the ADJUSTED design can reach, from the design that will actually be fitted. Printed here, above the
+    # gates in table 15 that read it, for the same reason table 6a sits above its gate: a reader has to be able to
+    # see the number that decided a STOP. Nothing here is a fitted effect - the variance uses the outcome's
+    # marginal rate under the null, so it cannot move with the association being estimated.
+    a = OUT.get("a")
+    prec = {"detectable_pr": float("nan"), "variance_inflation": float("nan"), "full_rank": False,
+            "rank": 0, "terms": 0}
+    # Computed once, here, and read by the gates in part 7, so the table and the gate cannot disagree about it.
+    n_cases = int(a["liver"].sum()) if a is not None and not a.empty else 0
+    OUT["mde_planning"] = G.mde_odds_ratio(n_cases * 11, 1 / 11, 0.10) if n_cases >= 10 else float("nan")
+    if a is not None and not a.empty:
+        anc_p, _ = ancestry_terms(a)
+        nn_p = [c for c in ["age", "pnpla3"] + anc_p + D37.gender_design_terms(a) if a[c].nunique() > 1]
+        dsn, _ = C.design(a, ["five_snp"], numeric=nn_p, outcome=a["liver"])
+        prec = G.adjusted_design_precision(dsn, "five_snp", float(a["liver"].mean()))
+    OUT["precision"] = prec
+    C.show("12a", "What the adjusted design can detect, and what the adjustment costs", pd.DataFrame([{
+        "terms_in_the_model": prec.get("terms", 0),
+        "design_is_full_rank": "yes" if prec.get("full_rank") else "NO",
+        "detectable_PR_adjusted": prec.get("detectable_pr", float("nan")),
+        "detectable_PR_planning_only": OUT.get("mde_planning", float("nan")),
+        "variance_inflation_from_adjustment": prec.get("variance_inflation", float("nan")),
+        "exposed_participants": int(a["five_snp"].ge(1).sum()) if a is not None and not a.empty else 0}]),
+        counts=["exposed_participants"],
+        note="`detectable_PR_adjusted` is the smallest prevalence ratio this design could find at 80% power and "
+             "nominal 95%, computed from the real design matrix with the outcome's marginal rate - not from the "
+             "estimated association, which is why it can gate a fit without being moved by one. "
+             "`detectable_PR_planning_only` is the older approximation. It is shown only for comparison, and it is "
+             "NOT a bound in either direction: it ignores the covariates this question exists to adjust for, which "
+             "flatters it, but it also fixes N at eleven times the case count and exposure at 10%, which on a cohort "
+             "with commoner exposure understates what the study can do. Either error can dominate, so the planning "
+             "figure can sit on either side of the honest one and no reading of it is safe. That is the reason this "
+             "row exists, rather than merely that the old number was optimistic. "
+             "`variance_inflation_from_adjustment` is the exposure's "
+             "VIF against the adjustment set: a risk haplotype whose frequency tracks local ancestry is partly "
+             f"explained by the ancestry terms, and above {MAX_VARIANCE_INFLATION:g} the two cannot be separated in "
+             "this population. Both are prespecified gates in table 15 and neither may be relaxed after it is read.")
 C.part("6 the conditional counts", p_conditional)
 
 
@@ -761,7 +811,12 @@ def prefit_gates():
     counted = a is not None and not a.empty
     cases = int(a["liver"].sum()) if counted else 0
     carriers = int(a.loc[a["five_snp"].ge(1), "liver"].sum()) if counted else 0
-    mde = G.mde_odds_ratio(cases * 11, 1 / 11, 0.10) if cases >= 10 else np.nan
+    # Part 6 computed and printed both of these in table 12a; read them rather than repeat the formulae. The
+    # fallback keeps this function callable on its own, which the tests rely on.
+    prec = OUT.get("precision") or {}
+    mde = OUT.get("mde_planning")
+    if mde is None:
+        mde = G.mde_odds_ratio(cases * 11, 1 / 11, 0.10) if cases >= 10 else np.nan
     phased = OUT.get("phased") or {}
     snps_p = phased.get("SLC16A11") or {}
     snps_22 = phased.get("PNPLA3") or {}
@@ -799,6 +854,14 @@ def prefit_gates():
         ("smallest detectable conditional odds ratio at most 1.35", bool(np.isfinite(mde) and mde <= 1.35),
          "prespecified planning approximation"),
         ("primary exposure and events per parameter adequate", enough_params, "actual analytical cohort only"),
+        (f"adjusted design detects a PR of {MAX_DETECTABLE_PR_ADJUSTED} or smaller (table 12a)",
+         bool(np.isfinite(prec.get("detectable_pr", np.nan))
+              and prec["detectable_pr"] <= MAX_DETECTABLE_PR_ADJUSTED),
+         "real design matrix, not the planning approximation"),
+        (f"exposure separable from the adjustment set, VIF at most {MAX_VARIANCE_INFLATION:g} (table 12a)",
+         bool(np.isfinite(prec.get("variance_inflation", np.nan))
+              and prec["variance_inflation"] <= MAX_VARIANCE_INFLATION),
+         "haplotype frequency tracks local ancestry; an inseparable pair is a stop"),
     ]
 
 
