@@ -382,7 +382,8 @@ def near(ev, idx, lo, hi):
 
 def alive_events(events, f):
     """A dated event after a recorded death cannot be a treatment or observed PHN event."""
-    death = events["person_id"].map(f["death"])
+    # reindex, not map: pandas 3 cannot map through a cohort that a gate is about to find empty.
+    death = pd.Series(f["death"].reindex(events["person_id"]).values, index=events.index)
     return events.loc[death.isna() | events["d"].le(death)]
 
 
@@ -955,12 +956,15 @@ def check_tables(tables, exact, specs=None):
                     shown.add((int(x), int(float(v)), 19))
     # Across tables, earlier public totals included: subtract every shown count from every other one. A reader knows
     # each count only to within its rounding; if that is still enough to place the difference inside 1 to 20, refuse.
-    released = sorted(shown | {(p, p, 0) for p in PRIOR_PUBLIC})
+    # Two earlier counts are not compared with each other: both are already out, so this release adds nothing to that
+    # difference, and refusing on it would make a complete ledger impossible to use. Every pair with a new count is.
+    released = sorted({(*s, 1) for s in shown} | {(p, p, 0, 0) for p in PRIOR_PUBLIC})
     if released:
         a = np.array(released)
+        new = (a[:, None, 3] + a[None, :, 3]) > 0
         hi = a[:, None, 1] - (a[None, :, 1] - a[None, :, 2])                   # largest possible difference
         lo = (a[:, None, 1] - a[:, None, 2]) - a[None, :, 1]                   # smallest possible difference
-        if ((lo >= 1) & (hi <= 20)).any():
+        if (new & (lo >= 1) & (hi <= 20)).any():
             bad.append("across tables: two counts can be subtracted to give a group of 1 to 20")
     return sorted(set(bad))
 

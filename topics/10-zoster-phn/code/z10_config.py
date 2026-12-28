@@ -3,7 +3,7 @@
 PROTOCOL.md says the same things in words. Change a value here only through the amendment log in PROTOCOL.md, and
 bump VERSION: it is printed under every table. Nothing in this file queries anything.
 """
-VERSION = "Z10-2026.12.25-v1.2"
+VERSION = "Z10-2026.12.26-v1.3"
 CDR_EXPECTED = "C2025Q4R6"            # v9 Controlled Tier
 CDR_CUTOFF = "2025-01-01"
 ICD10_START = "2015-10-01"

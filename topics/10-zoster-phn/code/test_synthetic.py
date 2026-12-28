@@ -342,6 +342,19 @@ GROUP = "run"
 
 
 @test
+def full_release_passes_when_the_ledger_holds_close_pairs():
+    """The finished run is released again with a ledger of earlier counts 8 to 32 apart: it passes and prints none of them."""
+    shutil.copytree(TMP / "main", TMP / "close_pairs")
+    prior = [900000, 900012, 900032, 900040, 901000]
+    ledger = TMP / "close_pairs_INTERNAL.json"
+    ledger.write_text(json.dumps(reviewed_ledger(prior)))
+    res, out = cell(W, "close_pairs", MODE="release", PRIOR_RELEASE_LEDGER=str(ledger))
+    text = Path(res["file"]).read_text()
+    assert "RELEASE CHECK: PASS" in out and blocks(text).keys() == TAB.keys()
+    assert not any(str(p) in text or str(p) in out for p in prior), "a ledger value was printed"
+
+
+@test
 def one_run_only_and_a_stated_rerun_repeats_it():
     """A second run is refused. With a stated reason it uses the cache, asks only the three catalogue queries, and gives
     the same tables; the reason is printed in table 1."""
@@ -597,6 +610,29 @@ def release_refuses_every_planted_leak():
 
 
 @test
+def earlier_counts_are_compared_with_new_ones_only():
+    """Two earlier counts 1 to 20 apart do not block a release; a new count 1 to 20 from an earlier or new one still does."""
+    def bad(prior, new):
+        old, Z.PRIOR_PUBLIC = Z.PRIOR_PUBLIC, Z._prior_counts(reviewed_ledger(prior))
+        try:
+            d = pd.DataFrame({"people": [n if n % 20 == 0 else n + 20 - n % 20 for n in new]})
+            return Z.check_tables({"1": (d, ["people"])}, {"1": pd.DataFrame({"people": new})})
+        finally:
+            Z.PRIOR_PUBLIC = old
+    leak = ["across tables: two counts can be subtracted to give a group of 1 to 20"]
+    for prior in ([900000, 900012], [900000, 900020], [900000, 900001, 900019, 900040]):
+        assert bad(prior, [5000]) == [], prior
+    for prior in ([500, 900000], [500, 512, 900000]):                      # 510 people, shown as 520, against 500
+        assert bad(prior, [510]) == leak, prior
+    assert Z.up20(5000) == 5000
+    old, Z.PRIOR_PUBLIC = Z.PRIOR_PUBLIC, (4950, 4962)
+    try:
+        assert Z.up20(5000) == "withheld", "withholding near an earlier count must not change"
+    finally:
+        Z.PRIOR_PUBLIC = old
+
+
+@test
 def release_refuses_dependent_estimate_and_hidden_denominator():
     """A masked count must not keep a dependent estimate; Table 1 must also mask percentages over a hidden header."""
     spec = {"tid": "4", "kind": "table", "counts": ["people"], "partitions": [], "group_cols": None,
@@ -616,7 +652,7 @@ def release_refuses_dependent_estimate_and_hidden_denominator():
                               "pct All": [100.0, 40.0]})
         d, c = Z._masked(spec, exact)
         assert list(d["pct All"]) == ["", ""], d.to_dict()
-        d.loc[1, "pct All"] = 40.0
+        d["pct All"] = ["", 40.0]                 # a whole column: pandas 3 refuses a number inside a text column
         assert any("hidden denominator" in x for x in Z.check_tables({"10": (d, c)}, {"10": exact}, [spec]))
     finally:
         Z.PRIOR_PUBLIC = old
