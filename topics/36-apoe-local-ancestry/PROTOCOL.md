@@ -6,6 +6,9 @@ Written 2026-12-25, before any association was fitted and before the analytic sa
 threshold below is a constant in `code/apoe36.py`, so a diff shows any change to it. Nothing here may be changed in
 response to a result. A gate that fails means HOLD or DROP, never a looser gate.
 
+Protocol version **`V36-PROTOCOL-2026.12.25-v1.0`**. The runner refuses to start topic 36 until Jonathan supplies this exact string and
+affirms his own review of it (section 9), so no query is billed against an unsigned protocol.
+
 CDR v9 `C2025Q4R6`, Controlled Tier. Code-only until Jonathan runs it; no estimate in this file comes from data.
 
 ---
@@ -122,7 +125,20 @@ robustness, and a disagreement is reported as such rather than resolved in favou
 - Scan size and its list-price cost are printed in the run's own table. The bill belongs in the output, not in a
   log line a notebook restart discards.
 
-## 8. What is still outside this protocol
+## 8. Investigator attestation
+
+The run does not start until Jonathan sets both of these in the notebook cell, and the runner stops before any
+query if either is missing or does not match:
+
+    V36_PROTOCOL_VERSION = "V36-PROTOCOL-2026.12.25-v1.0"
+    V36_INVESTIGATOR_REVIEWED = True
+
+They are deliberately absent from the run guide's cell. Setting them is Jonathan's statement that he has read this
+exact version and approves its question, estimand, thresholds and cost limit. They are not a release affirmation:
+egress is reviewed separately, after the run, under section 7 and the repository's release rule. Amending the
+protocol means a new version string here, which invalidates the old attestation by construction.
+
+## 9. What is still outside this protocol
 
 - **`aux/phasing/` has not been read.** The protocol requires orientation to be corroborated across flanking
   markers, which is a check on the two files agreeing, not a proof that the phasing itself is correct.
