@@ -6,8 +6,9 @@ It asks one question: of the people who carry a cysteine-altering NOTCH3 variant
 cerebrovascular or small-vessel record, with at least a year of observation after CADASIL got its own code, how many
 have CADASIL recorded? PROTOCOL-NOTCH3-2026-12-25.md is the design; nothing here may differ from it.
 
-Four gates run in order and the first failure ends the run with its reason. Nothing is estimated before all four
-pass. Then two phases. ANALYSIS works with complete numbers and keeps them in internal_unmasked/, which never leaves.
+First a free check of the setup: which tables, and the list of participants to leave out. A setup problem stops the
+cell before the paid scan and is not a result. Then four gates run in order and the first failure ends the run with its
+reason. Nothing is estimated before all four pass. Then two phases. ANALYSIS works with complete numbers and keeps them in internal_unmasked/, which never leaves.
 RELEASE renders the masked tables, figure and sentence into a holding folder, reviews them together, and only if
 nothing is wrong copies them to release/. If the review fails, release/ stays empty.
 """
@@ -15,6 +16,7 @@ import contextlib
 import hashlib
 import io
 import json
+import os
 import re
 import shutil
 import sys
@@ -43,11 +45,17 @@ BUCKET = globals().get("BUCKET", "ruti_runs")
 OUT_DIR = globals().get("OUT_DIR", "")                              # only for a workspace with no bucket of its own
 MAX_GIB = globals().get("MAX_GIB", 600)       # refused above this, per query. 600 GiB is about USD 3.70 at list price
 
+# Where the list of faulty samples is: CDR v9 Known Issue 8, named in the v9 Data Dictionary. A table ("dataset.table")
+# or a file ("gs://..." or a path). Required. The two table settings are needed only when more than one table matches.
+EXCLUDE = str(globals().get("EXCLUDE", "")).strip()
+ANNOTATION_TABLE = str(globals().get("ANNOTATION_TABLE", "")).strip()
+LINKAGE_TABLE = str(globals().get("LINKAGE_TABLE", "")).strip()
+
 # Say True only if no topic 24 output from an earlier run was ever copied out of the Workbench.
 EARLIER_NEVER_LEFT = bool(globals().get("EARLIER_NEVER_LEFT", False))
 
-# ---------------------------------------------------------------- the design, fixed 2026-12-25 before any count
-VERSION = "NOTCH3-RECOGNITION-2026.12.25"
+# ---------------------------------------------------------------- the design, fixed 2026-12-25, amended 2026-12-26, before any count
+VERSION = "NOTCH3-RECOGNITION-2026.12.26"
 ERA = "2018-10-01"                 # ICD-10-CM I67.850 took effect with FY2019
 CUTOFF = P.CDR_CUTOFF              # v9 data end
 MIN_OBS_DAYS = 365
@@ -81,6 +89,10 @@ STD_INTENT = {
 
 class Stop(Exception):
     """A gate that did not pass. Carries the decision and one plain sentence, never a count of 1-20."""
+
+
+class Setup(Exception):
+    """Something to fix in the workspace or the cell before the run. Never a result, and never a reason to drop."""
 
 
 CONCEPT_SQL = """SELECT concept_id, concept_name, vocabulary_id, concept_code, standard_concept
@@ -136,26 +148,104 @@ def ask(sql, prms, label):
     return P.qn(sql, prms, label, max_gib=MAX_GIB)
 
 
+# ------------------------------------------------------------------------------- the setup, before anything is paid
+def pick(found, choice, setting, what):
+    """The one table to use. Several matches are never resolved by guessing."""
+    found = {t.fq.strip("`"): t for t in found}
+    names = sorted(found)
+    if choice:
+        want = choice.replace("`", "").split(".")
+        found = {k: t for k, t in found.items() if k.split(".")[-len(want):] == want}
+    if len(found) == 1:
+        return next(iter(found.values()))
+    if not names:
+        raise Setup(f"no {what} is linked to this workspace. Add it under Resources")
+    raise Setup(f"{'no' if choice and not found else 'more than one'} {what} matches. Set {setting} to one of: "
+                + ", ".join(names))
+
+
+def annotation_table():
+    t = pick([t for t in W.find(r"((?<![a-z])vat(?![a-z])|variant_?annotation|annotation_table)")
+              if t.col(r"^gene_?symbol$") and t.col(r"^transcript$", r"^transcript_?id$", r"^feature$")
+              and t.col(r"^aa_?change$", r"protein_?change|hgvsp") and t.col(r"^vid$", r"^variant_?id$")],
+             ANNOTATION_TABLE, "ANNOTATION_TABLE", "table with gene, transcript, protein change and variant ID")
+    if not (t.col(r"consequence") and t.col(r"^gvs_all_sc$", r"all_sc$")):
+        raise Setup("the annotation table has no consequence or no participant-count column")
+    return t
+
+
+def linkage_table():
+    return pick([t for t in W.find(r"variant_?to_?person|person_?variant") if t.col(r"^vid$", r"variant_?id")
+                 and t.col(r"person_?ids?$")], LINKAGE_TABLE, "LINKAGE_TABLE", "variant-to-person table")
+
+
+def excluded_people():
+    """The participants All of Us says to remove. The list is checked and used, never printed or saved."""
+    if not EXCLUDE:
+        raise Setup("EXCLUDE is not set. Give the table or file that lists the samples in CDR v9 Known Issue 8; the v9 "
+                    "Data Dictionary names it")
+    try:
+        if EXCLUDE.startswith("gs://"):
+            proj = os.environ.get("GOOGLE_CLOUD_PROJECT") or os.environ.get("GOOGLE_PROJECT")
+            values = N.parse_ids(W._run(["gcloud", "storage", "cat", "--range=0-100000", EXCLUDE]
+                                        + ([f"--billing-project={proj}"] if proj else [])))
+        elif "/" in EXCLUDE:
+            with open(Path(EXCLUDE).expanduser(), encoding="utf-8") as f:
+                values = N.parse_ids(f.read(100_000))
+        else:
+            name = re.escape(EXCLUDE.replace("`", "").split(".")[-1])
+            t = pick(W.find(rf"\|{name}$"), EXCLUDE, "EXCLUDE", "table of that name")
+            col = t.col(N.ID_COLUMN)
+            if not col:
+                raise Setup("the EXCLUDE table has no participant ID column")
+            values = ask(f"SELECT DISTINCT CAST({col} AS STRING) AS listed FROM {t.fq} LIMIT 1000", [],
+                         "samples to leave out")["listed"]
+    except Setup:
+        raise
+    except Exception as exc:
+        raise Setup(f"the EXCLUDE list could not be read ({type(exc).__name__})")
+    ids = N.faulty_ids(values)
+    if ids is None:
+        raise Setup("the EXCLUDE list does not hold exactly the number of participant IDs that Known Issue 8 describes")
+    here = ask("SELECT COUNT(DISTINCT person_id) AS n FROM `{CDR}.person` WHERE person_id IN UNNEST(@ids)",
+               [C.A("ids", "INT64", ids)], "the samples to leave out are in this release")
+    if int(here["n"].iloc[0]) != len(ids):
+        raise Setup("the EXCLUDE list holds IDs that are not in this release, so it is probably another list")
+    return pd.Index(ids)
+
+
+def prepare():
+    """Free apart from two very small queries. Every problem is reported at once, so one more visit fixes them all."""
+    wrong = []
+    for key, fn in (("annotation", annotation_table), ("linkage", linkage_table), ("excluded", excluded_people)):
+        try:
+            G[key] = fn()
+        except Setup as s:
+            wrong.append(str(s))
+        except Exception as exc:
+            wrong.append(f"the workspace's tables could not be listed ({type(exc).__name__})")
+    if wrong:
+        raise SystemExit("STOPPED in the setup, before the paid scan. This is not a result. To fix:\n  - "
+                         + "\n  - ".join(dict.fromkeys(wrong)))
+    check("0 setup", "one annotation table and one variant-to-person table", True)
+    check("0 setup", "the samples in CDR v9 Known Issue 8 are left out of every step", True)
+
+
+def keep(d):
+    """Drop the listed participants. Used on every table of people, so they are in no numerator and no denominator."""
+    return d.loc[~d["person_id"].isin(G["excluded"])]
+
+
 # ----------------------------------------------------------------------------------------- gate 1: the transcript
 def gate_transcript():
-    """The annotation table must carry the exact MANE transcript, and its residues must be the canonical protein's."""
+    """The annotation table must carry an accepted version of the MANE transcript, and its residues must be the canonical protein's."""
     seq, dom = N.load_reference()
     G.update(seq=seq, dom=dom)
-    ann = [t for t in W.find(r"((?<![a-z])vat(?![a-z])|variant_?annotation|annotation_table)")
-           if t.col(r"^gene_?symbol$") and t.col(r"^transcript$", r"^transcript_?id$", r"^feature$")
-           and t.col(r"^aa_?change$", r"protein_?change|hgvsp") and t.col(r"^vid$", r"^variant_?id$")]
-    ann = list({t.fq: t for t in ann}.values())
-    if not check("1 transcript", "annotation table with gene, transcript, protein change and variant ID", bool(ann)):
-        raise Stop("STOP: no loaded table annotates variants by transcript")
-    if not check("1 transcript", "one unambiguous annotation table", len(ann) == 1):
-        raise Stop("STOP: several annotation tables match; the release cannot be identified uniquely")
-    t = ann[0]
+    t = G["annotation"]
     c = dict(vid=t.col(r"^vid$", r"^variant_?id$"), gene=t.col(r"^gene_?symbol$"),
              tx=t.col(r"^transcript$", r"^transcript_?id$", r"^feature$"),
              protein=t.col(r"^aa_?change$", r"protein_?change|hgvsp"), cons=t.col(r"^consequence$", r"consequence"),
              n=t.col(r"^gvs_all_sc$", r"all_sc$"))
-    if not check("1 transcript", "consequence and carrier-count columns", bool(c["cons"] and c["n"])):
-        raise Stop("STOP: the annotation table has no consequence or no participant-count column")
 
     def text(k):
         ty = str(t["columns"][c[k]])
@@ -170,11 +260,11 @@ def gate_transcript():
             [C.S("gene", "STRING", N.GENE)], "NOTCH3 on the MANE transcript")
     v["status"] = v["tx"].map(N.transcript_status)
     seen = ", ".join(sorted(set(v["tx"].astype(str)))) or "none"
-    v = v.loc[v["status"].eq("exact")]  # unversioned/another version cannot establish exact MANE identity
-    if not check("1 transcript", "exact MANE Select transcript ENST00000263388.7 / NM_000435.3", len(v) > 0,
+    v = v.loc[v["status"].eq("accepted")]       # no version, or another one, does not establish the numbering
+    if not check("1 transcript", "transcript ENST00000263388.7 or .6 (same coding sequence), or NM_000435.3", len(v) > 0,
                  f"found: {seen}"):
-        raise Stop("STOP: the annotation table does not carry the exact MANE transcript of NOTCH3")
-    # Keep both exact MANE aliases: one source may omit an otherwise valid
+        raise Stop("STOP: the annotation table does not carry an accepted version of the MANE transcript of NOTCH3")
+    # Keep every accepted alias: one source may omit an otherwise valid
     # variant. curate() reconciles biologically identical annotations and
     # refuses contradictions; no variant is counted twice.
     vid_fields = v["vid"].astype(str).str.extract(r"^(?:chr)?19-([1-9][0-9]*)-([ACGT]+)-([ACGT]+)$")
@@ -214,14 +304,7 @@ def gate_linkage():
     """Carriers must be readable person by person, and agree with the counts the annotation table itself lists."""
     cur, listed = G["cur"], G["listed"]
     want = cur.loc[cur["class"].isin([N.EXPOSURE, N.LINKER])].copy()
-    per = [t for t in W.find(r"variant_?to_?person|person_?variant") if t.col(r"^vid$", r"variant_?id")
-           and t.col(r"person_?ids?$")]
-    per = list({t.fq: t for t in per}.values())
-    if not check("2 linkage", "variant-to-person table", bool(per)):
-        raise Stop("STOP: no table links variants to people")
-    if not check("2 linkage", "one unambiguous participant-linkage table", len(per) == 1):
-        raise Stop("STOP: several linkage tables match; the release cannot be identified uniquely")
-    t = per[0]
+    t = G["linkage"]
     vid, pc = t.col(r"^vid$", r"variant_?id"), t.col(r"person_?ids?$")
     # The person list is an ARRAY in some builds and a RECORD holding list/element in v9 (topic 23, 2026-12-24).
     if t["columns"][pc].endswith("[]"):
@@ -268,8 +351,8 @@ def gate_linkage():
     # of silently classifying a partially linked group.
     G["linker_ok"] = (all(linkage_ok(linkers)) if positive_linkers
                       else not got.reindex(linkers["vid"]).fillna(0).gt(0).any())
-    who = who.merge(want[["vid", "class", "ref", "pos", "alt", "tier"]], on="vid")
-    G["who"] = who
+    # The two tables were compared as released; only then are the faulty samples dropped.
+    G["who"] = keep(who).merge(want[["vid", "class", "ref", "pos", "alt", "tier"]], on="vid")
 
 
 # ------------------------------------------------------------------------------------- gate 3: the diagnosis exists
@@ -311,6 +394,7 @@ def gate_diagnosis():
     cut = C.S("cutoff", "DATE", CUTOFF)
     rec = ask(RECORD_SQL, [C.A("std", "INT64", sorted(std)),
                            C.A("src", "INT64", sorted(set(src) | set(sno_src))), cut], "diagnosis records")
+    rec = keep(rec).copy()
     # A record that came with an ICD code is judged by that code. The standard concept speaks only for the rest.
     by_src = rec["scid"].map(lambda x: src.get(int(x)) if pd.notna(x) else None)
     is_icd = rec["source_vocabulary"].isin(["ICD9CM", "ICD10CM"])
@@ -357,7 +441,7 @@ def gate_denominator():
         raise Stop("STOP: no EHR visit was returned, so observation cannot be judged")
     for k in ("first_visit", "last_visit"):
         v[k] = C.to_date(v[k])
-    G["visits"] = v = v.set_index("person_id")
+    G["visits"] = v = keep(v).set_index("person_id")
     who = G["who"]
     ex = pd.Index(who.loc[who["class"].eq(N.EXPOSURE), "person_id"].unique())
     first = first_of(CORE)
@@ -400,7 +484,7 @@ def fetch_context():
     """The person table, and who was sequenced. Read only after every gate has passed."""
     p = ask(P.PERSON_SQL, [], "person table")
     p["birth"] = C.to_date(p["birth_datetime"])
-    G["person"] = p.set_index("person_id")
+    G["person"] = keep(p).set_index("person_id")
     if not G["person"].index.is_unique or not G["pop"].isin(G["person"].index).all():
         raise RuntimeError("primary population does not link uniquely to person records")
     cb = [t for t in W.find(r"\|cb_search_person$") if t.col(r"^has_whole_genome_variant$")]
@@ -408,7 +492,7 @@ def fetch_context():
     if cb:
         w = ask(f"SELECT person_id FROM {cb[0].fq} WHERE CAST({cb[0].col('^has_whole_genome_variant$')} AS STRING) "
                 "IN ('1', 'true')", [], "participants with a genome")
-        G["wgs"] = pd.Index(w["person_id"].unique()) if len(w) else None
+        G["wgs"] = pd.Index(keep(w)["person_id"].unique()) if len(w) else None
 
 
 def analyse():
@@ -745,6 +829,7 @@ def main():
     set_up()
     if not C.bq_preflight():
         raise SystemExit("STOPPED before any query: BigQuery is not ready. The line above says what to do.")
+    prepare()
     step = "start"
     try:
         for step, fn in [("gate 1", gate_transcript), ("gate 2", gate_linkage), ("gate 3", gate_diagnosis),
