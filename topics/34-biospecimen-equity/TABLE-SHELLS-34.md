@@ -1,11 +1,11 @@
 # Table and figure shells, topic 34
 
 Column names are the ones the code prints. Cells are empty on purpose. "Combined: A + B" replaces levels too small to show apart. "Not shown
-apart" marks a stage too close to its neighbour.
+apart" marks a stage too close to its neighbour, or to a count released earlier.
 
 | Table | Title | Rows | Columns |
 |---|---|---|---|
-| 1 | Gates | G0 to G10 | gate, check, result, detail |
+| 1 | Gates | G0a, G10p, G0 to G10 | gate, check, result, detail |
 | 2 | Diagnosis codes used | every resolved code | cohort, vocabulary, code, name |
 | 3 | The cascade | pooled and each disease x S0, S1, S2, S3, S4, L4, P1, P2, P3, P4 | people, pct_of_cohort, pct_of_window_possible |
 | 3b | The same steps for everyone with EHR | S0 to S4 | people (nearest 100), percent |

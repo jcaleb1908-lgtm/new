@@ -1,13 +1,13 @@
 """run34.py - the one entry point of topic 34. Paste into one notebook cell (RUN-34.md):
 
-    REPO = "/home/jupyter/repos/new"; BUCKET = "ruti_runs"
+    REPO = "/home/jupyter/repos/new34"; BUCKET = "YOUR_WORKSPACE_BUCKET"; PRIOR_RELEASE_LEDGER = {...}
     exec(open(f"{REPO}/topics/34-biospecimen-equity/code/run34.py").read())
 
-Order: gates G0 to G9; the whole analysis on exact numbers, saved as INTERNAL files that stay in the Workbench; a release
+Order: the linked CDR (G0a) and the earlier-release ledger (G10p), before anything is read; gates G0 to G9; the whole analysis on exact numbers, saved as INTERNAL files that stay in the Workbench; a release
 candidate; one joint disclosure gate (G10) over its tables, figures and prose. Only a candidate that passes reaches
 release/. Whatever happens, release/ALL_TABLES.txt says what happened and is the one file to read and send back.
 Optional settings in the same cell: GATES_ONLY = True; REFRESH = True; DATE_MAP = {"availability column": "date column"}
-if G2 asks for it; SIGNED = "initials" once the protocol is signed.
+if G2 asks for it; SIGNED = "yes" once the protocol is signed (a statement printed in the output; it is not checked).
 """
 import hashlib
 import shutil
@@ -31,6 +31,7 @@ def run34(settings):
     import analysis34 as AN
     import aou_core as C
     import config34 as K
+    import disclose34 as D
     import extract34 as E
     import figures34 as F
     import release34 as L
@@ -80,6 +81,7 @@ def run34(settings):
         print(f"No result was released. Send back ONLY {out / 'ALL_TABLES.txt'}")
 
     a = None
+    E.GATES.clear()
     try:
         # Resolve the workspace-linked CDR, not a hardcoded project or synthetic fallback.
         refs = W.list_resources()
@@ -88,6 +90,11 @@ def run34(settings):
         E.gate("G0a", "exactly one linked v9 CDR", bool(cdr) and (settings.get("_TEST_CFG") is not None or len(cdrs)==1),
                "linked" if cdr else "missing or ambiguous")
         C.CFG["cdr"] = cdr
+        # Before anything is analysed: the earlier release, complete and reviewed. Its counts were public in this repository's
+        # history, so "nothing ever left" is not an answer here; only the offline suite may say it.
+        if not settings.get("GATES_ONLY") and not (settings.get("_TEST_CFG") and settings.get("EARLIER_NEVER_LEFT") is True):
+            K.PRIOR, K.PRIOR_LISTED, wrong = D.read_ledger(settings.get("PRIOR_RELEASE_LEDGER"), K.DISEASES, K.PRIOR_PARTS)
+            E.gate("G10p", "the earlier release is recorded in full and reviewed", not wrong, "; ".join(wrong[:8]) or "complete and reviewed")
         X = E.run(settings.get("MAX_GIB", 120), settings.get("REFRESH", False), settings.get("DATE_MAP"),
                   settings.get("EHR_SRC_RX", r"^EHR site"))
         if settings.get("GATES_ONLY"):
@@ -99,17 +106,6 @@ def run34(settings):
         for k, d in a.INTERNAL.items():
             d.to_csv(private / f"t34_{k}_INTERNAL.csv", index=False)
         # Phase 2: the candidate, and one gate over all of it.
-        # Earlier outputs may be assessed only inside the Workbench. Require a verified
-        # never-exported attestation or an explicitly reviewed prior-release ledger.
-        ledger = settings.get("PRIOR_RELEASE_LEDGER")
-        if settings.get("EARLIER_NEVER_LEFT") is not True:
-            E.gate("G10p", "earlier egress independently reviewed", isinstance(ledger, dict) and ledger.get("reviewed") is True
-                   and set(ledger.get("window", {})) == set(K.DISEASES) and bool(ledger.get("before")) and ledger.get("listed") is not None,
-                   "reviewed ledger supplied" if isinstance(ledger, dict) and ledger.get("reviewed") is True else
-                   "verify that earlier outputs never left, or supply local-only reviewed ledger")
-            K.PRIOR_WINDOW = ledger["window"]
-            K.PRIOR_BEFORE = tuple(ledger["before"])
-            K.PRIOR_LISTED = ledger["listed"]
         a.release_tables()
         pd.DataFrame(a.R.rows, columns=["table", "cohort", "stage", "variable", "level", "exact"]).to_csv(
             private / "t34_register_INTERNAL.csv", index=False)

@@ -160,8 +160,7 @@ class Analysis:
             who = [w for w in list(K.DISEASES.values()) + ["Smaller cohorts, combined"] if (dz == w).any()]
             T = tot(who)
             bad = D.small(D.with_differences({s: T[s] for s in core}, core, K.NESTED)).any(axis=0)
-            bad |= np.array([D.near_prior(self.prior(w, dz), T["P4"][i]) for i, w in enumerate(who)])
-            bad |= np.array([any(D.near_prior(p, self.before_index(dz == w)) for p in K.PRIOR_BEFORE) for w in who])
+            bad |= np.array([any(self.near(s, T[s][i], w, dz) for s in ("P1", "P4")) for i, w in enumerate(who)])
             if not bad.any() or len(who) == 1:
                 break
             size = T["P4"] + T["S0"] / 1e9
@@ -170,11 +169,18 @@ class Analysis:
             dz[np.isin(dz, [who[i] for i in pick])] = "Smaller cohorts, combined"
         self.dz, self.who = dz, who
         both = {s: np.append(T[s], T[s].sum()) for s in self.stage_list}
-        self.shared = D.usable_stages(both, self.stage_list, K.NESTED, core)
-        self.pooled_stages = D.usable_stages({s: both[s][-1:] for s in self.stage_list}, self.stage_list, K.NESTED, core)
+        # A stage too close to an earlier count is left out: for the diseases when any of them, or their sum, is too close; for
+        # the pooled cohort when it is not a core stage. A pooled core stage that is too close stops at G10.
+        far_all = [s for s in self.stage_list if s in core or not self.near(s, both[s][-1], K.POOLED)]
+        far = [s for s in self.stage_list if s in ("P1", "P4") or not any(self.near(s, both[s][i], w) for i, w in enumerate([*who, K.POOLED]))]
+        dcore = [s for s in core if s in far]
+        self.shared = D.usable_stages({s: both[s] for s in far}, far, K.NESTED, dcore)
+        self.pooled_stages = D.usable_stages({s: both[s][-1:] for s in far_all}, far_all, K.NESTED, core)
         # A stage shown only for the pooled cohort must not sit within 20 people of one shown for the diseases.
-        lost = [s for s in core if s not in self.shared]
-        E.gate("G10a", "the core stages can be shown", not lost, "all four" if not lost else f"not showable: {', '.join(lost)}")
+        lost = [s for s in core if s not in self.pooled_stages or (s in dcore and s not in self.shared)]
+        held = [s for s in core if s not in dcore]
+        E.gate("G10a", "the core stages can be shown", not lost, f"not showable: {', '.join(lost)}" if lost else
+               "all four" + (f"; {' and '.join(held)} for the pooled cohort only, too close to the earlier release by disease" if held else ""))
         self.T_counts = T
         for s in self.pooled_stages:
             self.R.add("3", K.POOLED, s, "total", "all", both[s][-1])
@@ -182,13 +188,13 @@ class Analysis:
             for i, w in enumerate(who):
                 self.R.add("3", w, s, "total", "all", T[s][i])
         self.pool, self.vstages = {}, {}
-        core = [s for s in core if s in self.shared]
+        dcore = [s for s in core if s in self.shared]
         for v, lv in self.levels.items():
             x = self.c[v].to_numpy(dtype=object)
             cnt = lambda s, sel: np.array([int((self.m[s] & sel & (x == l)).sum()) for l in lv])  # noqa: E731
             Yall = D.with_differences({s: cnt(s, True) for s in core}, core, K.NESTED)
             if v in K.JUDGED:
-                Yc = np.stack([D.with_differences({s: cnt(s, dz == w) for s in core}, core, K.NESTED) for w in who], axis=1)
+                Yc = np.stack([D.with_differences({s: cnt(s, dz == w) for s in dcore}, dcore, K.NESTED) for w in who], axis=1)
                 HU, H = D.protect(Yall, Yc)
             else:
                 HU, H = D.pool_levels(Yall), []
@@ -204,7 +210,7 @@ class Analysis:
             self.vstages[v] = [s for s in self.stage_list if s in show]
             for co, hid in self.pool[v].items():
                 sel = np.ones(len(x), bool) if co == K.POOLED else dz == co
-                for s in (self.vstages[v] if co == K.POOLED else core):
+                for s in (self.vstages[v] if co == K.POOLED else dcore):
                     n = cnt(s, sel)
                     for j, l in enumerate(lv):
                         if j not in hid:
@@ -212,11 +218,26 @@ class Analysis:
                     if hid:
                         self.R.add("4", co, s, v, D.POOL, n[sorted(hid)].sum())
 
-    def prior(self, who, dz=None):
-        """The already public window count of the feasibility read for this cohort (summed over merged diseases)."""
+    def prior(self, part, who, dz=None):
+        """An earlier released count for this cohort, summed over merged diseases; None if any of them was not shown."""
         dz = self.dz if dz is None else dz
         keys = self.c["disease"].unique() if who == K.POOLED else self.c.loc[dz == who, "disease"].unique()
-        return sum(K.PRIOR_WINDOW[k] for k in keys) if all(k in K.PRIOR_WINDOW for k in keys) else None
+        if part == "listed_in_cohort":
+            a, z = self.prior("cohort", who, dz), self.prior("no_inventory_record", who, dz)
+            return None if a is None or z is None else a - z
+        x = [K.PRIOR.get(part, {}).get(k) for k in keys]
+        return None if None in x else sum(x)
+
+    def near(self, stage, n, who, dz=None):
+        """Which earlier counts this stage's new count is too close to. Every stage lies inside the earlier cohort, so each is
+        compared with all three general counts; the window and the timing stage also with their own."""
+        dz = self.dz if dz is None else dz
+        parts = ["cohort", "listed_in_cohort", "documented_available"] + (["before", "window"] if stage == "P4" else [])
+        out = [p for p in parts if D.near_prior(self.prior(p, who, dz), n)]
+        if stage == "L4":
+            sel = np.ones(len(self.c), bool) if who == K.POOLED else dz == who
+            out += ["before"] if D.near_prior(self.prior("before", who, dz), self.before_index(sel)) else []
+        return out
 
     def before_index(self, sel):
         """People in timing table 8 with any specimen before the index date."""
@@ -224,10 +245,16 @@ class Analysis:
         return int((self.m["L4"] & sel & (x != names[-1])).sum())
 
     def priors(self):
-        """What the release gate compares with the earlier release: (label, public count, new exact count, rounding)."""
-        out = [(f"window ready, {w}", self.prior(w), int(self.m["P4"][self.dz == w].sum()), K.ROUND) for w in self.who]
-        out += [(f"any specimen before index, {w}", p, self.before_index(self.dz == w), K.ROUND) for w in self.who for p in K.PRIOR_BEFORE]
-        out.append(("window ready, pooled", self.prior(K.POOLED), int(self.m["P4"].sum()), K.ROUND))
+        """What the release gate compares with the earlier release: (label, public count, new exact count, rounding). Built from
+        what was registered for tables 3 and 8, not from the plan, so a planning mistake is caught here."""
+        out, rows = [], self.R.rows
+        for t, co, s, _, _, n in rows:
+            if t == "3":
+                parts = ["cohort", "listed_in_cohort", "documented_available"] + (["before", "window"] if s == "P4" else [])
+                out += [(f"{K.STAGES[s]}, {co}", self.prior(p, co), n, K.ROUND) for p in parts]
+        for co in {co for t, co, *_ in rows if t == "8"}:
+            sel = np.ones(len(self.c), bool) if co == K.POOLED else self.dz == co
+            out.append((f"any specimen before index, {co}", self.prior("before", co), self.before_index(sel), K.ROUND))
         if self.n_listed is not None and K.PRIOR_LISTED is not None:
             out.append(("everyone listed", K.PRIOR_LISTED, self.n_listed, K.ROUND_REFERENCE))
         return out
@@ -283,11 +310,11 @@ class Analysis:
                     rows.append({"cohort": co, "stage": K.STAGES[s], "people": "not shown apart", "pct_of_cohort": "", "pct_of_window_possible": ""})
                     continue
                 rows.append({"cohort": co, "stage": K.STAGES[s], "people": D.shown(n[s]),
-                             "pct_of_cohort": f"{100 * n[s] / n['S0']:.1f}",
+                             "pct_of_cohort": f"{100 * n[s] / n['S0']:.1f}" if "S0" in n else "",
                              "pct_of_window_possible": f"{100 * n[s] / n[base['P']]:.1f}" if s[0] == "P" and n["P1"] else ""})
         self.T["3"] = ("The cascade from disease cohort to window-ready specimen", pd.DataFrame(rows),
                        "Each person is in one cohort, the one with the earliest index date. 'Not shown apart': too close to a "
-                       "neighbouring stage in at least one cohort. Listed or available does not mean accessible, and not listed "
+                       "neighbouring stage, or to a count released earlier, in at least one cohort. Listed or available does not mean accessible, and not listed "
                        "does not mean no specimen. " + self._upstream_note())
 
     def _upstream_note(self):
@@ -297,7 +324,7 @@ class Analysis:
     def t3b(self):
         """The same general cascade for everyone with an EHR visit."""
         X, c = self.X, self.X["persons"]
-        c = c[c["person_id"].isin(X["visits"]["person_id"]) & c["consent"].notna()].reset_index(drop=True)
+        c = c[c["person_id"].isin(X["ehr_people"]) & c["consent"].notna()].reset_index(drop=True)
         b = X["bio"][X["bio"]["kind"].isin(E.BLOOD_LIQUID) & X["bio"]["state"].eq("available")]
         m = {"S0": np.ones(len(c), bool)}
         m["S1"], _ = upstream(X, c["person_id"])
@@ -359,6 +386,7 @@ class Analysis:
         self.primary, self.primary_verdict = d, v
         self.T["5a"] = ("PRIMARY: window ready against window possible, pooled cohort", self._print(d),
                         f"OVERALL: {v.upper()}. Limits {f}; both 90% CIs inside = equivalent; simultaneous 95% CI outside = departure. "
+                        "The overall result counts every judged level, also those whose row is not shown. "
                         "Standardized difference by variable (95% CI): " +
                         "; ".join(f"{self.name(k)} {a:.2f} ({lo:.2f} to {hi:.2f})" for k, (a, lo, hi) in var.items() if not d.loc[d["variable"].eq(k), "hidden"].any()) + ".")
         d0, _, v0 = self.contrast(m["S3"], m["S0"], list(K.JUDGED), where=K.POOLED)

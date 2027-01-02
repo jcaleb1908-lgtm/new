@@ -336,8 +336,8 @@ def main():
         if RC["PROTOCOL_APPROVED"] != K.VERSION:
             print(f"STOP: read PROTOCOL.md, then set PROTOCOL_APPROVED to \"{K.VERSION}\". Nothing was queried."); return None
         if done.exists() and not RC["RERUN_REASON"]:
-            print("STOP: the analysis has already been run once. A second run needs RERUN_REASON, which is printed in table 1 and "
-                  "belongs in the amendment log. To mask and check the existing run use MODE 'release'."); return None
+            print("STOP: the analysis has already been run once. A second run needs RERUN_REASON, which stays in the internal "
+                  "table 1 and belongs in the amendment log. To mask and check the existing run use MODE 'release'."); return None
     root.mkdir(parents=True, exist_ok=True)
     C.begin(Z.CELL, "recorded antiviral start within 3 days of a first zoster code", create=True)
     run, outcome = C.STATE["run"], "complete"

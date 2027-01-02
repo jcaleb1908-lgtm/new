@@ -4,7 +4,7 @@ RUN24.py is run whole, from the same exec a notebook uses, against a small inven
 SQL is parsed as BigQuery and translated, so a query that only a mock would accept fails here. Each failure case
 changes one thing in that CDR and must stop at its own gate, with no estimate printed.
 
-Usage: python topics/24-notch3-cadasil/code/test_synthetic.py [rules | completes [folder] | stops | new]
+Usage: python topics/24-notch3-cadasil/code/test_synthetic.py [rules | completes [folder] | stops | new | setup]
 Needs: pandas numpy scipy statsmodels matplotlib duckdb sqlglot
 """
 import contextlib
@@ -69,8 +69,9 @@ def test_rules():
     import topicmap
     ok("the shared runner refuses it too", "V24_notch3_counts" in topicmap.ON_HOLD)
 
-    for tx, st in {"ENST00000263388.7": "exact", "NM_000435.3": "exact", "ENST00000263388": "unversioned",
-                   "ENST00000263388.6": "other version", "NM_000435.2": "other version",
+    for tx, st in {"ENST00000263388.7": "accepted", "ENST00000263388.6": "accepted", "NM_000435.3": "accepted",
+                   "ENST00000263388.5": "other version", "ENST00000263388.60": "other version", "ENST00000263388": "unversioned",
+                   "NM_000435.2": "other version", "NM_000435.2": "other version",
                    "ENST00000601011.1": "other transcript", None: "other transcript"}.items():
         ok(f"transcript {tx} is {st}", N.transcript_status(tx) == st)
 
@@ -238,6 +239,8 @@ def world(recorded=0.05, carriers=700, sick=0.25, nested=True, seed=24):
                                      "observation_source_concept_id": 0,
                                      "observation_date": pd.Timestamp("2020-01-01")})
     T["exposed"] = np.array([p for i in list(want)[:-1] for p in link[vat["vid"].iloc[i]]])
+    # Seven listed faulty samples. By default nobody who matters, so the other tests are undisturbed; setup tests swap them.
+    T["faulty_samples"] = pd.DataFrame({"research_id": np.setdiff1d(pid, np.concatenate([car, said, ill]))[:7]})
     return T
 
 
@@ -281,19 +284,21 @@ def answer(con, labels):
     return bqcheck.checked(run)
 
 
-def listing(T, drop=()):
+def listing(T, drop=(), twice=()):
     types = {"vat": {c: "STRING" for c in T["vat"].columns} | {"gvs_all_sc": "INTEGER"},
              "cb_variant_to_person": {"vid": "STRING", "person_ids": "RECORD", "person_ids.list": "RECORD[]",
                                       "person_ids.list.element": "INTEGER"} if T["nested"] else
              {"vid": "STRING", "person_ids": "INTEGER[]"},
-             "cb_search_person": {"person_id": "INTEGER", "has_whole_genome_variant": "INTEGER"}}
+             "cb_search_person": {"person_id": "INTEGER", "has_whole_genome_variant": "INTEGER"},
+             "faulty_samples": {"research_id": "INTEGER"}}
     out = [W.Table(resource="r", project="p", dataset="variant_annotation_x" if k == "vat" else "C2025Q4R6", table=k,
                    rows=1, columns=v) for k, v in types.items() if k not in drop]
+    out += [W.Table(t, dataset="another_x") for t in out if t["table"] in twice]
     return lambda rx, exclude=None, refresh=False: [t for t in out if re.search(
         rx, f"{t['resource']}|{t['dataset']}|{t['table']}", re.I)]
 
 
-def run(T, drop=(), lose=None, folder=None, extra=None):
+def run(T, drop=(), lose=None, folder=None, extra=None, twice=()):
     """The notebook cell, on an invented CDR. Returns (decision, ALL_TABLES text, folder, query labels, namespace)."""
     tmp, labels = folder or Path(tempfile.mkdtemp()) / "topic24_recognition" / "run1", []
     P.SRC_CACHE.clear()
@@ -301,9 +306,9 @@ def run(T, drop=(), lose=None, folder=None, extra=None):
     if lose:                                    # a table the runner expects and the release does not have
         con.execute(f"DROP TABLE {lose}")
     C.CFG.update(q_override=answer(con, labels), run_dir=str(tmp), state_dir=None)
-    W.find = listing(T, drop)
+    W.find = listing(T, drop, twice)
     ns = {"REPO": str(REPO), "KEEP_MODULES": True, "CDR": "proj.C2025Q4R6",
-          "EARLIER_NEVER_LEFT": folder is None, **(extra or {})}
+          "EARLIER_NEVER_LEFT": folder is None, "EXCLUDE": "C2025Q4R6.faulty_samples", **(extra or {})}
     log = io.StringIO()
     with contextlib.redirect_stdout(log):
         exec(compile((HERE / "RUN24.py").read_text(), "RUN24.py", "exec"), ns)
@@ -340,7 +345,7 @@ def truth(T):
     sick = c.loc[c["condition_source_concept_id"].isin([2, 3, 4]) |
                  (c["condition_source_concept_id"].eq(0) & c["condition_concept_id"].isin([12, 13]))]
     first = sick.groupby("person_id")["condition_start_date"].min()
-    den = {p for p in set(T["exposed"]) & set(first.index) & set(last.index)
+    den = {p for p in (set(T["exposed"]) & set(first.index) & set(last.index)) - set(T["faulty_samples"]["research_id"])
            if (pd.Timestamp(last[p]) - max(first[p], pd.Timestamp("2018-10-01"))).days >= 365}
     return len(den & set(T["said"])), len(den)
 
@@ -455,19 +460,17 @@ def test_stops():
         disclosure(tmp, ns)
 
     vq, lq, rq = "NOTCH3 on the MANE transcript", "NOTCH3 carriers by person", "diagnosis records"
-    T = world(); T["vat"]["transcript"] = T["vat"]["transcript"].replace({"ENST00000263388.7": "ENST00000263388.6",
+    T = world(); T["vat"]["transcript"] = T["vat"]["transcript"].replace({"ENST00000263388.7": "ENST00000263388.5",
                                                                           "NM_000435.3": "NM_000435.2"})
-    stops("another transcript version", T, "1", "exact MANE", last=vq)
+    stops("another transcript version", T, "1", "accepted version", last=vq)
     T = world(); T["vat"]["transcript"] = T["vat"]["transcript"].replace(
         {"ENST00000263388.7":"ENST00000263388", "NM_000435.3":"NM_000435"})
-    stops("unversioned transcripts cannot identify exact MANE", T, "1", "exact MANE", last=vq)
+    stops("unversioned transcripts cannot identify exact MANE", T, "1", "accepted version", last=vq)
     T = world(); T["vat"]["aa_change"] = T["vat"]["aa_change"].str.replace(
         r"\((\w{3})(\d+)(Ala|Cys|Arg)\)", lambda m: f"({m[1]}{int(m[2]) + 1}{m[3]})", regex=True)
     stops("numbering shifted by one residue", T, "1", "not numbered", last=vq)
     T = world(); T["vat"] = T["vat"].loc[~T["vat"]["aa_change"].astype(str).str.contains("1231")]
     stops("the positive control is missing", T, "1", "commonest published", last=vq)
-    stops("no annotation table", world(), "1", "no loaded table annotates", drop=("vat",))
-    stops("no linkage table", world(), "2", "no table links", drop=("cb_variant_to_person",), last=vq)
     T = world(); k = T["vat"].loc[T["vat"]["aa_change"].astype(str).str.contains("1231"), "vid"].iloc[0]
     T["link"][k] = T["link"][k][:100]
     stops("linkage loses carriers", T, "2", "do not match", last=lq)
@@ -574,6 +577,93 @@ def test_new_blockers():
         ns["CDR"] = old_cdr
 
 
+def test_setup():
+    """A setup problem stops the cell before the paid scan, is never called a result, and leaves nothing to copy."""
+    paid = "NOTCH3 on the MANE transcript"
+
+    def refuses(name, says, T=None, **kw):
+        labels = []
+        real = globals()["answer"]
+        globals()["answer"] = lambda con, _: real(con, labels)
+        try:
+            run(T or world(), **kw)
+        except SystemExit as e:
+            m = str(e)
+            ok(f"setup: {name}", all(s in m for s in says) and "not a result" in m and paid not in labels, (m, labels))
+            ids = (T or world())["faulty_samples"]["research_id"]
+            ok(f"setup: {name}, no ID in the message", not any(str(i) in m for i in ids))
+        else:
+            raise AssertionError(f"{name}: the run started")
+        finally:
+            globals()["answer"] = real
+        ok(f"setup: {name}, nothing released", not (Path(C.CFG["run_dir"]) / "release").exists())
+
+    refuses("no annotation table", ["Add it under Resources"], drop=("vat",))
+    refuses("no linkage table", ["no variant-to-person table"], drop=("cb_variant_to_person",))
+    refuses("two annotation tables", ["ANNOTATION_TABLE", "p.another_x.vat", "p.variant_annotation_x.vat"], twice=("vat",))
+    refuses("two linkage tables", ["LINKAGE_TABLE"], twice=("cb_variant_to_person",))
+    refuses("a table name that is not there", ["no table with gene", "ANNOTATION_TABLE"],
+            extra={"ANNOTATION_TABLE": "elsewhere.vat"})
+    refuses("the exclusion list is not given", ["EXCLUDE is not set"], extra={"EXCLUDE": ""})
+    refuses("everything wrong is reported at once", ["EXCLUDE is not set", "LINKAGE_TABLE", "Add it under Resources"],
+            extra={"EXCLUDE": ""}, drop=("vat",), twice=("cb_variant_to_person",))
+    refuses("the exclusion table is not linked", ["no table of that name"], extra={"EXCLUDE": "C2025Q4R6.nothing"})
+    refuses("the exclusion file is missing", ["could not be read (FileNotFoundError)"], extra={"EXCLUDE": "/no/such.csv"})
+    for name, change in {"one ID short": lambda d: d.iloc[:6], "one ID repeated": lambda d: d.iloc[[0, 0, 1, 2, 3, 4, 5]],
+                         "an eighth ID": lambda d: pd.concat([d, d.iloc[:1] + 1000])}.items():
+        T = world(); T["faulty_samples"] = change(T["faulty_samples"])
+        refuses(f"exclusion list with {name}", ["exactly the number"], T)
+    T = world(); T["faulty_samples"] = T["faulty_samples"] + 50_000_000
+    refuses("a list of IDs from elsewhere", ["not in this release"], T)
+
+    # Version .6, which GENCODE 27 carries, gives the same answer as .7 to the last row.
+    seven, six = world(), world()
+    six["vat"] = six["vat"].loc[six["vat"]["transcript"].ne("NM_000435.3")].copy()      # v9 lists Ensembl only
+    six["vat"]["transcript"] = six["vat"]["transcript"].replace("ENST00000263388.7", "ENST00000263388.6")
+    a, b = run(seven), run(six)
+    ok("transcript .6 completes", b[0]["value"].startswith("COMPLETE") and "found: ENST00000263388.6" in b[1], b[0])
+    ok("transcript .6 gives the same tables as .7", all(table(a[2], t).equals(table(b[2], t)) for t in ("2", "6", "7", "8")))
+    # Choosing one of two tables works, and so does each way of giving the list.
+    d = run(world(), twice=("vat",), extra={"ANNOTATION_TABLE": "variant_annotation_x.vat"})
+    ok("a named annotation table is used", d[0]["value"].startswith("COMPLETE") and table(d[2], "7").equals(table(a[2], "7")))
+
+    # The listed people, when they matter: carriers with disease, with and without CADASIL recorded.
+    T = world(recorded=0.6, carriers=1200)
+    x0, n0 = truth(T)
+    G = run(T)[4]["G"]
+    inside, named = G["pop"], G["pop"].intersection(pd.Index(T["said"]))
+    ids = list(named[:4]) + list(inside.difference(named)[:3])
+    T["faulty_samples"] = pd.DataFrame({"research_id": ids})
+    d, text, tmp, labels, ns, log = run(T)
+    x, n = truth(T)
+    r = pd.read_csv(tmp / "internal_unmasked" / "estimates_INTERNAL.csv").iloc[0]
+    ok("listed people leave numerator and denominator", (x0 - x, n0 - n) == (4, 7) and
+       (r["numerator"], r["denominator"]) == (x, n), (x0, x, n0, n, dict(r)))
+    G = ns["G"]
+    for k, s in dict(who=G["who"]["person_id"], rec=G["rec"]["person_id"], visits=G["visits"].index, person=G["person"].index,
+                     wgs=G["wgs"], cadasil=G["cadasil"], cadasil_code=G["cadasil_code"], ex=G["ex"],
+                     first=G["first"].index).items():
+        ok(f"no listed person is left in {k}", not pd.Index(s).isin(ids).any())
+    ok("no listed ID is printed or saved", not any(str(i) in text + log for i in ids) and not any(
+        str(i) in f.read_text(errors="ignore") for f in tmp.rglob("*") if f.suffix in (".csv", ".txt", ".sql", ".json")
+        for i in ids))
+    ok("the released gates say they were left out", "Known Issue 8 are left out" in text)
+    disclosure(tmp, ns)
+    for name, body in {"csv with a header": "research_id,why\n" + "".join(f"{i},x\n" for i in ids),
+                       "plain list": "\n".join(map(str, ids)) + "\n"}.items():
+        f = Path(tempfile.mkdtemp()) / "list.csv"
+        f.write_text(body)
+        ok(f"the list as a file, {name}", len(run(T, extra={"EXCLUDE": str(f)})[4]["G"]["pop"]) == n)
+    real, W._run = W._run, lambda cmd, timeout=180: "research_id\n" + "\n".join(map(str, ids)) if cmd[-1].startswith(
+        ("gs://", "--billing")) and "gs://b/list.csv" in cmd else 1 / 0
+    try:
+        ok("the list in a bucket", len(run(T, extra={"EXCLUDE": "gs://b/list.csv"})[4]["G"]["pop"]) == n)
+    finally:
+        W._run = real
+    ok("two ID columns are not guessed between", N.parse_ids("person_id,sample_id\n1,2") == [])
+    ok("several unnamed columns are not guessed between", N.parse_ids("1,2\n3,4") == [])
+
+
 if __name__ == "__main__":
     # "rules", "completes" or "stops" runs one part, so the three can run side by side; no argument runs all.
     # "completes <folder>" also copies the invented run's two output files there, to look at.
@@ -587,6 +677,8 @@ if __name__ == "__main__":
         test_stops()
     if part in ("all", "new"):
         test_new_blockers()
+    if part in ("all", "setup"):
+        test_setup()
     if not DONE:
-        raise SystemExit("unknown part: use rules, completes, stops, new, or nothing")
+        raise SystemExit("unknown part: use rules, completes, stops, new, setup, or nothing")
     print(f"topic 24, {part}: {len(DONE)} checks passed")
