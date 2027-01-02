@@ -72,7 +72,7 @@ if TOPIC == "V36A_apoe_association" and (globals().get("V36_INVESTIGATOR_REVIEWE
     raise SystemExit("STOPPED: topic 36 needs Jonathan's exact-version protocol attestation; see "
                      "topics/36-apoe-local-ancestry/PROTOCOL.md section 8. Nothing was queried.")
 if TOPIC == "V37_slc16a11_counts" and (globals().get("V37_INVESTIGATOR_REVIEWED") is not True
-                                      or globals().get("V37_PROTOCOL_VERSION") != "V37-DRAFT-2026.12.25-v1.1"):
+                                      or globals().get("V37_PROTOCOL_VERSION") != "V37-DRAFT-2026.12.26-v1.2"):   # == design37.DRAFT_VERSION
     raise SystemExit("STOPPED: topic 37 is an unapproved draft; exact-version personal review is required.")
 
 if not (REPO / "pmcore.py").exists():

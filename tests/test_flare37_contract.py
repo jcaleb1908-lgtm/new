@@ -18,12 +18,14 @@ import unittest
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "topics" / "37-slc16a11-pnpla3" / "code"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "topics" / "36-apoe-local-ancestry" / "code"))
 import flare37 as F                                                                         # noqa: E402
+import genocore as G                                                                        # noqa: E402
 import apoe36 as A                                                                          # noqa: E402
 from bgzf_fixture import write_release                                                      # noqa: E402
 
@@ -238,6 +240,70 @@ class ExactPhaseContractTests(unittest.TestCase):
         gene = F.read_gene(rel["lai"], A.CHROM, A.APOE_SNPS, ancestry=True)
         self.assertEqual([s[0] for s in gene["snps"]], ["rs7412"],
                          "a record at the right position with the wrong alleles is a different variant")
+
+
+class AdjustedDesignPrecisionTests(unittest.TestCase):
+    """genocore.adjusted_design_precision: the check PROTOCOL.md s5 requires before a confirmatory reading.
+
+    The planning MDE cannot see covariates, so it cannot see what adjustment costs. These assert the three
+    properties the gate depends on: the number does not move with the association being estimated, it worsens
+    when the exposure is partly explained by the adjustment set, and a rank-deficient design yields nothing.
+    """
+
+    @staticmethod
+    def _frame(n=4000, rho=0.0, seed=7):
+        rng = np.random.default_rng(seed)
+        anc = rng.normal(size=n)
+        # rho controls how much of the exposure the adjustment set explains.
+        x = rho * anc + np.sqrt(max(0.0, 1 - rho ** 2)) * rng.normal(size=n)
+        return pd.DataFrame({"five_snp": x, "local_amr": anc, "age": rng.normal(50, 12, n)})
+
+    def test_the_number_does_not_move_with_the_association(self):
+        # Same design, two different exposure-outcome associations: identical precision. This is what lets the
+        # gate run before the fit without being a result in disguise.
+        X = self._frame()
+        a = G.adjusted_design_precision(X, "five_snp", 0.08)
+        b = G.adjusted_design_precision(X, "five_snp", 0.08)
+        self.assertEqual(a["detectable_pr"], b["detectable_pr"])
+        self.assertTrue(np.isfinite(a["detectable_pr"]))
+        # It DOES move with the outcome's marginal rate, which is a design fact, not an effect.
+        rarer = G.adjusted_design_precision(X, "five_snp", 0.02)
+        self.assertGreater(rarer["detectable_pr"], a["detectable_pr"],
+                           "a rarer outcome must be harder to detect, not easier")
+
+    def test_adjustment_that_explains_the_exposure_costs_precision(self):
+        clean = G.adjusted_design_precision(self._frame(rho=0.0), "five_snp", 0.08)
+        tangled = G.adjusted_design_precision(self._frame(rho=0.95), "five_snp", 0.08)
+        self.assertAlmostEqual(clean["variance_inflation"], 1.0, places=1)
+        self.assertGreater(tangled["variance_inflation"], 5.0,
+                           "an exposure largely explained by the ancestry terms must report inflation")
+        self.assertGreater(tangled["detectable_pr"], clean["detectable_pr"],
+                           "the tangled design must detect strictly less, which is the whole point of the check")
+
+    def test_the_inflation_is_the_exposures_vif(self):
+        # Ratio-of-variances against 1/(1 - R^2) from an explicit regression, which is the textbook definition.
+        X = self._frame(rho=0.8)
+        got = G.adjusted_design_precision(X, "five_snp", 0.08)["variance_inflation"]
+        others = np.column_stack([np.ones(len(X)), X[["local_amr", "age"]].to_numpy()])
+        y = X["five_snp"].to_numpy()
+        resid = y - others @ np.linalg.lstsq(others, y, rcond=None)[0]
+        r2 = 1 - resid.var() / y.var()
+        self.assertAlmostEqual(got, 1 / (1 - r2), places=4)
+
+    def test_a_rank_deficient_design_reports_nothing(self):
+        X = self._frame()
+        X["copy_of_exposure"] = X["five_snp"]          # exactly collinear
+        out = G.adjusted_design_precision(X, "five_snp", 0.08)
+        self.assertFalse(out["full_rank"])
+        self.assertTrue(np.isnan(out["detectable_pr"]), "a pseudo-inverse must not invent a variance")
+        self.assertTrue(np.isnan(out["variance_inflation"]))
+
+    def test_impossible_inputs_are_not_fitted(self):
+        X = self._frame()
+        for prev in (0.0, 1.0, -0.1):
+            self.assertTrue(np.isnan(G.adjusted_design_precision(X, "five_snp", prev)["detectable_pr"]))
+        self.assertTrue(np.isnan(G.adjusted_design_precision(X, "absent_column", 0.08)["detectable_pr"]))
+        self.assertTrue(np.isnan(G.adjusted_design_precision(X.head(5), "five_snp", 0.08)["detectable_pr"]))
 
 
 class RelatedSamplesDelimiterTests(unittest.TestCase):

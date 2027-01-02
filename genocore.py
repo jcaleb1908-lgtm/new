@@ -126,6 +126,56 @@ def mde_odds_ratio(n_total, case_fraction, exposure_fraction, alpha_z=1.96, powe
     return float(np.exp((alpha_z + power_z) * se))
 
 
+def adjusted_design_precision(X, exposure, prevalence, alpha_z=1.96, power_z=0.84):
+    """The precision the ADJUSTED design can actually reach for one exposure term, read off the design itself.
+
+    `mde_odds_ratio` above answers a planning question: how small an effect could a study of this SIZE find, if
+    exposure were 10% and there were ten controls per case. It knows nothing about the covariates that will sit
+    beside the exposure, so it cannot see the two things that actually cost a conditional genotype study its
+    precision: a haplotype whose frequency tracks the local ancestry being adjusted for, and a second locus put in
+    the same model on purpose. Both inflate Var(beta_exposure) without changing N, so the planning number stays
+    optimistic however the cohort turns out, and a gate built on it can pass a design that cannot answer anything.
+
+    For a log-link GLM the information is X'WX with W = diag(mu). Before fitting, mu is unknown, but under the null
+    the fitted mean is the outcome's marginal rate, so W = prevalence * I gives a design-based variance that does
+    NOT depend on the exposure-outcome association being estimated:
+
+        Var(beta_x) = [(X'X)^-1]_xx / prevalence
+
+    That independence is the point. This is a property of the design matrix and the outcome's overall rate, so it
+    can be required BEFORE a fit and cannot be moved by what the fit returns.
+
+    Returns the detectable prevalence ratio at the given power, `variance_inflation` (what the adjustment costs:
+    Var(beta_x) adjusted over the same quantity with the covariates removed, which is the exposure column's VIF
+    against every other term), and the design's rank. A rank-deficient design has no finite variance for the term,
+    so its numbers come back NaN rather than from a pseudo-inverse that would invent one.
+    """
+    X = pd.DataFrame(X).astype(float)
+    blank = {"detectable_pr": float("nan"), "variance_inflation": float("nan"),
+             "rank": 0, "terms": int(X.shape[1]) + 1, "full_rank": False}
+    if exposure not in X.columns or not 0.0 < float(prevalence) < 1.0 or len(X) < 10:
+        return blank
+    A = np.column_stack([np.ones(len(X)), X.to_numpy()])
+    ix = (["(intercept)"] + list(X.columns)).index(exposure)
+    rank = int(np.linalg.matrix_rank(A))
+    out = {**blank, "rank": rank, "terms": int(A.shape[1]), "full_rank": rank == A.shape[1]}
+    if not out["full_rank"]:
+        return out
+    try:
+        var_adj = float(np.linalg.inv(A.T @ A)[ix, ix]) / float(prevalence)
+        # The same term with the adjustment set taken away: what it would cost on its own. The ratio of the two is
+        # exactly 1/(1 - R^2) of the exposure on the other terms, so no second regression is needed.
+        B = np.column_stack([np.ones(len(X)), X[exposure].to_numpy()])
+        var_crude = float(np.linalg.inv(B.T @ B)[1, 1]) / float(prevalence)
+    except np.linalg.LinAlgError:
+        return out
+    if not (var_adj > 0 and var_crude > 0 and np.isfinite(var_adj) and np.isfinite(var_crude)):
+        return out
+    out["detectable_pr"] = float(np.exp((alpha_z + power_z) * np.sqrt(var_adj)))
+    out["variance_inflation"] = var_adj / var_crude
+    return out
+
+
 def phase_check_note():
     """The one technical risk that would not be visible in the output, written where the code can print it."""
     return ("PHASE ALIGNMENT: the claim is about the ancestry of the chromosome that carries the risk allele, so the "
